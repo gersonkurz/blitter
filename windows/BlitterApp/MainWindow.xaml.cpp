@@ -2055,6 +2055,42 @@ void MainWindow::OnOpenSettingsFileClick(Windows::Foundation::IInspectable const
     ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void MainWindow::OnAboutClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    StackPanel panel;
+    panel.Spacing(8);
+    panel.MinWidth(420);
+
+    TextBlock heading;
+    heading.Text(L"Blitter " BLITTER_VERSION_WSTR L" for Windows");
+    heading.FontSize(18);
+    heading.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+
+    TextBlock desc;
+    desc.TextWrapping(TextWrapping::Wrap);
+    desc.Text(L"A fast, keyboard-driven, two-sided native file manager built with C++20 and WinUI 3.");
+
+    TextBlock authors;
+    authors.TextWrapping(TextWrapping::Wrap);
+    authors.Text(L"Copyright \u00A9 2026 Gerson Kurz (MIT License).\nCo-authored with Gemini 4 Neon.");
+
+    HyperlinkButton docsLink;
+    docsLink.Content(box_value(L"Blitter Manual (gersonkurz.github.io/blitter)"));
+    docsLink.NavigateUri(Windows::Foundation::Uri(L"https://gersonkurz.github.io/blitter/"));
+
+    panel.Children().Append(heading);
+    panel.Children().Append(desc);
+    panel.Children().Append(authors);
+    panel.Children().Append(docsLink);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"About Blitter"));
+    dlg.Content(panel);
+    dlg.CloseButtonText(L"OK");
+    dlg.DefaultButton(ContentDialogButton::Close);
+    dlg.ShowAsync();
+}
+
 void MainWindow::startAutomationServer() {
     automationServer_.start([this](const std::string& line) { return handleAutomationRequest(line); });
 }

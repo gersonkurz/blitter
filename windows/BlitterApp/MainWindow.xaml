@@ -206,6 +206,11 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuBarItem>
+                <MenuBarItem Title="Help" AccessKey="H">
+                    <MenuFlyoutItem Text="About Blitter…" Click="OnAboutClick">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                </MenuBarItem>
             </MenuBar>
 
             <!-- Icon-only toolbar buttons directly in the title bar (tooltips carry labels) -->
