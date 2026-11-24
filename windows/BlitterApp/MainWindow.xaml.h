@@ -185,8 +185,14 @@ private:
     bool draggingCol_ = false;
     std::wstring dragColTag_;
 
+    Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> leftItems_{nullptr};
+    Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> rightItems_{nullptr};
+    std::wstring leftRenderedLocation_;
+    std::wstring rightRenderedLocation_;
     std::uint64_t leftRenderedVersion_ = 0;
     std::uint64_t rightRenderedVersion_ = 0;
+    bool leftForceRefresh_ = false;
+    bool rightForceRefresh_ = false;
     bool updatingSelection_ = false;
     bool updatingPathBox_ = false;
 };

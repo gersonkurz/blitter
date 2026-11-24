@@ -276,6 +276,10 @@ MainWindow::MainWindow()
     };
 
     applyTheme();
+    leftItems_ = single_threaded_observable_vector<Windows::Foundation::IInspectable>();
+    rightItems_ = single_threaded_observable_vector<Windows::Foundation::IInspectable>();
+    LeftListView().ItemsSource(leftItems_);
+    RightListView().ItemsSource(rightItems_);
     populateTreeRoots(LeftTreeView());
     populateTreeRoots(RightTreeView());
 
@@ -383,8 +387,8 @@ void MainWindow::applyTheme() {
         RootGrid().RequestedTheme(ElementTheme::Default);
         RootGrid().Background(nullptr);
     }
-    leftRenderedVersion_ = 0;
-    rightRenderedVersion_ = 0;
+    leftForceRefresh_ = true;
+    rightForceRefresh_ = true;
     render();
 }
 
@@ -429,8 +433,8 @@ void MainWindow::setFontSize(double newSize) {
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) {
         updateTreeFontRecursive(rightRoots);
     }
-    leftRenderedVersion_ = 0;
-    rightRenderedVersion_ = 0;
+    leftForceRefresh_ = true;
+    rightForceRefresh_ = true;
     render();
 }
 
@@ -443,8 +447,8 @@ void MainWindow::setFontFamily(const std::wstring& family) {
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) {
         updateTreeFontRecursive(rightRoots);
     }
-    leftRenderedVersion_ = 0;
-    rightRenderedVersion_ = 0;
+    leftForceRefresh_ = true;
+    rightForceRefresh_ = true;
     render();
 }
 
@@ -572,6 +576,9 @@ void MainWindow::renderSide(blitter::model::Side side) {
     auto listView = isLeft ? LeftListView() : RightListView();
     auto statusText = isLeft ? LeftStatusText() : RightStatusText();
     auto& renderedVersion = isLeft ? leftRenderedVersion_ : rightRenderedVersion_;
+    auto& renderedLocation = isLeft ? leftRenderedLocation_ : rightRenderedLocation_;
+    auto& forceRefresh = isLeft ? leftForceRefresh_ : rightForceRefresh_;
+    auto items = isLeft ? leftItems_ : rightItems_;
 
     // Sync editable recent-folders ComboBox without triggering navigation loops
     if (pathBox.Text().c_str() != st.location || pathBox.Items().Size() != st.recentFolders.size()) {
@@ -588,9 +595,12 @@ void MainWindow::renderSide(blitter::model::Side side) {
     fwdBtn.IsEnabled(st.canGoForward());
     upBtn.IsEnabled(st.canGoToParent());
 
-    if (renderedVersion != st.entriesVersion) {
+    if (items && (renderedVersion != st.entriesVersion || forceRefresh)) {
+        const bool sameFolder = (renderedLocation == st.entriesLocation);
+        const bool forced = forceRefresh;
         renderedVersion = st.entriesVersion;
-        auto items = single_threaded_observable_vector<Windows::Foundation::IInspectable>();
+        renderedLocation = st.entriesLocation;
+        forceRefresh = false;
 
         FontFamily ff{hstring(fontFamilyName_)};
         const GridLength szCol{colSizeWidth_, GridUnitType::Pixel};
@@ -605,6 +615,9 @@ void MainWindow::renderSide(blitter::model::Side side) {
         auto gitCleanBrush = makeBrush(resolvedTheme_.gitClean);
         auto gitModBrush = makeBrush(resolvedTheme_.gitModified);
         auto gitAbBrush = makeBrush(resolvedTheme_.gitAheadBehind);
+
+        std::vector<BlitterApp::FileEntryViewModel> nextRows;
+        nextRows.reserve(st.visibleEntries.size());
 
         for (const auto& listed : st.visibleEntries) {
             const bool isFolder = listed.isFolder();
@@ -639,7 +652,7 @@ void MainWindow::renderSide(blitter::model::Side side) {
                 nameBrush = gitCleanBrush;
             }
 
-            items.Append(make<FileEntryViewModel>(
+            nextRows.push_back(make<FileEntryViewModel>(
                 hstring(listed.entry.name),
                 hstring(glyph),
                 hstring(sizeStr),
@@ -659,7 +672,37 @@ void MainWindow::renderSide(blitter::model::Side side) {
         }
 
         updatingSelection_ = true;
-        listView.ItemsSource(items);
+        if (!sameFolder) {
+            items.Clear();
+            for (const auto& row : nextRows) {
+                items.Append(row);
+            }
+        } else {
+            // Incremental in-place diff: only update rows that actually changed so scroll position & selection stay rock-solid!
+            const auto newCount = static_cast<uint32_t>(nextRows.size());
+            while (items.Size() > newCount) {
+                items.RemoveAtEnd();
+            }
+            const uint32_t existing = items.Size();
+            for (uint32_t i = 0; i < existing; ++i) {
+                auto oldVm = items.GetAt(i).try_as<BlitterApp::FileEntryViewModel>();
+                const auto& newVm = nextRows[i];
+                const bool changed = forced || !oldVm ||
+                    oldVm.Name() != newVm.Name() ||
+                    oldVm.SizeText() != newVm.SizeText() ||
+                    oldVm.ModifiedText() != newVm.ModifiedText() ||
+                    oldVm.KindText() != newVm.KindText() ||
+                    oldVm.GitText() != newVm.GitText() ||
+                    oldVm.IsHidden() != newVm.IsHidden() ||
+                    oldVm.FontSize() != newVm.FontSize();
+                if (changed) {
+                    items.SetAt(i, newVm);
+                }
+            }
+            for (uint32_t i = existing; i < newCount; ++i) {
+                items.Append(nextRows[i]);
+            }
+        }
         updatingSelection_ = false;
     }
 
@@ -807,8 +850,8 @@ void MainWindow::OnColSplitterReleased(Windows::Foundation::IInspectable const& 
     if (!draggingCol_) return;
     draggingCol_ = false;
     if (auto border = sender.try_as<Border>()) border.ReleasePointerCapture(e.Pointer());
-    leftRenderedVersion_ = 0;
-    rightRenderedVersion_ = 0;
+    leftForceRefresh_ = true;
+    rightForceRefresh_ = true;
     render();
     e.Handled(true);
 }

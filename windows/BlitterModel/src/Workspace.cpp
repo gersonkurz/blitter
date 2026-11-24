@@ -188,27 +188,50 @@ void Workspace::applyListing(Side side, const std::wstring& folderPath, const co
     }
 
     const bool sameLocation = (st.entriesLocation == st.location && st.status == LoadStatus::Loaded);
-    bool entriesUnchanged = sameLocation && (st.allEntries.size() == outcome.entries.size());
-    if (entriesUnchanged) {
-        for (std::size_t i = 0; i < st.allEntries.size(); ++i) {
-            const auto& a = st.allEntries[i];
-            const auto& b = outcome.entries[i];
-            if (a.name != b.name || a.kind != b.kind || a.size != b.size ||
-                a.modifiedEpochSeconds != b.modifiedEpochSeconds || a.attributes != b.attributes) {
-                entriesUnchanged = false;
-                break;
-            }
-        }
-    }
-
     st.entriesLocation = st.location;
     st.status = LoadStatus::Loaded;
     st.errorMessage.clear();
     st.freeSpace = std::move(freeSpace);
 
-    if (!entriesUnchanged) {
-        st.allEntries = outcome.entries;
-        rebuildVisible(side);
+    std::optional<std::wstring> filterPattern;
+    if (st.quickFilter.has_value() && st.quickFilter->filterMode) {
+        filterPattern = st.quickFilter->pattern;
+    }
+    auto newVisible = Listing::visibleEntries(outcome.entries, showsHiddenFiles_, st.sort, filterPattern);
+
+    bool visibleUnchanged = sameLocation && (st.visibleEntries.size() == newVisible.size());
+    if (visibleUnchanged) {
+        for (std::size_t i = 0; i < st.visibleEntries.size(); ++i) {
+            const auto& a = st.visibleEntries[i].entry;
+            const auto& b = newVisible[i].entry;
+            if (a.name != b.name || a.kind != b.kind || a.size != b.size ||
+                a.modifiedEpochSeconds != b.modifiedEpochSeconds || a.isHidden != b.isHidden) {
+                visibleUnchanged = false;
+                break;
+            }
+        }
+    }
+
+    st.allEntries = outcome.entries;
+    if (!visibleUnchanged) {
+        st.visibleEntries = std::move(newVisible);
+        st.visibleIndex.clear();
+        st.visibleIndex.reserve(st.visibleEntries.size());
+        for (std::size_t i = 0; i < st.visibleEntries.size(); ++i) {
+            st.visibleIndex[st.visibleEntries[i].entry.name] = i;
+        }
+        st.totals = Listing::computeTotals(st.visibleEntries);
+        ++st.entriesVersion;
+
+        st.highlighted.clear();
+        if (st.quickFilter.has_value() && !st.quickFilter->filterMode) {
+            QuickFilterMatcher matcher(st.quickFilter->pattern);
+            for (const auto& item : st.visibleEntries) {
+                if (matcher.matches(item.entry.name)) {
+                    st.highlighted.insert(item.entry.name);
+                }
+            }
+        }
     }
 
     if (st.pendingSelection.has_value()) {

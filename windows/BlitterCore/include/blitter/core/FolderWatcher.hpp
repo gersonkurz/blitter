@@ -18,10 +18,12 @@ public:
 
     void watch(const std::wstring& folderPath, std::function<void(const std::wstring&)> onChanged);
     void stop();
+    const std::wstring& watchedFolder() const noexcept { return watchedFolder_; }
 
 private:
     std::atomic<bool> running_{false};
     void* stopEvent_ = nullptr; // HANDLE
+    std::wstring watchedFolder_;
     std::thread thread_;
 };
 
