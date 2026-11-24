@@ -1,0 +1,26 @@
+name: Windows Build & Verify
+
+on:
+  push:
+    branches: [ main, windows-by-gemini ]
+  pull_request:
+
+jobs:
+  verify-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Windows module boundaries
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File windows/scripts/check-boundaries.ps1
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore, Build, and Test (Debug x64)
+        shell: pwsh
+        run: |
+          msbuild windows/Blitter.sln /t:Restore /p:Platform=x64 /p:Configuration=Debug /m /v:minimal
+          msbuild windows/Blitter.sln /t:Build /p:Platform=x64 /p:Configuration=Debug /m /v:minimal
+          windows/build/bin/x64/Debug/BlitterTests/BlitterTests.exe

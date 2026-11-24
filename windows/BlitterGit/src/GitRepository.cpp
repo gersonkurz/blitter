@@ -1,0 +1,375 @@
+#include "blitter/git/GitRepository.hpp"
+#include "blitter/core/Paths.hpp"
+
+#include <Windows.h>
+
+#include <algorithm>
+#include <cwctype>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace blitter::git {
+
+namespace {
+
+std::wstring utf8ToWide(std::string_view utf8) {
+    if (utf8.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
+    return out;
+}
+
+std::wstring lowerCopy(std::wstring_view s) {
+    std::wstring out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+    return out;
+}
+
+std::wstring trimEnd(std::wstring s) {
+    while (!s.empty() && (s.back() == L'\r' || s.back() == L'\n' || s.back() == L' ')) {
+        s.pop_back();
+    }
+    return s;
+}
+
+std::vector<std::string> splitLines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::istringstream ss(text);
+    std::string line;
+    while (std::getline(ss, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
+} // namespace
+
+std::optional<std::wstring> GitRepository::findRepoRoot(const std::wstring& path) {
+    const auto res = core::GitProcess::run(path, {L"rev-parse", L"--show-toplevel"});
+    if (!res.ok()) {
+        return std::nullopt;
+    }
+    const auto root = trimEnd(utf8ToWide(res.stdoutUtf8));
+    if (root.empty()) {
+        return std::nullopt;
+    }
+    return core::Paths::normalize(root);
+}
+
+FolderGitStatus GitRepository::queryFolderStatus(const std::wstring& folderPath, const core::CancellationFlag* cancel) {
+    FolderGitStatus status;
+    const auto rootOpt = findRepoRoot(folderPath);
+    if (!rootOpt.has_value()) {
+        return status;
+    }
+    status.isWorkingCopy = true;
+    status.repoRoot = *rootOpt;
+
+    const auto gitDir = core::Paths::join(status.repoRoot, L".git");
+    status.rebaseInProgress =
+        (GetFileAttributesW(core::Paths::join(gitDir, L"rebase-merge").c_str()) != INVALID_FILE_ATTRIBUTES) ||
+        (GetFileAttributesW(core::Paths::join(gitDir, L"rebase-apply").c_str()) != INVALID_FILE_ATTRIBUTES);
+
+    const auto res = core::GitProcess::run(
+        status.repoRoot,
+        {L"status", L"--porcelain=v2", L"--branch", L"-uall"},
+        cancel);
+    if (!res.ok()) {
+        return status;
+    }
+
+    const auto normFolder = core::Paths::normalize(folderPath);
+    const auto lowerFolder = lowerCopy(normFolder);
+    const auto lowerRoot = lowerCopy(status.repoRoot);
+
+    std::wstring relPrefix;
+    if (lowerFolder.size() > lowerRoot.size() && lowerFolder.starts_with(lowerRoot)) {
+        relPrefix = normFolder.substr(status.repoRoot.size());
+        if (!relPrefix.empty() && relPrefix.front() == L'\\') {
+            relPrefix.erase(relPrefix.begin());
+        }
+        std::replace(relPrefix.begin(), relPrefix.end(), L'\\', L'/');
+        if (!relPrefix.empty() && relPrefix.back() != L'/') {
+            relPrefix.push_back(L'/');
+        }
+    }
+    const auto lowerRelPrefix = lowerCopy(relPrefix);
+
+    for (const auto& line : splitLines(res.stdoutUtf8)) {
+        if (line.empty()) continue;
+        if (line.starts_with("# branch.head ")) {
+            status.branch = utf8ToWide(line.substr(14));
+        } else if (line.starts_with("# branch.upstream ")) {
+            status.upstream = utf8ToWide(line.substr(18));
+        } else if (line.starts_with("# branch.ab ")) {
+            std::istringstream ab(line.substr(12));
+            std::string aStr, bStr;
+            if (ab >> aStr >> bStr) {
+                if (aStr.size() > 1) status.ahead = std::abs(std::stoi(aStr));
+                if (bStr.size() > 1) status.behind = std::abs(std::stoi(bStr));
+            }
+        } else if (line[0] == '1' || line[0] == '2' || line[0] == 'u' || line[0] == '?') {
+            std::string relUtf8;
+            WorkingCopyState itemState = WorkingCopyState::Modified;
+            if (line[0] == '?') {
+                itemState = WorkingCopyState::Untracked;
+                if (line.size() > 2) relUtf8 = line.substr(2);
+            } else {
+                // Porcelain v2: path is after the 8th space (or 9th for rename '2').
+                const int spacesNeeded = (line[0] == '2') ? 9 : 8;
+                std::size_t pos = 0;
+                int seen = 0;
+                while (pos < line.size() && seen < spacesNeeded) {
+                    if (line[pos] == ' ') ++seen;
+                    ++pos;
+                }
+                if (pos < line.size()) {
+                    relUtf8 = line.substr(pos);
+                    const auto tab = relUtf8.find('\t');
+                    if (tab != std::string::npos) {
+                        relUtf8 = relUtf8.substr(0, tab);
+                    }
+                }
+            }
+            if (relUtf8.empty()) continue;
+
+            const auto relWide = utf8ToWide(relUtf8);
+            const auto lowerRel = lowerCopy(relWide);
+            if (!lowerRelPrefix.empty() && !lowerRel.starts_with(lowerRelPrefix)) {
+                continue;
+            }
+            const auto sub = relWide.substr(relPrefix.size());
+            const auto slash = sub.find(L'/');
+            const auto childName = (slash == std::wstring::npos) ? sub : sub.substr(0, slash);
+            const auto key = lowerCopy(childName);
+
+            auto& slot = status.entryStates[key];
+            if (itemState == WorkingCopyState::Modified || slot.state == WorkingCopyState::None) {
+                slot.state = itemState;
+            }
+        }
+    }
+
+    return status;
+}
+
+std::vector<GitCommitEntry> GitRepository::loadLog(const std::wstring& repoRoot, const std::wstring& targetPath, int limit) {
+    std::vector<std::wstring> args = {
+        L"log",
+        L"-n", std::to_wstring(limit),
+        L"--date=short",
+        L"--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s%x1f%b%x1e",
+    };
+    if (!targetPath.empty()) {
+        args.push_back(L"--");
+        args.push_back(targetPath);
+    }
+
+    const auto res = core::GitProcess::run(repoRoot, args);
+    std::vector<GitCommitEntry> commits;
+    if (!res.ok()) {
+        return commits;
+    }
+
+    std::size_t start = 0;
+    while (start < res.stdoutUtf8.size()) {
+        auto end = res.stdoutUtf8.find('\x1e', start);
+        if (end == std::string::npos) end = res.stdoutUtf8.size();
+        const auto record = res.stdoutUtf8.substr(start, end - start);
+        start = end + 1;
+
+        std::vector<std::string> fields;
+        std::size_t fStart = 0;
+        while (fStart <= record.size()) {
+            auto fEnd = record.find('\x1f', fStart);
+            if (fEnd == std::string::npos) fEnd = record.size();
+            fields.push_back(record.substr(fStart, fEnd - fStart));
+            if (fEnd == record.size()) break;
+            fStart = fEnd + 1;
+        }
+
+        if (fields.size() >= 5) {
+            GitCommitEntry c;
+            c.hash = trimEnd(utf8ToWide(fields[0]));
+            if (!c.hash.empty() && c.hash.front() == L'\n') c.hash.erase(c.hash.begin());
+            c.shortHash = utf8ToWide(fields[1]);
+            c.author = utf8ToWide(fields[2]);
+            c.date = utf8ToWide(fields[3]);
+            c.subject = utf8ToWide(fields[4]);
+            if (fields.size() >= 6) c.body = trimEnd(utf8ToWide(fields[5]));
+            if (!c.hash.empty()) {
+                commits.push_back(std::move(c));
+            }
+        }
+    }
+    return commits;
+}
+
+std::vector<GitChangedFile> GitRepository::loadCommitFiles(const std::wstring& repoRoot, const std::wstring& commitHash) {
+    const auto res = core::GitProcess::run(repoRoot, {L"diff-tree", L"--no-commit-id", L"--name-status", L"-r", commitHash});
+    std::vector<GitChangedFile> files;
+    if (!res.ok()) return files;
+
+    for (const auto& line : splitLines(res.stdoutUtf8)) {
+        const auto tab = line.find('\t');
+        if (tab == std::string::npos) continue;
+        GitChangedFile f;
+        f.statusCode = utf8ToWide(line.substr(0, tab));
+        f.relativePath = utf8ToWide(line.substr(tab + 1));
+        files.push_back(std::move(f));
+    }
+    return files;
+}
+
+std::optional<std::wstring> GitRepository::exportRevisionToTemp(
+    const std::wstring& repoRoot, const std::wstring& rev, const std::wstring& relativePath) {
+    std::wstring gitPath = relativePath;
+    std::replace(gitPath.begin(), gitPath.end(), L'\\', L'/');
+    const auto res = core::GitProcess::run(repoRoot, {L"show", rev + L":" + gitPath});
+    if (!res.ok()) {
+        return std::nullopt;
+    }
+    wchar_t tempDir[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, tempDir);
+    const auto fileName = core::Paths::fileName(relativePath);
+    const auto outPath = core::Paths::join(tempDir, L"blitter_" + rev.substr(0, 7) + L"_" + fileName);
+    std::ofstream out(outPath, std::ios::binary);
+    if (!out.is_open()) return std::nullopt;
+    out.write(res.stdoutUtf8.data(), static_cast<std::streamsize>(res.stdoutUtf8.size()));
+    return outPath;
+}
+
+std::vector<GitChangedFile> GitRepository::loadWorkingChanges(const std::wstring& repoRoot) {
+    const auto res = core::GitProcess::run(repoRoot, {L"status", L"--porcelain", L"-uall"});
+    std::vector<GitChangedFile> files;
+    if (!res.ok()) return files;
+
+    for (const auto& line : splitLines(res.stdoutUtf8)) {
+        if (line.size() < 4) continue;
+        GitChangedFile f;
+        f.statusCode = utf8ToWide(line.substr(0, 2));
+        f.relativePath = utf8ToWide(line.substr(3));
+        f.checked = (f.statusCode != L"??");
+        files.push_back(std::move(f));
+    }
+    return files;
+}
+
+core::GitCommandResult GitRepository::commitSelected(
+    const std::wstring& repoRoot,
+    const std::vector<std::wstring>& relativePaths,
+    const std::wstring& message,
+    bool pushAfter) {
+    if (relativePaths.empty()) {
+        core::GitCommandResult err;
+        err.stderrUtf8 = "No files selected to commit.";
+        return err;
+    }
+
+    std::vector<std::wstring> addArgs = {L"add", L"--"};
+    for (const auto& p : relativePaths) {
+        addArgs.push_back(p);
+    }
+    auto addRes = core::GitProcess::run(repoRoot, addArgs);
+    if (!addRes.ok()) {
+        return addRes;
+    }
+
+    std::vector<std::wstring> commitArgs = {L"commit", L"-m", message, L"--"};
+    for (const auto& p : relativePaths) {
+        commitArgs.push_back(p);
+    }
+    auto commitRes = core::GitProcess::run(repoRoot, commitArgs);
+    if (!commitRes.ok() || !pushAfter) {
+        return commitRes;
+    }
+
+    auto pushRes = core::GitProcess::run(repoRoot, {L"push"});
+    pushRes.stdoutUtf8 = commitRes.stdoutUtf8 + "\n" + pushRes.stdoutUtf8;
+    return pushRes;
+}
+
+core::GitCommandResult GitRepository::runSync(const std::wstring& repoRoot, GitSyncAction action, const core::CancellationFlag* cancel) {
+    switch (action) {
+    case GitSyncAction::Fetch:
+        return core::GitProcess::run(repoRoot, {L"fetch", L"--prune"}, cancel);
+    case GitSyncAction::PullRebase:
+        return core::GitProcess::run(repoRoot, {L"pull", L"--rebase"}, cancel);
+    case GitSyncAction::FetchAndRebase: {
+        auto fetchRes = core::GitProcess::run(repoRoot, {L"fetch", L"--prune"}, cancel);
+        if (!fetchRes.ok()) return fetchRes;
+        auto rebaseRes = core::GitProcess::run(repoRoot, {L"rebase", L"@{u}"}, cancel);
+        rebaseRes.stdoutUtf8 = fetchRes.stdoutUtf8 + "\n" + rebaseRes.stdoutUtf8;
+        return rebaseRes;
+    }
+    case GitSyncAction::Push:
+        return core::GitProcess::run(repoRoot, {L"push"}, cancel); // Never --force.
+    case GitSyncAction::AbortRebase:
+        return core::GitProcess::run(repoRoot, {L"rebase", L"--abort"}, cancel);
+    }
+    return {};
+}
+
+std::wstring GitRepository::deriveFolderName(const std::wstring& url) {
+    std::wstring s = trimEnd(url);
+    while (!s.empty() && (s.back() == L'/' || s.back() == L'\\')) {
+        s.pop_back();
+    }
+    const auto sep = s.find_last_of(L"/\\:");
+    std::wstring name = (sep == std::wstring::npos) ? s : s.substr(sep + 1);
+    if (name.size() > 4 && lowerCopy(name.substr(name.size() - 4)) == L".git") {
+        name.resize(name.size() - 4);
+    }
+    return name;
+}
+
+core::GitCommandResult GitRepository::cloneRepository(
+    const std::wstring& url,
+    const std::wstring& parentFolder,
+    const std::wstring& folderName,
+    const core::CancellationFlag* cancel) {
+    std::vector<std::wstring> args = {L"clone", url};
+    if (!folderName.empty()) {
+        args.push_back(folderName);
+    }
+    return core::GitProcess::run(parentFolder, args, cancel);
+}
+
+std::vector<std::wstring> GitRepository::previewClean(
+    const std::wstring& repoRoot,
+    const std::wstring& targetFolder,
+    bool includeUntrackedDirs,
+    bool includeIgnored) {
+    std::wstring flags = L"-n";
+    if (includeUntrackedDirs) flags += L"d";
+    if (includeIgnored) flags += L"x";
+
+    const auto res = core::GitProcess::run(targetFolder.empty() ? repoRoot : targetFolder, {L"clean", flags});
+    std::vector<std::wstring> items;
+    if (!res.ok()) return items;
+
+    const std::string prefix = "Would remove ";
+    const auto base = targetFolder.empty() ? repoRoot : targetFolder;
+    for (const auto& line : splitLines(res.stdoutUtf8)) {
+        if (line.starts_with(prefix)) {
+            auto rel = utf8ToWide(line.substr(prefix.size()));
+            items.push_back(core::Paths::join(base, rel));
+        }
+    }
+    return items;
+}
+
+core::FileOpResult GitRepository::executeClean(const std::vector<std::wstring>& fullPaths, bool moveToRecycleBin) {
+    if (moveToRecycleBin) {
+        return core::FileOperations::moveToRecycleBin(fullPaths);
+    }
+    return core::FileOperations::deleteImmediately(fullPaths);
+}
+
+} // namespace blitter::git

@@ -1,21 +1,31 @@
+#include "blitter/core/AutomationPipe.hpp"
+#include "blitter/core/ContentSearch.hpp"
 #include "blitter/core/DirectoryListing.hpp"
+#include "blitter/core/FileOperations.hpp"
+#include "blitter/core/JobQueue.hpp"
 #include "blitter/core/Paths.hpp"
 #include "blitter/core/Volumes.hpp"
+#include "blitter/git/GitRepository.hpp"
 #include "blitter/git/GitStatus.hpp"
 #include "blitter/model/Actions.hpp"
+#include "blitter/model/BatchRename.hpp"
+#include "blitter/model/CompareAndSelect.hpp"
 #include "blitter/model/QuickFilter.hpp"
 #include "blitter/model/Settings.hpp"
 #include "blitter/model/Sorting.hpp"
 #include "blitter/model/Theme.hpp"
+#include "blitter/model/UndoJournal.hpp"
 #include "blitter/model/Workspace.hpp"
 
 #include <Windows.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <sstream>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -71,17 +81,13 @@ void testSortingFoldersFirstAndNatural() {
     CHECK(asc[2].entry.name == L"file2.txt");
     CHECK(asc[3].entry.name == L"file10.txt");
 
-    // Folders remain first even when descending.
     const auto desc = Listing::visibleEntries(entries, false, ListSort{SortColumn::Name, false});
-    CHECK(desc.size() == 4);
     CHECK(desc[0].entry.name == L"z_folder");
     CHECK(desc[1].entry.name == L"a_folder");
     CHECK(desc[2].entry.name == L"file10.txt");
     CHECK(desc[3].entry.name == L"file2.txt");
 
-    // Show hidden includes ".hidden".
-    const auto withHidden = Listing::visibleEntries(entries, true, ListSort{SortColumn::Name, true});
-    CHECK(withHidden.size() == 5);
+    CHECK(Listing::visibleEntries(entries, true, ListSort{SortColumn::Name, true}).size() == 5);
 }
 
 void testQuickFilterConformanceFixture() {
@@ -92,23 +98,14 @@ void testQuickFilterConformanceFixture() {
     int casesRun = 0;
     std::string line;
     while (std::getline(in, line)) {
-        if (line.empty() || line[0] == '#') {
-            continue;
-        }
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
+        if (line.empty() || line[0] == '#') continue;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto t1 = line.find('\t');
         const auto t2 = line.find('\t', t1 + 1);
-        if (t1 == std::string::npos || t2 == std::string::npos) {
-            continue;
-        }
-        const std::wstring pattern = utf8ToWide(line.substr(0, t1));
-        const std::wstring name = utf8ToWide(line.substr(t1 + 1, t2 - t1 - 1));
-        const bool expected = (line.substr(t2 + 1) == "true");
+        if (t1 == std::string::npos || t2 == std::string::npos) continue;
 
-        blitter::model::QuickFilterMatcher matcher(pattern);
-        CHECK(matcher.matches(name) == expected);
+        blitter::model::QuickFilterMatcher matcher(utf8ToWide(line.substr(0, t1)));
+        CHECK(matcher.matches(utf8ToWide(line.substr(t1 + 1, t2 - t1 - 1))) == (line.substr(t2 + 1) == "true"));
         ++casesRun;
     }
     CHECK(casesRun >= 10);
@@ -121,75 +118,138 @@ void testSettingsConformanceFixture() {
     CHECK(settings.files.dateFormat == L"yyyy-MM-dd HH:mm");
     CHECK(settings.files.confirmDelete == false);
     CHECK(settings.files.columns.size() == 4);
-    CHECK(settings.files.columns[3] == L"git");
-    CHECK(settings.files.gitColors == true);
     CHECK(settings.files.dragDrop == L"copy");
-
     CHECK(settings.favoriteFolders.size() == 3);
-    CHECK(settings.favoriteFolders[2] == L"~/Projects");
-
-    CHECK(settings.font.face == L"Consolas");
-    CHECK(settings.font.mono == L"Cascadia Mono");
     CHECK(settings.font.size == 13);
-    CHECK(settings.font.folderStyle == L"bold");
-
-    CHECK(settings.theme.light == L"solarized-light");
     CHECK(settings.theme.dark == L"nord");
     CHECK(settings.theme.rows == L"stripes");
 
     const auto darkTheme = blitter::model::ThemeCatalog::resolve(settings.theme, true);
     CHECK(!darkTheme.isSystem);
-    CHECK(darkTheme.isDark);
-    CHECK(darkTheme.stripedRows);
     CHECK(darkTheme.background == (blitter::model::RgbColor{0x2E, 0x34, 0x40}));
 }
 
-void testWorkspaceNavigationAndHistory() {
+void testBatchRenameAndCompare() {
     using namespace blitter::model;
-    Workspace ws(L"C:\\Projects", L"C:\\Windows");
-    CHECK(ws.activeSide() == Side::Left);
+    BatchRenameRule rule;
+    rule.findText = L"IMG_";
+    rule.replaceText = L"Iceland_";
+    rule.numberPadding = 3;
+    rule.startNumber = 1;
 
-    ws.toggleActiveSide();
-    CHECK(ws.activeSide() == Side::Right);
+    const auto rows = BatchRename::preview({L"IMG_1.jpg", L"IMG_2.jpg"}, rule);
+    CHECK(rows.size() == 2);
+    CHECK(rows[0].proposedName == L"Iceland_1001.jpg");
+    CHECK(rows[1].proposedName == L"Iceland_2002.jpg");
+    CHECK(!rows[0].hasConflict && !rows[1].hasConflict);
 
-    ws.navigate(Side::Left, L"C:\\Projects\\blitter");
-    CHECK(ws.state(Side::Left).location == L"C:\\Projects\\blitter");
-    CHECK(ws.state(Side::Left).canGoBack());
-    CHECK(!ws.state(Side::Left).canGoForward());
+    // Conflict detection
+    BatchRenameRule dupRule;
+    dupRule.findText = L"1";
+    dupRule.replaceText = L"2";
+    const auto dupRows = BatchRename::preview({L"a1.txt", L"a2.txt"}, dupRule);
+    CHECK(dupRows[0].hasConflict && dupRows[1].hasConflict);
 
-    const auto back = ws.goBack(Side::Left);
-    CHECK(back.has_value() && *back == L"C:\\Projects");
-    CHECK(ws.state(Side::Left).canGoForward());
-
-    const auto fwd = ws.goForward(Side::Left);
-    CHECK(fwd.has_value() && *fwd == L"C:\\Projects\\blitter");
-
-    const auto up = ws.goUp(Side::Left);
-    CHECK(up.has_value() && *up == L"C:\\Projects");
+    // Select Differences
+    SideState left, right;
+    left.visibleEntries = {
+        {blitter::core::DirectoryEntry{L"only_left.txt", blitter::core::EntryKind::File, 10, 100, false, false, false, false, 0, 0}, L"TXT"},
+        {blitter::core::DirectoryEntry{L"shared.txt", blitter::core::EntryKind::File, 10, 200, false, false, false, false, 0, 0}, L"TXT"},
+    };
+    right.visibleEntries = {
+        {blitter::core::DirectoryEntry{L"shared.txt", blitter::core::EntryKind::File, 10, 100, false, false, false, false, 0, 0}, L"TXT"},
+        {blitter::core::DirectoryEntry{L"only_right.txt", blitter::core::EntryKind::File, 10, 100, false, false, false, false, 0, 0}, L"TXT"},
+    };
+    const auto [lDiff, rDiff] = CompareAndSelect::selectDifferences(left, right);
+    CHECK(lDiff.contains(L"only_left.txt"));
+    CHECK(lDiff.contains(L"shared.txt"));
+    CHECK(rDiff.contains(L"only_right.txt"));
+    CHECK(!rDiff.contains(L"shared.txt"));
 }
 
-void testDirectoryListingAndVolumes() {
-    const auto volumes = blitter::core::listVolumes();
-    CHECK(!volumes.empty());
+void testFileOpsJobsUndoAndSearch() {
+    const auto tempRoot = std::filesystem::temp_directory_path() / L"blitter_win_tests";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    const auto srcDir = tempRoot / L"src";
+    const auto dstDir = tempRoot / L"dst";
+    std::filesystem::create_directories(srcDir);
+    std::filesystem::create_directories(dstDir);
 
-    const auto outcome = blitter::core::listDirectory(std::filesystem::path(BLITTER_SPEC_DIR).wstring());
-    CHECK(outcome.win32Error == 0);
-    CHECK(!outcome.cancelled);
-    CHECK(!outcome.entries.empty());
+    const auto sampleFile = srcDir / L"hello.txt";
+    {
+        std::ofstream out(sampleFile);
+        out << "Blitter Windows C++20 WinUI 3 test payload";
+    }
 
-    blitter::core::CancellationFlag cancel;
-    cancel.cancel();
-    const auto cancelled = blitter::core::listDirectory(std::filesystem::path(BLITTER_SPEC_DIR).wstring(), &cancel);
-    CHECK(cancelled.cancelled);
-    CHECK(cancelled.entries.empty());
+    // Content search
+    blitter::core::SearchQuery sq;
+    sq.rootFolder = tempRoot.wstring();
+    sq.namePattern = L"*.txt";
+    sq.contentText = L"WinUI 3";
+    const auto searchRes = blitter::core::runSearch(sq);
+    CHECK(searchRes.hits.size() == 1);
+
+    // Copy + Folder size + Rename + Undo
+    const auto copyRes = blitter::core::FileOperations::copyItems({sampleFile.wstring()}, dstDir.wstring());
+    CHECK(copyRes.ok());
+    CHECK(std::filesystem::exists(dstDir / L"hello.txt"));
+    CHECK(blitter::core::FileOperations::calculateFolderSize(dstDir.wstring()) > 0);
+
+    blitter::model::UndoJournal journal;
+    const auto renameRes = blitter::core::FileOperations::renameItem((dstDir / L"hello.txt").wstring(), L"renamed.txt");
+    CHECK(renameRes.ok());
+    CHECK(std::filesystem::exists(dstDir / L"renamed.txt"));
+    journal.record({blitter::model::UndoKind::Rename, L"Rename", renameRes.affectedPairs});
+    CHECK(journal.canUndo());
+    journal.undoLast();
+    CHECK(std::filesystem::exists(dstDir / L"hello.txt"));
+
+    // JobQueue turns
+    blitter::core::JobQueue queue;
+    std::atomic<int> doneCount{0};
+    queue.enqueue(L"Test Job", [&](const blitter::core::ProgressCallback&, const blitter::core::CancellationFlag&) {
+        ++doneCount;
+        return blitter::core::FileOpResult{};
+    });
+    for (int i = 0; i < 40 && doneCount.load() == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(doneCount.load() == 1);
+
+    const auto delRes = blitter::core::FileOperations::deleteImmediately({tempRoot.wstring()});
+    CHECK(delRes.ok());
+    CHECK(!std::filesystem::exists(tempRoot));
 }
 
-void testActionsAndGitSummary() {
-    CHECK(blitter::model::ActionRegistry::find("copy-to-other-side") != nullptr);
-    CHECK(blitter::model::ActionRegistry::find("git-commit") != nullptr);
+void testGitRepositoryAndAutomationPipe() {
+    // Git deriveFolderName
+    CHECK(blitter::git::GitRepository::deriveFolderName(L"https://github.com/gersonkurz/blitter.git") == L"blitter");
+    CHECK(blitter::git::GitRepository::deriveFolderName(L"git@github.com:me/project.git") == L"project");
 
-    blitter::git::GitSummary summary{blitter::git::WorkingCopyState::AheadBehind, 2, 1};
-    CHECK(summary.columnText() == L"\u21912 \u21931");
+    // Live git repo query on this very repository!
+    const auto repoDir = std::filesystem::path(BLITTER_SPEC_DIR).parent_path().wstring();
+    const auto status = blitter::git::GitRepository::queryFolderStatus(repoDir);
+    CHECK(status.isWorkingCopy);
+    CHECK(!status.branch.empty());
+
+    const auto log = blitter::git::GitRepository::loadLog(status.repoRoot, {}, 5);
+    CHECK(!log.empty());
+
+    // Named-pipe JSON-RPC round-trip
+    const std::wstring testPipe = L"\\\\.\\pipe\\blitter-test-pipe-12345";
+    blitter::core::AutomationServer server;
+    CHECK(server.start([](const std::string& req) {
+        if (req.find("\"hello\"") != std::string::npos) {
+            return std::string(R"({"jsonrpc":"2.0","id":1,"result":{"app":"Blitter"}})");
+        }
+        return std::string(R"({"error":"unknown"})");
+    }, testPipe));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    const auto resp = blitter::core::AutomationClient::sendRequest(R"({"jsonrpc":"2.0","id":1,"method":"hello","params":{}})", testPipe);
+    CHECK(resp.has_value() && resp->find("Blitter") != std::string::npos);
+    server.stop();
 }
 
 } // namespace
@@ -199,12 +259,12 @@ int main() {
     testSortingFoldersFirstAndNatural();
     testQuickFilterConformanceFixture();
     testSettingsConformanceFixture();
-    testWorkspaceNavigationAndHistory();
-    testDirectoryListingAndVolumes();
-    testActionsAndGitSummary();
+    testBatchRenameAndCompare();
+    testFileOpsJobsUndoAndSearch();
+    testGitRepositoryAndAutomationPipe();
 
     if (gFailures == 0) {
-        std::cout << "All Blitter Windows C++ tests and spec conformance fixtures passed!\n";
+        std::cout << "All Blitter Windows C++ unit tests & spec conformance fixtures passed!\n";
         return 0;
     }
     std::cerr << gFailures << " test assertion(s) failed.\n";

@@ -3,21 +3,61 @@
 #include "MainWindow.g.h"
 #include "FileEntryViewModel.h"
 
+#include "blitter/core/AutomationPipe.hpp"
 #include "blitter/core/DirectoryListing.hpp"
+#include "blitter/core/FolderWatcher.hpp"
+#include "blitter/core/JobQueue.hpp"
+#include "blitter/git/GitRepository.hpp"
+#include "blitter/model/Theme.hpp"
+#include "blitter/model/UndoJournal.hpp"
 #include "blitter/model/Workspace.hpp"
 
 #include <memory>
+#include <unordered_map>
 
 namespace winrt::BlitterApp::implementation {
 
 struct MainWindow : MainWindowT<MainWindow> {
     MainWindow();
+    ~MainWindow();
 
-    // Toolbar handlers
+    // Menu & Toolbar actions
     void OnToggleHiddenClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRefreshClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnSwitchSideClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRevealInExplorerClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnNewFolderClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRenameClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnBatchRenameClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCopyToOtherSideClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnMoveToOtherSideClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFolderSizesClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCompareFilesClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCompareFoldersClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnTrashClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnDeleteImmediatelyClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnUndoClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCopyPathClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCopyNameClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSelectPatternClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSelectDifferencesClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnToggleFindClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRunSearchClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnFindResultDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
+    void OnThemeSelectedClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnShowJobsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCancelJobsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnActiveBackClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnActiveForwardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnActiveUpClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGitLogClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGitCommitClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGitSyncClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGitCloneClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnGitCleanClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOpenTerminalClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOpenCodeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOpenSettingsFileClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
     // Keyboard & focus
     void OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
@@ -52,19 +92,39 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnRightSortModified(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRightSortKind(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
-    // Shared tree lazy expansion
     void OnTreeExpanding(Microsoft::UI::Xaml::Controls::TreeView const&, Microsoft::UI::Xaml::Controls::TreeViewExpandingEventArgs const&);
 
 private:
     void loadSideAsync(blitter::model::Side side, const std::wstring& folderPath);
+    void reloadBothSides();
     void populateTreeRoots(Microsoft::UI::Xaml::Controls::TreeView const& tree);
+    void applyTheme();
     void render();
     void renderSide(blitter::model::Side side);
+    void renderJobsStrip();
     void openSelectedOnSide(blitter::model::Side side);
+    std::vector<std::wstring> selectedFullPaths(blitter::model::Side side) const;
+    void startAutomationServer();
+    std::string handleAutomationRequest(const std::string& requestLine);
 
     blitter::model::Workspace workspace_;
+    blitter::model::ResolvedTheme resolvedTheme_;
+    blitter::core::JobQueue jobQueue_;
+    blitter::model::UndoJournal undoJournal_;
+    blitter::core::FolderWatcher leftWatcher_;
+    blitter::core::FolderWatcher rightWatcher_;
+    blitter::core::AutomationServer automationServer_;
+
+    blitter::git::FolderGitStatus leftGit_;
+    blitter::git::FolderGitStatus rightGit_;
+    std::unordered_map<std::wstring, std::int64_t> leftFolderSizes_;
+    std::unordered_map<std::wstring, std::int64_t> rightFolderSizes_;
+
     std::shared_ptr<blitter::core::CancellationFlag> leftCancel_;
     std::shared_ptr<blitter::core::CancellationFlag> rightCancel_;
+    std::shared_ptr<blitter::core::CancellationFlag> searchCancel_;
+    std::wstring searchRootFolder_;
+
     std::uint64_t leftRenderedVersion_ = 0;
     std::uint64_t rightRenderedVersion_ = 0;
     bool updatingSelection_ = false;

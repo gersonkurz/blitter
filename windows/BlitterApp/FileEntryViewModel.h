@@ -11,6 +11,8 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
         hstring const& sizeText,
         hstring const& modifiedText,
         hstring const& kindText,
+        hstring const& gitText,
+        Microsoft::UI::Xaml::Media::Brush const& nameBrush,
         bool isFolder,
         bool isHighlighted,
         bool isHidden)
@@ -19,6 +21,8 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
           sizeText_(sizeText),
           modifiedText_(modifiedText),
           kindText_(kindText),
+          gitText_(gitText),
+          nameBrush_(nameBrush),
           isFolder_(isFolder),
           isHighlighted_(isHighlighted),
           isHidden_(isHidden) {}
@@ -28,6 +32,8 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
     hstring SizeText() const noexcept { return sizeText_; }
     hstring ModifiedText() const noexcept { return modifiedText_; }
     hstring KindText() const noexcept { return kindText_; }
+    hstring GitText() const noexcept { return gitText_; }
+    Microsoft::UI::Xaml::Media::Brush NameBrush() const noexcept { return nameBrush_; }
     bool IsFolder() const noexcept { return isFolder_; }
     bool IsHighlighted() const noexcept { return isHighlighted_; }
     bool IsHidden() const noexcept { return isHidden_; }
@@ -39,6 +45,8 @@ private:
     hstring sizeText_;
     hstring modifiedText_;
     hstring kindText_;
+    hstring gitText_;
+    Microsoft::UI::Xaml::Media::Brush nameBrush_{nullptr};
     bool isFolder_ = false;
     bool isHighlighted_ = false;
     bool isHidden_ = false;

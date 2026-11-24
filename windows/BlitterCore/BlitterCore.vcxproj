@@ -37,12 +37,26 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="include\blitter\core\AutomationPipe.hpp" />
+    <ClInclude Include="include\blitter\core\ContentSearch.hpp" />
+    <ClInclude Include="include\blitter\core\DiffTools.hpp" />
     <ClInclude Include="include\blitter\core\DirectoryListing.hpp" />
+    <ClInclude Include="include\blitter\core\FileOperations.hpp" />
+    <ClInclude Include="include\blitter\core\FolderWatcher.hpp" />
+    <ClInclude Include="include\blitter\core\GitProcess.hpp" />
+    <ClInclude Include="include\blitter\core\JobQueue.hpp" />
     <ClInclude Include="include\blitter\core\Paths.hpp" />
     <ClInclude Include="include\blitter\core\Volumes.hpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\AutomationPipe.cpp" />
+    <ClCompile Include="src\ContentSearch.cpp" />
+    <ClCompile Include="src\DiffTools.cpp" />
     <ClCompile Include="src\DirectoryListing.cpp" />
+    <ClCompile Include="src\FileOperations.cpp" />
+    <ClCompile Include="src\FolderWatcher.cpp" />
+    <ClCompile Include="src\GitProcess.cpp" />
+    <ClCompile Include="src\JobQueue.cpp" />
     <ClCompile Include="src\Paths.cpp" />
     <ClCompile Include="src\Volumes.cpp" />
   </ItemGroup>

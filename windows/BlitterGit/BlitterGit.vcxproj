@@ -45,9 +45,11 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="include\blitter\git\GitRepository.hpp" />
     <ClInclude Include="include\blitter\git\GitStatus.hpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\GitRepository.cpp" />
     <ClCompile Include="src\GitStatus.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

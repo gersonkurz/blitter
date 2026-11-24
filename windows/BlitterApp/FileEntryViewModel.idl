@@ -4,13 +4,25 @@ namespace BlitterApp
     [default_interface]
     runtimeclass FileEntryViewModel
     {
-        FileEntryViewModel(String name, String glyph, String sizeText, String modifiedText, String kindText, Boolean isFolder, Boolean isHighlighted, Boolean isHidden);
+        FileEntryViewModel(
+            String name,
+            String glyph,
+            String sizeText,
+            String modifiedText,
+            String kindText,
+            String gitText,
+            Microsoft.UI.Xaml.Media.Brush nameBrush,
+            Boolean isFolder,
+            Boolean isHighlighted,
+            Boolean isHidden);
 
         String Name { get; };
         String Glyph { get; };
         String SizeText { get; };
         String ModifiedText { get; };
         String KindText { get; };
+        String GitText { get; };
+        Microsoft.UI.Xaml.Media.Brush NameBrush { get; };
         Boolean IsFolder { get; };
         Boolean IsHighlighted { get; };
         Boolean IsHidden { get; };

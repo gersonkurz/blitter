@@ -43,19 +43,25 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="include\blitter\model\Actions.hpp" />
+    <ClInclude Include="include\blitter\model\BatchRename.hpp" />
+    <ClInclude Include="include\blitter\model\CompareAndSelect.hpp" />
     <ClInclude Include="include\blitter\model\QuickFilter.hpp" />
     <ClInclude Include="include\blitter\model\Settings.hpp" />
     <ClInclude Include="include\blitter\model\Side.hpp" />
     <ClInclude Include="include\blitter\model\Sorting.hpp" />
     <ClInclude Include="include\blitter\model\Theme.hpp" />
+    <ClInclude Include="include\blitter\model\UndoJournal.hpp" />
     <ClInclude Include="include\blitter\model\Workspace.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\Actions.cpp" />
+    <ClCompile Include="src\BatchRename.cpp" />
+    <ClCompile Include="src\CompareAndSelect.cpp" />
     <ClCompile Include="src\QuickFilter.cpp" />
     <ClCompile Include="src\Settings.cpp" />
     <ClCompile Include="src\Sorting.cpp" />
     <ClCompile Include="src\Theme.cpp" />
+    <ClCompile Include="src\UndoJournal.cpp" />
     <ClCompile Include="src\Workspace.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
