@@ -9,20 +9,28 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid x:Name="RootGrid" PreviewKeyDown="OnRootPreviewKeyDown" PointerWheelChanged="OnRootPointerWheelChanged">
+    <Grid x:Name="RootGrid" PreviewKeyDown="OnRootPreviewKeyDown" CharacterReceived="OnRootCharacterReceived" PointerWheelChanged="OnRootPointerWheelChanged">
         <Grid.Resources>
             <DataTemplate x:Key="FileEntryTemplate" x:DataType="local:FileEntryViewModel">
-                <Grid Opacity="{x:Bind ItemOpacity}" Padding="4,1" ColumnSpacing="6">
+                <Grid Opacity="{x:Bind ItemOpacity}" Padding="4,1" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="20" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="{x:Bind SizeColWidth}" />
-                        <ColumnDefinition Width="{x:Bind ModColWidth}" />
-                        <ColumnDefinition Width="{x:Bind KindColWidth}" />
-                        <ColumnDefinition Width="{x:Bind GitColWidth}" />
+                        <ColumnDefinition Width="{x:Bind SizeColWidth, Mode=OneWay}" />
+                        <ColumnDefinition Width="{x:Bind ModColWidth, Mode=OneWay}" />
+                        <ColumnDefinition Width="{x:Bind KindColWidth, Mode=OneWay}" />
+                        <ColumnDefinition Width="{x:Bind GitColWidth, Mode=OneWay}" />
                     </Grid.ColumnDefinitions>
                     <FontIcon Grid.Column="0" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind FontSize}" Glyph="{x:Bind Glyph}" Foreground="{x:Bind NameBrush}" VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" Foreground="{x:Bind NameBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind Name}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" FontWeight="{x:Bind NameFontWeight}"
+                                   Foreground="{x:Bind NameBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   Visibility="{x:Bind DisplayVisibility, Mode=OneWay}" />
+                        <TextBox Text="{x:Bind EditText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}"
+                                 Padding="4,1" MinHeight="24" VerticalAlignment="Center"
+                                 Visibility="{x:Bind EditVisibility, Mode=OneWay}"
+                                 KeyDown="OnInlineRenameKeyDown" LostFocus="OnInlineRenameLostFocus" />
+                    </Grid>
                     <TextBlock Grid.Column="2" Text="{x:Bind SizeText}" FontSize="{x:Bind FontSize}" HorizontalAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.85" />
                     <TextBlock Grid.Column="3" Text="{x:Bind ModifiedText}" FontSize="{x:Bind FontSize}" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.85" />
                     <TextBlock Grid.Column="4" Text="{x:Bind KindText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Opacity="0.75" />
@@ -47,7 +55,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Integrated Title Bar (MenuBar + Icon-Only Toolbar + Elevation + Caption Inset, inspired by pserv6) -->
+        <!-- Integrated Title Bar (MenuBar + Icon-Only Toolbar + Elevation + Caption Inset) -->
         <Grid x:Name="TitleBarRow" Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="46"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,4,0">
@@ -112,6 +120,7 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7A7;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="Select All" Click="OnSelectAllClick" KeyboardAcceleratorTextOverride="Ctrl+A" />
                     <MenuFlyoutItem Text="Copy Path" Click="OnCopyPathClick" KeyboardAcceleratorTextOverride="Ctrl+Alt+C">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71B;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -138,6 +147,9 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
+                    <MenuFlyoutSubItem x:Name="ThemeSubMenu" Text="Theme">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE790;" /></MenuFlyoutSubItem.Icon>
+                    </MenuFlyoutSubItem>
                     <MenuFlyoutItem Text="Choose Font…" Click="OnChooseFontClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -149,9 +161,6 @@
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Reset Zoom" Click="OnZoomResetClick" KeyboardAcceleratorTextOverride="Ctrl+0" />
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Color Schemes &amp; Settings…" Click="OnSettingsClick" KeyboardAcceleratorTextOverride="Ctrl+,">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE790;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Jobs…" Click="OnShowJobsClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -213,7 +222,7 @@
                 </MenuBarItem>
             </MenuBar>
 
-            <!-- Icon-only toolbar buttons directly in the title bar (tooltips carry labels) -->
+            <!-- Icon-only toolbar buttons directly in the title bar -->
             <StackPanel x:Name="TitleToolBar" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="8,0,8,0">
                 <ToggleButton x:Name="HiddenToggleButton" Click="OnToggleHiddenClick" Padding="6" ToolTipService.ToolTip="Show Hidden Files (Ctrl+H)">
                     <FontIcon Glyph="&#xE890;" FontSize="14" />
@@ -231,7 +240,7 @@
                 <Button Click="OnMoveToOtherSideClick" Padding="6" ToolTipService.ToolTip="Move to Other Side (F6)">
                     <FontIcon Glyph="&#xE8DE;" FontSize="14" />
                 </Button>
-                <Button Click="OnRenameClick" Padding="6" ToolTipService.ToolTip="Rename (F2)">
+                <Button Click="OnRenameClick" Padding="6" ToolTipService.ToolTip="Inline Rename (F2)">
                     <FontIcon Glyph="&#xE70F;" FontSize="14" />
                 </Button>
                 <Button Click="OnTrashClick" Padding="6" ToolTipService.ToolTip="Move to Recycle Bin (Del)">
@@ -261,7 +270,7 @@
                     <FontIcon Glyph="&#xE895;" FontSize="14" />
                 </Button>
                 <Border Width="1" Height="18" Margin="4,0" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
-                <Button Click="OnSettingsClick" Padding="6" ToolTipService.ToolTip="Settings &amp; Color Schemes (Ctrl+,)">
+                <Button Click="OnSettingsClick" Padding="6" ToolTipService.ToolTip="Settings (Ctrl+,)">
                     <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
             </StackPanel>
@@ -275,11 +284,11 @@
         </Grid>
 
         <!-- Two-Sided Workspace -->
-        <Grid Grid.Row="1">
+        <Grid x:Name="SidesGrid" Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="2" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="LeftSideCol" Width="*" MinWidth="240" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition x:Name="RightSideCol" Width="*" MinWidth="240" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT SIDE -->
@@ -288,6 +297,7 @@
                     <RowDefinition Height="3" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
@@ -299,7 +309,6 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="125" />
                     </Grid.ColumnDefinitions>
                     <Button x:Name="LeftBackButton" Grid.Column="0" Click="OnLeftBackClick" ToolTipService.ToolTip="Back (Alt+Left)">
                         <FontIcon Glyph="&#xE72B;" FontSize="12" />
@@ -312,13 +321,12 @@
                     </Button>
                     <ComboBox x:Name="LeftPathBox" Grid.Column="3" IsEditable="True" HorizontalAlignment="Stretch"
                               FontFamily="Consolas" TextSubmitted="OnLeftPathSubmitted" SelectionChanged="OnLeftPathSelectionChanged" />
-                    <TextBox x:Name="LeftFilterBox" Grid.Column="4" PlaceholderText="Filter..." TextChanged="OnLeftFilterChanged" />
                 </Grid>
 
                 <Grid Grid.Row="2">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="LeftTreeCol" Width="210" MinWidth="100" MaxWidth="600" />
-                        <ColumnDefinition Width="5" />
+                        <ColumnDefinition Width="7" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
@@ -328,8 +336,9 @@
                               Expanding="OnTreeExpanding"
                               ContextRequested="OnLeftTreeContextRequested" />
 
-                    <!-- Draggable Tree/List Splitter -->
+                    <!-- Draggable Tree/List Splitter with Resize Cursor -->
                     <Border x:Name="LeftTreeSplitter" Grid.Column="1" Background="Transparent"
+                            PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited"
                             PointerPressed="OnTreeSplitterPressed" PointerMoved="OnTreeSplitterMoved" PointerReleased="OnTreeSplitterReleased">
                         <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                     </Border>
@@ -339,33 +348,34 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Padding="4,2" ColumnSpacing="0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                        <Grid Grid.Row="0" Padding="4,2" ColumnSpacing="0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                              ContextRequested="OnHeaderContextRequested">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="20" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="LeftSizeCol" Width="82" />
-                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="LeftModCol" Width="128" />
-                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="LeftKindCol" Width="96" />
-                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="LeftGitCol" Width="84" />
                             </Grid.ColumnDefinitions>
-                            <Button Grid.Column="1" Content="Name" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnLeftSortName" />
-                            <Border Grid.Column="2" Tag="size" Background="Transparent" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Button x:Name="LeftNameHeader" Grid.Column="1" Content="Name ▲" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnLeftSortName" />
+                            <Border Grid.Column="2" Tag="size" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
-                            <Button Grid.Column="3" Content="Size" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Background="Transparent" BorderThickness="0" Click="OnLeftSortSize" />
-                            <Border Grid.Column="4" Tag="mod" Background="Transparent" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Button x:Name="LeftSizeHeader" Grid.Column="3" Content="Size" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnLeftSortSize" />
+                            <Border Grid.Column="4" Tag="mod" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
-                            <Button Grid.Column="5" Content="Modified" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnLeftSortModified" />
-                            <Border Grid.Column="6" Tag="kind" Background="Transparent" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Button x:Name="LeftModHeader" Grid.Column="5" Content="Modified" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnLeftSortModified" />
+                            <Border Grid.Column="6" Tag="kind" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
-                            <Button Grid.Column="7" Content="Kind" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnLeftSortKind" />
-                            <Border Grid.Column="8" Tag="git" Background="Transparent" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Button x:Name="LeftKindHeader" Grid.Column="7" Content="Kind" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnLeftSortKind" />
+                            <Border Grid.Column="8" Tag="git" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
                             <TextBlock Grid.Column="9" Text="Git" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7" />
@@ -378,12 +388,28 @@
                     </Grid>
                 </Grid>
 
-                <Border Grid.Row="3" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                <!-- Fast Filter Bar (type directly in list: letters = Highlight, * = Filter; Esc to clear) -->
+                <Border x:Name="LeftQuickFilterBar" Grid.Row="3" Visibility="Collapsed" Padding="8,3"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                        <TextBlock x:Name="LeftQuickFilterText" Grid.Column="0" VerticalAlignment="Center" FontFamily="Consolas" FontSize="12" />
+                        <Button Grid.Column="1" Content="Toggle Mode" Padding="6,2" FontSize="11" Click="OnLeftToggleFilterModeClick" />
+                        <Button Grid.Column="2" Content="Esc" Padding="6,2" FontSize="11" Click="OnLeftClearFilterClick" />
+                    </Grid>
+                </Border>
+
+                <Border Grid.Row="4" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <TextBlock x:Name="LeftStatusText" FontSize="12" Opacity="0.85" />
                 </Border>
             </Grid>
 
-            <Border Grid.Column="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            <!-- Draggable Center Divider between Left & Right Sides -->
+            <Border x:Name="CenterSideSplitter" Grid.Column="1" Background="Transparent"
+                    PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited"
+                    PointerPressed="OnCenterSplitterPressed" PointerMoved="OnCenterSplitterMoved" PointerReleased="OnCenterSplitterReleased">
+                <Border Width="2" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            </Border>
 
             <!-- RIGHT SIDE -->
             <Grid x:Name="RightPaneGrid" Grid.Column="2" PointerPressed="OnRightPanePointerPressed">
@@ -391,6 +417,7 @@
                     <RowDefinition Height="3" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
@@ -402,7 +429,6 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="125" />
                     </Grid.ColumnDefinitions>
                     <Button x:Name="RightBackButton" Grid.Column="0" Click="OnRightBackClick" ToolTipService.ToolTip="Back (Alt+Left)">
                         <FontIcon Glyph="&#xE72B;" FontSize="12" />
@@ -415,13 +441,12 @@
                     </Button>
                     <ComboBox x:Name="RightPathBox" Grid.Column="3" IsEditable="True" HorizontalAlignment="Stretch"
                               FontFamily="Consolas" TextSubmitted="OnRightPathSubmitted" SelectionChanged="OnRightPathSelectionChanged" />
-                    <TextBox x:Name="RightFilterBox" Grid.Column="4" PlaceholderText="Filter..." TextChanged="OnRightFilterChanged" />
                 </Grid>
 
                 <Grid Grid.Row="2">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="RightTreeCol" Width="210" MinWidth="100" MaxWidth="600" />
-                        <ColumnDefinition Width="5" />
+                        <ColumnDefinition Width="7" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
@@ -431,8 +456,8 @@
                               Expanding="OnTreeExpanding"
                               ContextRequested="OnRightTreeContextRequested" />
 
-                    <!-- Draggable Tree/List Splitter -->
                     <Border x:Name="RightTreeSplitter" Grid.Column="1" Background="Transparent"
+                            PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited"
                             PointerPressed="OnTreeSplitterPressed" PointerMoved="OnTreeSplitterMoved" PointerReleased="OnTreeSplitterReleased">
                         <Border Width="1" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                     </Border>
@@ -442,33 +467,34 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Padding="4,2" ColumnSpacing="0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                        <Grid Grid.Row="0" Padding="4,2" ColumnSpacing="0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1"
+                              ContextRequested="OnHeaderContextRequested">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="20" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="RightSizeCol" Width="82" />
-                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="RightModCol" Width="128" />
-                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="RightKindCol" Width="96" />
-                                <ColumnDefinition Width="6" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="RightGitCol" Width="84" />
                             </Grid.ColumnDefinitions>
-                            <Button Grid.Column="1" Content="Name" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnRightSortName" />
-                            <Border Grid.Column="2" Tag="size" Background="Transparent" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Button x:Name="RightNameHeader" Grid.Column="1" Content="Name ▲" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnRightSortName" />
+                            <Border Grid.Column="2" Tag="size" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
-                            <Button Grid.Column="3" Content="Size" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Background="Transparent" BorderThickness="0" Click="OnRightSortSize" />
-                            <Border Grid.Column="4" Tag="mod" Background="Transparent" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Button x:Name="RightSizeHeader" Grid.Column="3" Content="Size" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnRightSortSize" />
+                            <Border Grid.Column="4" Tag="mod" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
-                            <Button Grid.Column="5" Content="Modified" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnRightSortModified" />
-                            <Border Grid.Column="6" Tag="kind" Background="Transparent" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Button x:Name="RightModHeader" Grid.Column="5" Content="Modified" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnRightSortModified" />
+                            <Border Grid.Column="6" Tag="kind" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
-                            <Button Grid.Column="7" Content="Kind" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnRightSortKind" />
-                            <Border Grid.Column="8" Tag="git" Background="Transparent" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Button x:Name="RightKindHeader" Grid.Column="7" Content="Kind" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnRightSortKind" />
+                            <Border Grid.Column="8" Tag="git" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
                             <TextBlock Grid.Column="9" Text="Git" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7" />
@@ -481,7 +507,18 @@
                     </Grid>
                 </Grid>
 
-                <Border Grid.Row="3" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                <!-- Fast Filter Bar -->
+                <Border x:Name="RightQuickFilterBar" Grid.Row="3" Visibility="Collapsed" Padding="8,3"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                        <TextBlock x:Name="RightQuickFilterText" Grid.Column="0" VerticalAlignment="Center" FontFamily="Consolas" FontSize="12" />
+                        <Button Grid.Column="1" Content="Toggle Mode" Padding="6,2" FontSize="11" Click="OnRightToggleFilterModeClick" />
+                        <Button Grid.Column="2" Content="Esc" Padding="6,2" FontSize="11" Click="OnRightClearFilterClick" />
+                    </Grid>
+                </Border>
+
+                <Border Grid.Row="4" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <TextBlock x:Name="RightStatusText" FontSize="12" Opacity="0.85" />
                 </Border>
             </Grid>

@@ -2,7 +2,7 @@ namespace BlitterApp
 {
     [bindable]
     [default_interface]
-    runtimeclass FileEntryViewModel
+    runtimeclass FileEntryViewModel : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
     {
         FileEntryViewModel(
             String name,
@@ -35,9 +35,14 @@ namespace BlitterApp
         Double ItemOpacity { get; };
         Double FontSize { get; };
         Microsoft.UI.Xaml.Media.FontFamily FontFamily { get; };
-        Microsoft.UI.Xaml.GridLength SizeColWidth { get; };
-        Microsoft.UI.Xaml.GridLength ModColWidth { get; };
-        Microsoft.UI.Xaml.GridLength KindColWidth { get; };
-        Microsoft.UI.Xaml.GridLength GitColWidth { get; };
+        Windows.UI.Text.FontWeight NameFontWeight { get; };
+        Boolean IsEditing { get; set; };
+        String EditText { get; set; };
+        Microsoft.UI.Xaml.Visibility DisplayVisibility { get; };
+        Microsoft.UI.Xaml.Visibility EditVisibility { get; };
+        Microsoft.UI.Xaml.GridLength SizeColWidth { get; set; };
+        Microsoft.UI.Xaml.GridLength ModColWidth { get; set; };
+        Microsoft.UI.Xaml.GridLength KindColWidth { get; set; };
+        Microsoft.UI.Xaml.GridLength GitColWidth { get; set; };
     }
 }
