@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="BlitterApp.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:BlitterApp">
+
+    <Grid x:Name="RootGrid" PreviewKeyDown="OnRootPreviewKeyDown">
+        <Grid.Resources>
+            <DataTemplate x:Key="FileEntryTemplate" x:DataType="local:FileEntryViewModel">
+                <Grid Opacity="{x:Bind ItemOpacity}" Padding="4,2" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="22" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="90" />
+                        <ColumnDefinition Width="135" />
+                        <ColumnDefinition Width="110" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Grid.Column="0" FontFamily="Segoe MDL2 Assets" FontSize="13" Glyph="{x:Bind Glyph}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind SizeText}" HorizontalAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.85" />
+                    <TextBlock Grid.Column="3" Text="{x:Bind ModifiedText}" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.85" />
+                    <TextBlock Grid.Column="4" Text="{x:Bind KindText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Opacity="0.75" />
+                </Grid>
+            </DataTemplate>
+        </Grid.Resources>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Top Toolbar -->
+        <Border Grid.Row="0" Padding="8,6" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <ToggleButton x:Name="HiddenToggleButton" Content="Hidden (Ctrl+H)" Click="OnToggleHiddenClick" />
+                <Button Content="Refresh (Ctrl+R)" Click="OnRefreshClick" />
+                <Button Content="Switch Side (Tab)" Click="OnSwitchSideClick" />
+                <Button Content="Reveal in Explorer" Click="OnRevealInExplorerClick" />
+                <TextBlock x:Name="ActiveSideLabel" VerticalAlignment="Center" Margin="12,0,0,0" Opacity="0.75" />
+            </StackPanel>
+        </Border>
+
+        <!-- Two-Sided Workspace -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="2" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- LEFT SIDE -->
+            <Grid Grid.Column="0" PointerPressed="OnLeftPanePointerPressed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="3" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border x:Name="LeftActiveBar" Grid.Row="0" Background="{ThemeResource AccentFillColorDefaultBrush}" />
+
+                <!-- Left Nav Bar -->
+                <Grid Grid.Row="1" Padding="6,4" ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="150" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="LeftBackButton" Grid.Column="0" Content="&#x2190;" Click="OnLeftBackClick" ToolTipService.ToolTip="Back (Alt+Left)" />
+                    <Button x:Name="LeftForwardButton" Grid.Column="1" Content="&#x2192;" Click="OnLeftForwardClick" ToolTipService.ToolTip="Forward (Alt+Right)" />
+                    <Button x:Name="LeftUpButton" Grid.Column="2" Content="&#x2191;" Click="OnLeftUpClick" ToolTipService.ToolTip="Parent Folder (Alt+Up)" />
+                    <TextBox x:Name="LeftPathBox" Grid.Column="3" KeyDown="OnLeftPathKeyDown" FontFamily="Consolas" />
+                    <TextBox x:Name="LeftFilterBox" Grid.Column="4" PlaceholderText="Filter..." TextChanged="OnLeftFilterChanged" />
+                </Grid>
+
+                <!-- Left Tree + File List -->
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="190" MinWidth="120" />
+                        <ColumnDefinition Width="1" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <TreeView x:Name="LeftTreeView" Grid.Column="0" ItemInvoked="OnLeftTreeItemInvoked" Expanding="OnTreeExpanding" />
+                    <Border Grid.Column="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Padding="8,2" ColumnSpacing="8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="22" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="135" />
+                                <ColumnDefinition Width="110" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="1" Content="Name" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnLeftSortName" />
+                            <Button Grid.Column="2" Content="Size" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Background="Transparent" BorderThickness="0" Click="OnLeftSortSize" />
+                            <Button Grid.Column="3" Content="Modified" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnLeftSortModified" />
+                            <Button Grid.Column="4" Content="Kind" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnLeftSortKind" />
+                        </Grid>
+                        <ListView x:Name="LeftListView" Grid.Row="1" SelectionMode="Extended"
+                                  ItemTemplate="{StaticResource FileEntryTemplate}"
+                                  DoubleTapped="OnLeftListDoubleTapped"
+                                  SelectionChanged="OnLeftSelectionChanged" />
+                    </Grid>
+                </Grid>
+
+                <Border Grid.Row="3" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <TextBlock x:Name="LeftStatusText" FontSize="12" Opacity="0.8" />
+                </Border>
+            </Grid>
+
+            <!-- Center Divider -->
+            <Border Grid.Column="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+            <!-- RIGHT SIDE -->
+            <Grid Grid.Column="2" PointerPressed="OnRightPanePointerPressed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="3" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Border x:Name="RightActiveBar" Grid.Row="0" Background="Transparent" />
+
+                <!-- Right Nav Bar -->
+                <Grid Grid.Row="1" Padding="6,4" ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="150" />
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="RightBackButton" Grid.Column="0" Content="&#x2190;" Click="OnRightBackClick" ToolTipService.ToolTip="Back (Alt+Left)" />
+                    <Button x:Name="RightForwardButton" Grid.Column="1" Content="&#x2192;" Click="OnRightForwardClick" ToolTipService.ToolTip="Forward (Alt+Right)" />
+                    <Button x:Name="RightUpButton" Grid.Column="2" Content="&#x2191;" Click="OnRightUpClick" ToolTipService.ToolTip="Parent Folder (Alt+Up)" />
+                    <TextBox x:Name="RightPathBox" Grid.Column="3" KeyDown="OnRightPathKeyDown" FontFamily="Consolas" />
+                    <TextBox x:Name="RightFilterBox" Grid.Column="4" PlaceholderText="Filter..." TextChanged="OnRightFilterChanged" />
+                </Grid>
+
+                <!-- Right Tree + File List -->
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="190" MinWidth="120" />
+                        <ColumnDefinition Width="1" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <TreeView x:Name="RightTreeView" Grid.Column="0" ItemInvoked="OnRightTreeItemInvoked" Expanding="OnTreeExpanding" />
+                    <Border Grid.Column="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Padding="8,2" ColumnSpacing="8" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="22" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="135" />
+                                <ColumnDefinition Width="110" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="1" Content="Name" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnRightSortName" />
+                            <Button Grid.Column="2" Content="Size" HorizontalAlignment="Stretch" HorizontalContentAlignment="Right" Background="Transparent" BorderThickness="0" Click="OnRightSortSize" />
+                            <Button Grid.Column="3" Content="Modified" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnRightSortModified" />
+                            <Button Grid.Column="4" Content="Kind" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Click="OnRightSortKind" />
+                        </Grid>
+                        <ListView x:Name="RightListView" Grid.Row="1" SelectionMode="Extended"
+                                  ItemTemplate="{StaticResource FileEntryTemplate}"
+                                  DoubleTapped="OnRightListDoubleTapped"
+                                  SelectionChanged="OnRightSelectionChanged" />
+                    </Grid>
+                </Grid>
+
+                <Border Grid.Row="3" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                    <TextBlock x:Name="RightStatusText" FontSize="12" Opacity="0.8" />
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

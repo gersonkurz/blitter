@@ -1,0 +1,31 @@
+# Shared conformance fixture: parsed by both macOS (Swift) and Windows (C++) tests.
+
+[files]
+date_format = "yyyy-MM-dd HH:mm"
+confirm_delete = false
+columns = ["name", "size", "modified", "git"]
+git_colors = true
+drag_drop = "copy"
+
+[favorites]
+folders = ["~", "~/Documents", "~/Projects"]
+
+[font]
+face = "Consolas"
+mono = "Cascadia Mono"
+size = 13
+folder_style = "bold"
+file_style = "regular"
+
+[theme]
+light = "solarized-light"
+dark = "nord"
+rows = "stripes"
+
+[theme.roles]
+background = "base00"
+text = "base05"
+folder = "base0D"
+git_clean = "base0B"
+git_modified = "base08"
+git_ahead_behind = "base0A"

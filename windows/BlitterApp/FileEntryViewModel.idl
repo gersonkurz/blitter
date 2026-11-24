@@ -1,0 +1,19 @@
+namespace BlitterApp
+{
+    [bindable]
+    [default_interface]
+    runtimeclass FileEntryViewModel
+    {
+        FileEntryViewModel(String name, String glyph, String sizeText, String modifiedText, String kindText, Boolean isFolder, Boolean isHighlighted, Boolean isHidden);
+
+        String Name { get; };
+        String Glyph { get; };
+        String SizeText { get; };
+        String ModifiedText { get; };
+        String KindText { get; };
+        Boolean IsFolder { get; };
+        Boolean IsHighlighted { get; };
+        Boolean IsHidden { get; };
+        Double ItemOpacity { get; };
+    }
+}
