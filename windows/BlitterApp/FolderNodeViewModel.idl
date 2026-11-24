@@ -2,14 +2,16 @@ namespace BlitterApp
 {
     [bindable]
     [default_interface]
-    runtimeclass FolderNodeViewModel
+    runtimeclass FolderNodeViewModel : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
     {
-        FolderNodeViewModel(String name, String fullPath, String glyph, Boolean hasUnrealizedChildren);
+        FolderNodeViewModel(String name, String fullPath, String glyph, Boolean hasUnrealizedChildren, Double fontSize, Microsoft.UI.Xaml.Media.FontFamily fontFamily);
 
         String Name { get; };
         String FullPath { get; };
         String Glyph { get; };
         Boolean HasUnrealizedChildren { get; set; };
+        Double FontSize { get; set; };
+        Microsoft.UI.Xaml.Media.FontFamily FontFamily { get; set; };
         Windows.Foundation.Collections.IObservableVector<FolderNodeViewModel> Children { get; };
     }
 }

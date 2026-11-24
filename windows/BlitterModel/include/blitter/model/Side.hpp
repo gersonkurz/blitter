@@ -80,6 +80,7 @@ struct SideState {
 
     std::vector<std::wstring> backStack;
     std::vector<std::wstring> forwardStack;
+    std::vector<std::wstring> recentFolders;
     std::optional<std::wstring> pendingSelection;
 
     std::optional<QuickFilterState> quickFilter;

@@ -265,16 +265,30 @@ void testGitRepositoryAndAutomationPipe() {
     savedState.activeSide = L"right";
     savedState.showHidden = true;
     savedState.fontSize = 15.0;
-    savedState.themeScheme = L"nord";
+    savedState.fontFamily = L"Cascadia Code";
+    savedState.themeDark = L"nord";
+    savedState.leftTreeWidth = 260.0;
     CHECK(blitter::core::StateStore::save(savedState, stateFile));
     const auto loadedState = blitter::core::StateStore::load(stateFile);
     CHECK(loadedState.x == 120 && loadedState.y == 80);
     CHECK(loadedState.width == 1600 && loadedState.height == 900 && loadedState.maximized);
     CHECK(loadedState.leftPath == L"C:\\Projects" && loadedState.rightPath == L"C:\\Windows");
     CHECK(loadedState.activeSide == L"right" && loadedState.showHidden);
-    CHECK(loadedState.fontSize == 15.0 && loadedState.themeScheme == L"nord");
+    CHECK(loadedState.fontSize == 15.0 && loadedState.fontFamily == L"Cascadia Code");
+    CHECK(loadedState.themeDark == L"nord" && loadedState.leftTreeWidth == 260.0);
     std::error_code ec;
     std::filesystem::remove(stateFile, ec);
+
+    // Base16 catalog parity (all 21+ built-in schemes)
+    CHECK(blitter::model::ThemeCatalog::allBuiltIn().size() >= 21);
+    CHECK(blitter::model::ThemeCatalog::findBuiltIn(L"catppuccin-mocha").has_value());
+    CHECK(blitter::model::ThemeCatalog::findBuiltIn(L"gruvbox-dark-hard").has_value());
+
+    // Child-folder Git working copy detection (e.g. parent of this repo)
+    const auto parentOfRepo = std::filesystem::path(BLITTER_SPEC_DIR).parent_path().parent_path().wstring();
+    const auto parentListing = blitter::core::listDirectory(parentOfRepo);
+    const auto parentGit = blitter::git::GitRepository::queryFolderStatus(parentOfRepo, parentListing.entries);
+    CHECK(!parentGit.entryStates.empty());
 }
 
 } // namespace

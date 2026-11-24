@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace blitter::core {
 
@@ -15,7 +16,17 @@ struct AppWindowState {
     std::wstring activeSide = L"left";
     bool showHidden = false;
     double fontSize = 13.0;
-    std::wstring themeScheme = L"system";
+    std::wstring fontFamily = L"Segoe UI";
+    std::wstring themeLight = L"system";
+    std::wstring themeDark = L"system";
+    double leftTreeWidth = 210.0;
+    double rightTreeWidth = 210.0;
+    double colSizeWidth = 82.0;
+    double colModWidth = 128.0;
+    double colKindWidth = 96.0;
+    double colGitWidth = 84.0;
+    std::vector<std::wstring> leftRecent;
+    std::vector<std::wstring> rightRecent;
 };
 
 struct StateStore {

@@ -20,7 +20,8 @@ struct RgbColor {
 };
 
 struct Base16Scheme {
-    std::wstring name;
+    std::wstring name;  // id in settings.toml (e.g. "nord")
+    std::wstring title; // Display title (e.g. "Nord")
     bool isDark = true;
     std::array<RgbColor, 16> base{};
 };
@@ -47,6 +48,7 @@ struct ResolvedTheme {
 
 class ThemeCatalog {
 public:
+    static const std::vector<Base16Scheme>& allBuiltIn();
     static std::optional<Base16Scheme> findBuiltIn(std::wstring_view name);
     static std::vector<std::wstring> builtInNames();
     static ResolvedTheme resolve(const ThemeSettings& settings, bool systemIsDark);

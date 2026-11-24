@@ -46,12 +46,12 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnToggleFindClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRunSearchClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnFindResultDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
-    void OnThemeSelectedClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnShowJobsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnCancelJobsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnActiveBackClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnActiveForwardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnActiveUpClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOpenRecentClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGitLogClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGitCommitClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnGitSyncClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -61,16 +61,25 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnOpenCodeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnOpenSettingsFileClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnChooseFontClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnElevateClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnZoomInClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnZoomOutClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnZoomResetClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
-    // Keyboard, mouse wheel & focus
+    // Keyboard, mouse wheel, splitters & focus
     void OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
     void OnRootPointerWheelChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
     void OnLeftPanePointerPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
     void OnRightPanePointerPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+
+    void OnTreeSplitterPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnTreeSplitterMoved(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnTreeSplitterReleased(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+
+    void OnColSplitterPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnColSplitterMoved(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnColSplitterReleased(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
 
     // Context menus
     void OnLeftListContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
@@ -82,7 +91,8 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnLeftBackClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnLeftForwardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnLeftUpClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnLeftPathKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnLeftPathSubmitted(Microsoft::UI::Xaml::Controls::ComboBox const&, Microsoft::UI::Xaml::Controls::ComboBoxTextSubmittedEventArgs const&);
+    void OnLeftPathSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnLeftFilterChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
     void OnLeftTreeItemInvoked(Microsoft::UI::Xaml::Controls::TreeView const&, Microsoft::UI::Xaml::Controls::TreeViewItemInvokedEventArgs const&);
     void OnLeftListDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
@@ -96,7 +106,8 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnRightBackClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRightForwardClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRightUpClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnRightPathKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnRightPathSubmitted(Microsoft::UI::Xaml::Controls::ComboBox const&, Microsoft::UI::Xaml::Controls::ComboBoxTextSubmittedEventArgs const&);
+    void OnRightPathSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
     void OnRightFilterChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::TextChangedEventArgs const&);
     void OnRightTreeItemInvoked(Microsoft::UI::Xaml::Controls::TreeView const&, Microsoft::UI::Xaml::Controls::TreeViewItemInvokedEventArgs const&);
     void OnRightListDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
@@ -109,14 +120,20 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnTreeExpanding(Microsoft::UI::Xaml::Controls::TreeView const&, Microsoft::UI::Xaml::Controls::TreeViewExpandingEventArgs const&);
 
 private:
+    void setupTitleBar();
+    void updateTitleBarRegions();
     void loadSideAsync(blitter::model::Side side, const std::wstring& folderPath);
     void reloadBothSides();
     void populateTreeRoots(Microsoft::UI::Xaml::Controls::TreeView const& tree);
     void applyTheme();
+    void applyColumnWidths();
+    void updateTreeFontRecursive(Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel> const& nodes);
     void adjustFontSize(double delta);
     void setFontSize(double newSize);
+    void setFontFamily(const std::wstring& family);
     void saveWindowState();
     void showInfoDialog(const std::wstring& title, const std::wstring& message);
+    std::wstring activeGitTargetPath() const;
     void showListContextMenu(blitter::model::Side side, Microsoft::UI::Xaml::UIElement const& sender, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const& args);
     void showTreeContextMenu(blitter::model::Side side, Microsoft::UI::Xaml::UIElement const& sender, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const& args);
     void openGitLogForPath(const std::wstring& folder);
@@ -132,6 +149,7 @@ private:
     void startAutomationServer();
     std::string handleAutomationRequest(const std::string& requestLine);
 
+    HWND hwnd_ = nullptr;
     blitter::model::Workspace workspace_;
     blitter::model::ResolvedTheme resolvedTheme_;
     blitter::core::JobQueue jobQueue_;
@@ -151,9 +169,25 @@ private:
     std::wstring searchRootFolder_;
 
     double fontSize_ = 13.0;
+    std::wstring fontFamilyName_ = L"Segoe UI";
+    double colSizeWidth_ = 82.0;
+    double colModWidth_ = 128.0;
+    double colKindWidth_ = 96.0;
+    double colGitWidth_ = 84.0;
+
+    // Splitter drag state
+    bool draggingTree_ = false;
+    bool draggingLeftTree_ = true;
+    double dragStartX_ = 0.0;
+    double dragStartWidth_ = 0.0;
+
+    bool draggingCol_ = false;
+    std::wstring dragColTag_;
+
     std::uint64_t leftRenderedVersion_ = 0;
     std::uint64_t rightRenderedVersion_ = 0;
     bool updatingSelection_ = false;
+    bool updatingPathBox_ = false;
 };
 
 } // namespace winrt::BlitterApp::implementation

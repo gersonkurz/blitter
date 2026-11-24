@@ -76,6 +76,9 @@ std::wstring Workspace::navigate(Side side, const std::wstring& targetPath, bool
         st.backStack.push_back(st.location);
         st.forwardStack.clear();
     }
+    st.recentFolders.erase(std::remove(st.recentFolders.begin(), st.recentFolders.end(), normalized), st.recentFolders.end());
+    st.recentFolders.insert(st.recentFolders.begin(), normalized);
+    if (st.recentFolders.size() > 20) st.recentFolders.resize(20);
     st.location = normalized;
     st.status = LoadStatus::Loading;
     st.errorMessage.clear();
@@ -184,13 +187,29 @@ void Workspace::applyListing(Side side, const std::wstring& folderPath, const co
         return;
     }
 
+    const bool sameLocation = (st.entriesLocation == st.location && st.status == LoadStatus::Loaded);
+    bool entriesUnchanged = sameLocation && (st.allEntries.size() == outcome.entries.size());
+    if (entriesUnchanged) {
+        for (std::size_t i = 0; i < st.allEntries.size(); ++i) {
+            const auto& a = st.allEntries[i];
+            const auto& b = outcome.entries[i];
+            if (a.name != b.name || a.kind != b.kind || a.size != b.size ||
+                a.modifiedEpochSeconds != b.modifiedEpochSeconds || a.attributes != b.attributes) {
+                entriesUnchanged = false;
+                break;
+            }
+        }
+    }
+
     st.entriesLocation = st.location;
     st.status = LoadStatus::Loaded;
     st.errorMessage.clear();
-    st.allEntries = outcome.entries;
     st.freeSpace = std::move(freeSpace);
 
-    rebuildVisible(side);
+    if (!entriesUnchanged) {
+        st.allEntries = outcome.entries;
+        rebuildVisible(side);
+    }
 
     if (st.pendingSelection.has_value()) {
         if (st.visibleIndex.contains(*st.pendingSelection)) {

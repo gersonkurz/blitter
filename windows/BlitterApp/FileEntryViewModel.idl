@@ -15,7 +15,12 @@ namespace BlitterApp
             Boolean isFolder,
             Boolean isHighlighted,
             Boolean isHidden,
-            Double fontSize);
+            Double fontSize,
+            Microsoft.UI.Xaml.Media.FontFamily fontFamily,
+            Microsoft.UI.Xaml.GridLength sizeColWidth,
+            Microsoft.UI.Xaml.GridLength modColWidth,
+            Microsoft.UI.Xaml.GridLength kindColWidth,
+            Microsoft.UI.Xaml.GridLength gitColWidth);
 
         String Name { get; };
         String Glyph { get; };
@@ -29,5 +34,10 @@ namespace BlitterApp
         Boolean IsHidden { get; };
         Double ItemOpacity { get; };
         Double FontSize { get; };
+        Microsoft.UI.Xaml.Media.FontFamily FontFamily { get; };
+        Microsoft.UI.Xaml.GridLength SizeColWidth { get; };
+        Microsoft.UI.Xaml.GridLength ModColWidth { get; };
+        Microsoft.UI.Xaml.GridLength KindColWidth { get; };
+        Microsoft.UI.Xaml.GridLength GitColWidth { get; };
     }
 }

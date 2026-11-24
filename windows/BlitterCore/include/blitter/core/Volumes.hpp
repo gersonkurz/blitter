@@ -14,6 +14,12 @@ struct VolumeInfo {
     bool isNetwork = false;
 };
 
+struct CloudRootInfo {
+    std::wstring label;
+    std::wstring path;
+    bool isSharePoint = false;
+};
+
 struct FreeSpaceInfo {
     std::wstring folder;
     std::uint64_t availableBytes = 0;
@@ -21,6 +27,7 @@ struct FreeSpaceInfo {
 };
 
 std::vector<VolumeInfo> listVolumes();
+std::vector<CloudRootInfo> listCloudRoots();
 std::optional<FreeSpaceInfo> queryFreeSpace(const std::wstring& folderPath);
 
 } // namespace blitter::core

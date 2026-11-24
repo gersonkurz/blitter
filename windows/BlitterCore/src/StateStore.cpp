@@ -64,7 +64,18 @@ AppWindowState StateStore::load(const std::wstring& path) {
             else if (key == "active_side") st.activeSide = utf8ToWide(val);
             else if (key == "show_hidden") st.showHidden = (val == "1" || val == "true");
             else if (key == "font_size") st.fontSize = std::clamp(std::stod(val), 8.0, 28.0);
-            else if (key == "theme_scheme") st.themeScheme = utf8ToWide(val);
+            else if (key == "font_family" && !val.empty()) st.fontFamily = utf8ToWide(val);
+            else if (key == "theme_light" && !val.empty()) st.themeLight = utf8ToWide(val);
+            else if (key == "theme_dark" && !val.empty()) st.themeDark = utf8ToWide(val);
+            else if (key == "theme_scheme" && !val.empty()) { st.themeLight = utf8ToWide(val); st.themeDark = utf8ToWide(val); }
+            else if (key == "left_tree_width") st.leftTreeWidth = std::clamp(std::stod(val), 100.0, 600.0);
+            else if (key == "right_tree_width") st.rightTreeWidth = std::clamp(std::stod(val), 100.0, 600.0);
+            else if (key == "col_size_width") st.colSizeWidth = std::clamp(std::stod(val), 48.0, 300.0);
+            else if (key == "col_mod_width") st.colModWidth = std::clamp(std::stod(val), 70.0, 300.0);
+            else if (key == "col_kind_width") st.colKindWidth = std::clamp(std::stod(val), 50.0, 300.0);
+            else if (key == "col_git_width") st.colGitWidth = std::clamp(std::stod(val), 48.0, 300.0);
+            else if (key == "left_recent" && !val.empty()) st.leftRecent.push_back(utf8ToWide(val));
+            else if (key == "right_recent" && !val.empty()) st.rightRecent.push_back(utf8ToWide(val));
         } catch (...) {
         }
     }
@@ -88,7 +99,21 @@ bool StateStore::save(const AppWindowState& state, const std::wstring& path) {
         << "active_side=" << wideToUtf8(state.activeSide) << "\n"
         << "show_hidden=" << (state.showHidden ? 1 : 0) << "\n"
         << "font_size=" << state.fontSize << "\n"
-        << "theme_scheme=" << wideToUtf8(state.themeScheme) << "\n";
+        << "font_family=" << wideToUtf8(state.fontFamily) << "\n"
+        << "theme_light=" << wideToUtf8(state.themeLight) << "\n"
+        << "theme_dark=" << wideToUtf8(state.themeDark) << "\n"
+        << "left_tree_width=" << state.leftTreeWidth << "\n"
+        << "right_tree_width=" << state.rightTreeWidth << "\n"
+        << "col_size_width=" << state.colSizeWidth << "\n"
+        << "col_mod_width=" << state.colModWidth << "\n"
+        << "col_kind_width=" << state.colKindWidth << "\n"
+        << "col_git_width=" << state.colGitWidth << "\n";
+    for (const auto& p : state.leftRecent) {
+        out << "left_recent=" << wideToUtf8(p) << "\n";
+    }
+    for (const auto& p : state.rightRecent) {
+        out << "right_recent=" << wideToUtf8(p) << "\n";
+    }
     return out.good();
 }
 

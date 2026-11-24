@@ -40,12 +40,44 @@ std::vector<std::string> splitLines(const std::string& text) {
     std::istringstream ss(text);
     std::string line;
     while (std::getline(ss, line)) {
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         lines.push_back(std::move(line));
     }
     return lines;
+}
+
+GitSummary summarizeChildRepo(const std::wstring& childRepoPath, const core::CancellationFlag* cancel) {
+    GitSummary summary;
+    const auto res = core::GitProcess::run(childRepoPath, {L"status", L"--porcelain=v2", L"--branch", L"-uno"}, cancel);
+    if (!res.ok()) {
+        return summary;
+    }
+    bool hasTrackedChanges = false;
+    int ahead = 0;
+    int behind = 0;
+    for (const auto& line : splitLines(res.stdoutUtf8)) {
+        if (line.empty()) continue;
+        if (line.starts_with("# branch.ab ")) {
+            std::istringstream ab(line.substr(12));
+            std::string aStr, bStr;
+            if (ab >> aStr >> bStr) {
+                if (aStr.size() > 1) ahead = std::abs(std::stoi(aStr));
+                if (bStr.size() > 1) behind = std::abs(std::stoi(bStr));
+            }
+        } else if (line[0] == '1' || line[0] == '2' || line[0] == 'u') {
+            hasTrackedChanges = true;
+        }
+    }
+    summary.ahead = ahead;
+    summary.behind = behind;
+    if (hasTrackedChanges) {
+        summary.state = WorkingCopyState::Modified;
+    } else if (ahead > 0 || behind > 0) {
+        summary.state = WorkingCopyState::AheadBehind;
+    } else {
+        summary.state = WorkingCopyState::Clean;
+    }
+    return summary;
 }
 
 } // namespace
@@ -62,12 +94,31 @@ std::optional<std::wstring> GitRepository::findRepoRoot(const std::wstring& path
     return core::Paths::normalize(root);
 }
 
-FolderGitStatus GitRepository::queryFolderStatus(const std::wstring& folderPath, const core::CancellationFlag* cancel) {
+FolderGitStatus GitRepository::queryFolderStatus(
+    const std::wstring& folderPath,
+    const std::vector<core::DirectoryEntry>& childEntries,
+    const core::CancellationFlag* cancel) {
     FolderGitStatus status;
     const auto rootOpt = findRepoRoot(folderPath);
     if (!rootOpt.has_value()) {
+        // Not inside a repo: check if any immediate child directory is itself a Git working copy (e.g. C:\NGBT\NG1)!
+        int checkedRepos = 0;
+        for (const auto& entry : childEntries) {
+            if (cancel && cancel->isCancelled()) break;
+            if (entry.kind != core::EntryKind::Directory) continue;
+            const auto childPath = core::Paths::join(folderPath, entry.name);
+            const auto dotGit = core::Paths::join(childPath, L".git");
+            if (GetFileAttributesW(dotGit.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                auto summary = summarizeChildRepo(childPath, cancel);
+                if (summary.state != WorkingCopyState::None) {
+                    status.entryStates[lowerCopy(entry.name)] = summary;
+                }
+                if (++checkedRepos >= 64) break;
+            }
+        }
         return status;
     }
+
     status.isWorkingCopy = true;
     status.repoRoot = *rootOpt;
 
@@ -91,13 +142,9 @@ FolderGitStatus GitRepository::queryFolderStatus(const std::wstring& folderPath,
     std::wstring relPrefix;
     if (lowerFolder.size() > lowerRoot.size() && lowerFolder.starts_with(lowerRoot)) {
         relPrefix = normFolder.substr(status.repoRoot.size());
-        if (!relPrefix.empty() && relPrefix.front() == L'\\') {
-            relPrefix.erase(relPrefix.begin());
-        }
+        if (!relPrefix.empty() && relPrefix.front() == L'\\') relPrefix.erase(relPrefix.begin());
         std::replace(relPrefix.begin(), relPrefix.end(), L'\\', L'/');
-        if (!relPrefix.empty() && relPrefix.back() != L'/') {
-            relPrefix.push_back(L'/');
-        }
+        if (!relPrefix.empty() && relPrefix.back() != L'/') relPrefix.push_back(L'/');
     }
     const auto lowerRelPrefix = lowerCopy(relPrefix);
 
@@ -121,7 +168,6 @@ FolderGitStatus GitRepository::queryFolderStatus(const std::wstring& folderPath,
                 itemState = WorkingCopyState::Untracked;
                 if (line.size() > 2) relUtf8 = line.substr(2);
             } else {
-                // Porcelain v2: path is after the 8th space (or 9th for rename '2').
                 const int spacesNeeded = (line[0] == '2') ? 9 : 8;
                 std::size_t pos = 0;
                 int seen = 0;
@@ -132,18 +178,15 @@ FolderGitStatus GitRepository::queryFolderStatus(const std::wstring& folderPath,
                 if (pos < line.size()) {
                     relUtf8 = line.substr(pos);
                     const auto tab = relUtf8.find('\t');
-                    if (tab != std::string::npos) {
-                        relUtf8 = relUtf8.substr(0, tab);
-                    }
+                    if (tab != std::string::npos) relUtf8 = relUtf8.substr(0, tab);
                 }
             }
             if (relUtf8.empty()) continue;
 
             const auto relWide = utf8ToWide(relUtf8);
             const auto lowerRel = lowerCopy(relWide);
-            if (!lowerRelPrefix.empty() && !lowerRel.starts_with(lowerRelPrefix)) {
-                continue;
-            }
+            if (!lowerRelPrefix.empty() && !lowerRel.starts_with(lowerRelPrefix)) continue;
+
             const auto sub = relWide.substr(relPrefix.size());
             const auto slash = sub.find(L'/');
             const auto childName = (slash == std::wstring::npos) ? sub : sub.substr(0, slash);
@@ -161,9 +204,7 @@ FolderGitStatus GitRepository::queryFolderStatus(const std::wstring& folderPath,
 
 std::vector<GitCommitEntry> GitRepository::loadLog(const std::wstring& repoRoot, const std::wstring& targetPath, int limit) {
     std::vector<std::wstring> args = {
-        L"log",
-        L"-n", std::to_wstring(limit),
-        L"--date=short",
+        L"log", L"-n", std::to_wstring(limit), L"--date=short",
         L"--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s%x1f%b%x1e",
     };
     if (!targetPath.empty()) {
@@ -173,9 +214,7 @@ std::vector<GitCommitEntry> GitRepository::loadLog(const std::wstring& repoRoot,
 
     const auto res = core::GitProcess::run(repoRoot, args);
     std::vector<GitCommitEntry> commits;
-    if (!res.ok()) {
-        return commits;
-    }
+    if (!res.ok()) return commits;
 
     std::size_t start = 0;
     while (start < res.stdoutUtf8.size()) {
@@ -203,9 +242,7 @@ std::vector<GitCommitEntry> GitRepository::loadLog(const std::wstring& repoRoot,
             c.date = utf8ToWide(fields[3]);
             c.subject = utf8ToWide(fields[4]);
             if (fields.size() >= 6) c.body = trimEnd(utf8ToWide(fields[5]));
-            if (!c.hash.empty()) {
-                commits.push_back(std::move(c));
-            }
+            if (!c.hash.empty()) commits.push_back(std::move(c));
         }
     }
     return commits;
@@ -232,9 +269,7 @@ std::optional<std::wstring> GitRepository::exportRevisionToTemp(
     std::wstring gitPath = relativePath;
     std::replace(gitPath.begin(), gitPath.end(), L'\\', L'/');
     const auto res = core::GitProcess::run(repoRoot, {L"show", rev + L":" + gitPath});
-    if (!res.ok()) {
-        return std::nullopt;
-    }
+    if (!res.ok()) return std::nullopt;
     wchar_t tempDir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tempDir);
     const auto fileName = core::Paths::fileName(relativePath);
@@ -265,40 +300,76 @@ core::GitCommandResult GitRepository::commitSelected(
     const std::wstring& repoRoot,
     const std::vector<std::wstring>& relativePaths,
     const std::wstring& message,
-    bool pushAfter) {
-    if (relativePaths.empty()) {
+    bool pushAfter,
+    bool amend) {
+    if (relativePaths.empty() && !amend) {
         core::GitCommandResult err;
         err.stderrUtf8 = "No files selected to commit.";
         return err;
     }
 
-    std::vector<std::wstring> addArgs = {L"add", L"--"};
-    for (const auto& p : relativePaths) {
-        addArgs.push_back(p);
-    }
-    auto addRes = core::GitProcess::run(repoRoot, addArgs);
-    if (!addRes.ok()) {
-        return addRes;
+    if (!relativePaths.empty()) {
+        std::vector<std::wstring> addArgs = {L"add", L"--"};
+        for (const auto& p : relativePaths) addArgs.push_back(p);
+        auto addRes = core::GitProcess::run(repoRoot, addArgs);
+        if (!addRes.ok()) return addRes;
     }
 
-    std::vector<std::wstring> commitArgs = {L"commit", L"-m", message, L"--"};
-    for (const auto& p : relativePaths) {
-        commitArgs.push_back(p);
+    std::vector<std::wstring> commitArgs = {L"commit"};
+    if (amend) commitArgs.push_back(L"--amend");
+    commitArgs.push_back(L"-m");
+    commitArgs.push_back(message);
+    if (!relativePaths.empty()) {
+        commitArgs.push_back(L"--");
+        for (const auto& p : relativePaths) commitArgs.push_back(p);
     }
+
     auto commitRes = core::GitProcess::run(repoRoot, commitArgs);
-    if (!commitRes.ok() || !pushAfter) {
-        return commitRes;
-    }
+    if (!commitRes.ok() || !pushAfter) return commitRes;
 
     auto pushRes = core::GitProcess::run(repoRoot, {L"push"});
     pushRes.stdoutUtf8 = commitRes.stdoutUtf8 + "\n" + pushRes.stdoutUtf8;
     return pushRes;
 }
 
+GitSyncDetails GitRepository::loadSyncDetails(const std::wstring& repoRoot) {
+    GitSyncDetails details;
+    const auto status = queryFolderStatus(repoRoot);
+    details.repoRoot = status.repoRoot.empty() ? repoRoot : status.repoRoot;
+    details.branch = status.branch;
+    details.upstream = status.upstream;
+    details.ahead = status.ahead;
+    details.behind = status.behind;
+    details.rebaseInProgress = status.rebaseInProgress;
+
+    const auto remoteRes = core::GitProcess::run(details.repoRoot, {L"remote", L"get-url", L"origin"});
+    if (remoteRes.ok()) {
+        details.remoteUrl = trimEnd(utf8ToWide(remoteRes.stdoutUtf8));
+    }
+
+    if (!details.upstream.empty()) {
+        const auto outRes = core::GitProcess::run(details.repoRoot, {L"log", L"--oneline", L"-n", L"30", details.upstream + L"..HEAD"});
+        if (outRes.ok()) {
+            for (const auto& line : splitLines(outRes.stdoutUtf8)) {
+                if (!line.empty()) details.outgoingCommits.push_back(utf8ToWide(line));
+            }
+        }
+        const auto inRes = core::GitProcess::run(details.repoRoot, {L"log", L"--oneline", L"-n", L"30", L"HEAD.." + details.upstream});
+        if (inRes.ok()) {
+            for (const auto& line : splitLines(inRes.stdoutUtf8)) {
+                if (!line.empty()) details.incomingCommits.push_back(utf8ToWide(line));
+            }
+        }
+    }
+    return details;
+}
+
 core::GitCommandResult GitRepository::runSync(const std::wstring& repoRoot, GitSyncAction action, const core::CancellationFlag* cancel) {
     switch (action) {
     case GitSyncAction::Fetch:
         return core::GitProcess::run(repoRoot, {L"fetch", L"--prune"}, cancel);
+    case GitSyncAction::PullMerge:
+        return core::GitProcess::run(repoRoot, {L"pull"}, cancel);
     case GitSyncAction::PullRebase:
         return core::GitProcess::run(repoRoot, {L"pull", L"--rebase"}, cancel);
     case GitSyncAction::FetchAndRebase: {
@@ -318,9 +389,7 @@ core::GitCommandResult GitRepository::runSync(const std::wstring& repoRoot, GitS
 
 std::wstring GitRepository::deriveFolderName(const std::wstring& url) {
     std::wstring s = trimEnd(url);
-    while (!s.empty() && (s.back() == L'/' || s.back() == L'\\')) {
-        s.pop_back();
-    }
+    while (!s.empty() && (s.back() == L'/' || s.back() == L'\\')) s.pop_back();
     const auto sep = s.find_last_of(L"/\\:");
     std::wstring name = (sep == std::wstring::npos) ? s : s.substr(sep + 1);
     if (name.size() > 4 && lowerCopy(name.substr(name.size() - 4)) == L".git") {
@@ -335,9 +404,7 @@ core::GitCommandResult GitRepository::cloneRepository(
     const std::wstring& folderName,
     const core::CancellationFlag* cancel) {
     std::vector<std::wstring> args = {L"clone", url};
-    if (!folderName.empty()) {
-        args.push_back(folderName);
-    }
+    if (!folderName.empty()) args.push_back(folderName);
     return core::GitProcess::run(parentFolder, args, cancel);
 }
 
@@ -358,17 +425,14 @@ std::vector<std::wstring> GitRepository::previewClean(
     const auto base = targetFolder.empty() ? repoRoot : targetFolder;
     for (const auto& line : splitLines(res.stdoutUtf8)) {
         if (line.starts_with(prefix)) {
-            auto rel = utf8ToWide(line.substr(prefix.size()));
-            items.push_back(core::Paths::join(base, rel));
+            items.push_back(core::Paths::join(base, utf8ToWide(line.substr(prefix.size()))));
         }
     }
     return items;
 }
 
 core::FileOpResult GitRepository::executeClean(const std::vector<std::wstring>& fullPaths, bool moveToRecycleBin) {
-    if (moveToRecycleBin) {
-        return core::FileOperations::moveToRecycleBin(fullPaths);
-    }
+    if (moveToRecycleBin) return core::FileOperations::moveToRecycleBin(fullPaths);
     return core::FileOperations::deleteImmediately(fullPaths);
 }
 

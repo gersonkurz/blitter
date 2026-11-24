@@ -20,7 +20,9 @@ struct FolderGitStatus {
     int ahead = 0;
     int behind = 0;
     bool rebaseInProgress = false;
-    std::unordered_map<std::wstring, GitSummary> entryStates; // key: lowercase entry name in folder
+    /// Map of lowercase entry name -> GitSummary.
+    /// Populated BOTH when `folderPath` is inside a repo AND for child directories that are themselves Git working copies (e.g. C:\NGBT\NG1).
+    std::unordered_map<std::wstring, GitSummary> entryStates;
 };
 
 struct GitCommitEntry {
@@ -33,13 +35,26 @@ struct GitCommitEntry {
 };
 
 struct GitChangedFile {
-    std::wstring statusCode; // "M", "A", "D", "R", "?"
+    std::wstring statusCode;
     std::wstring relativePath;
     bool checked = true;
 };
 
+struct GitSyncDetails {
+    std::wstring repoRoot;
+    std::wstring branch;
+    std::wstring upstream;
+    std::wstring remoteUrl;
+    int ahead = 0;
+    int behind = 0;
+    bool rebaseInProgress = false;
+    std::vector<std::wstring> outgoingCommits;
+    std::vector<std::wstring> incomingCommits;
+};
+
 enum class GitSyncAction {
     Fetch,
+    PullMerge,
     PullRebase,
     FetchAndRebase,
     Push,
@@ -48,7 +63,10 @@ enum class GitSyncAction {
 
 struct GitRepository {
     static std::optional<std::wstring> findRepoRoot(const std::wstring& path);
-    static FolderGitStatus queryFolderStatus(const std::wstring& folderPath, const core::CancellationFlag* cancel = nullptr);
+    static FolderGitStatus queryFolderStatus(
+        const std::wstring& folderPath,
+        const std::vector<core::DirectoryEntry>& childEntries = {},
+        const core::CancellationFlag* cancel = nullptr);
 
     // Git Log
     static std::vector<GitCommitEntry> loadLog(const std::wstring& repoRoot, const std::wstring& targetPath = {}, int limit = 200);
@@ -61,9 +79,11 @@ struct GitRepository {
         const std::wstring& repoRoot,
         const std::vector<std::wstring>& relativePaths,
         const std::wstring& message,
-        bool pushAfter);
+        bool pushAfter,
+        bool amend = false);
 
     // Git Sync (never --force)
+    static GitSyncDetails loadSyncDetails(const std::wstring& repoRoot);
     static core::GitCommandResult runSync(const std::wstring& repoRoot, GitSyncAction action, const core::CancellationFlag* cancel = nullptr);
 
     // Git Clone
