@@ -19,6 +19,7 @@
                         <ColumnDefinition Width="{x:Bind SizeColWidth, Mode=OneWay}" />
                         <ColumnDefinition Width="{x:Bind ModColWidth, Mode=OneWay}" />
                         <ColumnDefinition Width="{x:Bind KindColWidth, Mode=OneWay}" />
+                        <ColumnDefinition Width="{x:Bind AttrColWidth, Mode=OneWay}" />
                         <ColumnDefinition Width="{x:Bind GitColWidth, Mode=OneWay}" />
                     </Grid.ColumnDefinitions>
                     <FontIcon Grid.Column="0" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind FontSize}" Glyph="{x:Bind Glyph}" Foreground="{x:Bind NameBrush}" VerticalAlignment="Center" />
@@ -34,7 +35,8 @@
                     <TextBlock Grid.Column="2" Text="{x:Bind SizeText}" FontSize="{x:Bind FontSize}" HorizontalAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.85" />
                     <TextBlock Grid.Column="3" Text="{x:Bind ModifiedText}" FontSize="{x:Bind FontSize}" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.85" />
                     <TextBlock Grid.Column="4" Text="{x:Bind KindText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Opacity="0.75" />
-                    <TextBlock Grid.Column="5" Text="{x:Bind GitText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" Foreground="{x:Bind NameBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="5" Text="{x:Bind AttrText}" FontSize="{x:Bind FontSize}" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.75" />
+                    <TextBlock Grid.Column="6" Text="{x:Bind GitText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" Foreground="{x:Bind NameBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 </Grid>
             </DataTemplate>
 
@@ -71,6 +73,9 @@
 
             <MenuBar x:Name="MainMenuBar" Grid.Column="1" VerticalAlignment="Center">
                 <MenuBarItem Title="File" AccessKey="F">
+                    <MenuFlyoutItem Text="New Window" Click="OnNewWindowClick" KeyboardAcceleratorTextOverride="Ctrl+N">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE78B;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
                     <MenuFlyoutItem Text="New Folder" Click="OnNewFolderClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+N">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F4;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -99,6 +104,9 @@
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Reveal in Explorer" Click="OnRevealInExplorerClick" KeyboardAcceleratorTextOverride="Ctrl+Alt+R">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Eject Volume" Click="OnEjectClick" KeyboardAcceleratorTextOverride="Ctrl+E">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xF847;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="Move to Recycle Bin" Click="OnTrashClick" KeyboardAcceleratorTextOverride="Del">
@@ -143,6 +151,7 @@
                     <MenuFlyoutItem Text="Show Hidden Files" Click="OnToggleHiddenClick" KeyboardAcceleratorTextOverride="Ctrl+H">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE890;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
+                    <ToggleMenuFlyoutItem x:Name="DragCopiesMenuItem" Text="Drag and Drop Copies" Click="OnToggleDragCopiesClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+M" />
                     <MenuFlyoutItem Text="Refresh" Click="OnRefreshClick" KeyboardAcceleratorTextOverride="Ctrl+R">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -200,7 +209,7 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEA99;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuBarItem>
-                <MenuBarItem Title="Tools" AccessKey="T">
+                <MenuBarItem x:Name="ToolsMenu" Title="Tools" AccessKey="T">
                     <MenuFlyoutItem Text="Open in Windows Terminal" Click="OnOpenTerminalClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE756;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -360,6 +369,8 @@
                                 <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="LeftKindCol" Width="96" />
                                 <ColumnDefinition Width="8" />
+                                <ColumnDefinition x:Name="LeftAttrCol" Width="0" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="LeftGitCol" Width="84" />
                             </Grid.ColumnDefinitions>
                             <Button x:Name="LeftNameHeader" Grid.Column="1" Content="Name ▲" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnLeftSortName" />
@@ -375,12 +386,20 @@
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
                             <Button x:Name="LeftKindHeader" Grid.Column="7" Content="Kind" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnLeftSortKind" />
-                            <Border Grid.Column="8" Tag="git" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Border Grid.Column="8" Tag="attr" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
-                            <TextBlock Grid.Column="9" Text="Git" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7" />
+                            <TextBlock Grid.Column="9" Text="Attr" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7" />
+                            <Border Grid.Column="10" Tag="git" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                                <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            </Border>
+                            <TextBlock Grid.Column="11" Text="Git" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7" />
                         </Grid>
                         <ListView x:Name="LeftListView" Grid.Row="1" SelectionMode="Extended"
+                                  CanDragItems="True" AllowDrop="True"
+                                  DragItemsStarting="OnLeftDragItemsStarting"
+                                  DragOver="OnListDragOver"
+                                  Drop="OnLeftListDrop"
                                   ItemTemplate="{StaticResource FileEntryTemplate}"
                                   DoubleTapped="OnLeftListDoubleTapped"
                                   SelectionChanged="OnLeftSelectionChanged"
@@ -479,6 +498,8 @@
                                 <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="RightKindCol" Width="96" />
                                 <ColumnDefinition Width="8" />
+                                <ColumnDefinition x:Name="RightAttrCol" Width="0" />
+                                <ColumnDefinition Width="8" />
                                 <ColumnDefinition x:Name="RightGitCol" Width="84" />
                             </Grid.ColumnDefinitions>
                             <Button x:Name="RightNameHeader" Grid.Column="1" Content="Name ▲" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnRightSortName" />
@@ -494,12 +515,20 @@
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
                             <Button x:Name="RightKindHeader" Grid.Column="7" Content="Kind" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" Padding="4,2" Click="OnRightSortKind" />
-                            <Border Grid.Column="8" Tag="git" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                            <Border Grid.Column="8" Tag="attr" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
                                 <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
                             </Border>
-                            <TextBlock Grid.Column="9" Text="Git" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7" />
+                            <TextBlock Grid.Column="9" Text="Attr" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7" />
+                            <Border Grid.Column="10" Tag="git" Background="Transparent" PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited" PointerPressed="OnColSplitterPressed" PointerMoved="OnColSplitterMoved" PointerReleased="OnColSplitterReleased">
+                                <Border Width="1" Margin="0,4" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            </Border>
+                            <TextBlock Grid.Column="11" Text="Git" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.7" />
                         </Grid>
                         <ListView x:Name="RightListView" Grid.Row="1" SelectionMode="Extended"
+                                  CanDragItems="True" AllowDrop="True"
+                                  DragItemsStarting="OnRightDragItemsStarting"
+                                  DragOver="OnListDragOver"
+                                  Drop="OnRightListDrop"
                                   ItemTemplate="{StaticResource FileEntryTemplate}"
                                   DoubleTapped="OnRightListDoubleTapped"
                                   SelectionChanged="OnRightSelectionChanged"

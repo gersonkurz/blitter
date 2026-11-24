@@ -2,6 +2,7 @@
 #include "blitter/core/Paths.hpp"
 
 #include <Windows.h>
+#include <winioctl.h>
 
 #include <algorithm>
 #include <cwctype>
@@ -156,6 +157,45 @@ std::optional<FreeSpaceInfo> queryFreeSpace(const std::wstring& folderPath) {
     info.availableBytes = avail.QuadPart;
     info.totalBytes = total.QuadPart;
     return info;
+}
+
+bool ejectVolume(const std::wstring& folderOrRootPath, std::wstring& errorOut) {
+    const auto norm = Paths::normalize(folderOrRootPath);
+    if (norm.size() < 2 || norm[1] != L':') {
+        errorOut = L"Only drive-letter volumes can be ejected.";
+        return false;
+    }
+    const wchar_t driveLetter = static_cast<wchar_t>(std::towupper(norm[0]));
+    const std::wstring root = std::wstring(1, driveLetter) + L":\\";
+    const UINT driveType = GetDriveTypeW(root.c_str());
+    if (driveType != DRIVE_REMOVABLE && driveType != DRIVE_CDROM) {
+        errorOut = L"Drive " + root + L" is not removable media.";
+        return false;
+    }
+
+    const std::wstring devPath = L"\\\\.\\" + std::wstring(1, driveLetter) + L":";
+    HANDLE hVol = CreateFileW(devPath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (hVol == INVALID_HANDLE_VALUE) {
+        errorOut = L"Could not open volume " + root + L" (error " + std::to_wstring(GetLastError()) + L").";
+        return false;
+    }
+
+    DWORD bytes = 0;
+    bool ok = DeviceIoControl(hVol, FSCTL_LOCK_VOLUME, nullptr, 0, nullptr, 0, &bytes, nullptr) != FALSE;
+    if (ok) {
+        ok = DeviceIoControl(hVol, FSCTL_DISMOUNT_VOLUME, nullptr, 0, nullptr, 0, &bytes, nullptr) != FALSE;
+    }
+    if (ok) {
+        PREVENT_MEDIA_REMOVAL pmr{FALSE};
+        DeviceIoControl(hVol, IOCTL_STORAGE_MEDIA_REMOVAL, &pmr, sizeof(pmr), nullptr, 0, &bytes, nullptr);
+        ok = DeviceIoControl(hVol, IOCTL_STORAGE_EJECT_MEDIA, nullptr, 0, nullptr, 0, &bytes, nullptr) != FALSE;
+    }
+    if (!ok) {
+        errorOut = L"Eject failed for " + root + L" (volume may be in use; error " + std::to_wstring(GetLastError()) + L").";
+    }
+    CloseHandle(hVol);
+    return ok;
 }
 
 } // namespace blitter::core

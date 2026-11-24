@@ -23,6 +23,15 @@ struct FontSettings {
     std::wstring fileStyle = L"regular";
 };
 
+struct ExternalToolConfig {
+    std::wstring id;
+    std::wstring title;
+    std::wstring app;
+    std::vector<std::wstring> command;
+    std::wstring on = L"selection-or-folder"; // "folder", "selection", "files", "selection-or-folder"
+    std::vector<std::wstring> extensions;
+};
+
 struct ThemeSettings {
     std::wstring light = L"system";
     std::wstring dark = L"system";
@@ -35,6 +44,7 @@ struct Settings {
     std::vector<std::wstring> favoriteFolders;
     FontSettings font;
     ThemeSettings theme;
+    std::vector<ExternalToolConfig> tools;
     std::vector<std::wstring> warnings;
 
     static Settings defaults();

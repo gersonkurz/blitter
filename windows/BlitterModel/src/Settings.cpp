@@ -260,6 +260,23 @@ Settings Settings::parseToml(std::string_view utf8Content) {
             if (parseStringValue(val, slot)) {
                 settings.theme.roles[utf8ToWide(key)] = std::move(slot);
             }
+        } else if (currentSection.starts_with("tools.")) {
+            const std::wstring toolId = utf8ToWide(currentSection.substr(6));
+            if (!toolId.empty()) {
+                ExternalToolConfig* tool = nullptr;
+                for (auto& existing : settings.tools) {
+                    if (existing.id == toolId) { tool = &existing; break; }
+                }
+                if (!tool) {
+                    settings.tools.push_back(ExternalToolConfig{toolId, toolId, {}, {}, L"selection-or-folder", {}});
+                    tool = &settings.tools.back();
+                }
+                if (key == "title") parseStringValue(val, tool->title);
+                else if (key == "app") parseStringValue(val, tool->app);
+                else if (key == "command") parseStringArray(val, tool->command);
+                else if (key == "on") parseStringValue(val, tool->on);
+                else if (key == "extensions") parseStringArray(val, tool->extensions);
+            }
         }
     }
 

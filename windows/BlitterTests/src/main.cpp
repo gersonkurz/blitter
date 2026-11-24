@@ -289,6 +289,34 @@ void testGitRepositoryAndAutomationPipe() {
     const auto parentListing = blitter::core::listDirectory(parentOfRepo);
     const auto parentGit = blitter::git::GitRepository::queryFolderStatus(parentOfRepo, parentListing.entries);
     CHECK(!parentGit.entryStates.empty());
+
+    // [tools.<id>] TOML parsing
+    const std::string toolsToml = R"(
+[tools.notepad]
+title = "Open in Notepad"
+app = "notepad.exe"
+on = "files"
+extensions = ["txt", "md"]
+
+[tools.custom_script]
+title = "Run Custom Script"
+command = ["pwsh.exe", "-NoProfile", "-Command", "echo {folder}"]
+on = "folder"
+)";
+    const auto parsedTools = blitter::model::Settings::parseToml(toolsToml);
+    CHECK(parsedTools.tools.size() == 2);
+    CHECK(parsedTools.tools[0].id == L"notepad");
+    CHECK(parsedTools.tools[0].title == L"Open in Notepad");
+    CHECK(parsedTools.tools[0].app == L"notepad.exe");
+    CHECK(parsedTools.tools[0].on == L"files");
+    CHECK(parsedTools.tools[0].extensions.size() == 2);
+    CHECK(parsedTools.tools[1].id == L"custom_script");
+    CHECK(parsedTools.tools[1].command.size() == 4);
+
+    // ejectVolume safely refuses non-removable fixed drive C:
+    std::wstring ejectErr;
+    CHECK(!blitter::core::ejectVolume(L"C:\\", ejectErr));
+    CHECK(!ejectErr.empty());
 }
 
 } // namespace

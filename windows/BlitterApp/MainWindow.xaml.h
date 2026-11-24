@@ -24,6 +24,9 @@ struct MainWindow : MainWindowT<MainWindow> {
     ~MainWindow();
 
     // Menu & Toolbar actions
+    void OnNewWindowClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnEjectClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnToggleDragCopiesClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnToggleHiddenClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRefreshClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnSwitchSideClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -137,10 +140,24 @@ struct MainWindow : MainWindowT<MainWindow> {
 
     void OnTreeExpanding(Microsoft::UI::Xaml::Controls::TreeView const&, Microsoft::UI::Xaml::Controls::TreeViewExpandingEventArgs const&);
 
+    // Drag & Drop handlers
+    void OnLeftDragItemsStarting(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::DragItemsStartingEventArgs const&);
+    void OnRightDragItemsStarting(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::DragItemsStartingEventArgs const&);
+    void OnListDragOver(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+    void OnLeftListDrop(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+    void OnRightListDrop(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::DragEventArgs const&);
+
 private:
     void setupTitleBar();
     void updateTitleBarRegions();
     void buildThemeMenu();
+    void rebuildToolsMenu();
+    void startSettingsWatcher();
+    void runExternalTool(const blitter::model::ExternalToolConfig& tool);
+    void handleDragStart(blitter::model::Side side, Microsoft::UI::Xaml::Controls::DragItemsStartingEventArgs const& args);
+    void handleDropOnSide(blitter::model::Side destSide, Microsoft::UI::Xaml::DragEventArgs const& args);
+    void enqueueTransfer(const std::vector<std::wstring>& sources, const std::wstring& destFolder, bool copyMode);
+    bool askAutomationAllow(const std::wstring& title, const std::wstring& details);
     void selectThemeScheme(const std::wstring& schemeId);
     void loadSideAsync(blitter::model::Side side, const std::wstring& folderPath);
     void reloadBothSides();
@@ -179,6 +196,7 @@ private:
     blitter::model::UndoJournal undoJournal_;
     blitter::core::FolderWatcher leftWatcher_;
     blitter::core::FolderWatcher rightWatcher_;
+    blitter::core::FolderWatcher settingsWatcher_;
     blitter::core::AutomationServer automationServer_;
 
     blitter::git::FolderGitStatus leftGit_;
@@ -196,11 +214,16 @@ private:
     double colSizeWidth_ = 82.0;
     double colModWidth_ = 128.0;
     double colKindWidth_ = 96.0;
+    double colAttrWidth_ = 64.0;
     double colGitWidth_ = 84.0;
     bool showSizeCol_ = true;
     bool showModCol_ = true;
     bool showKindCol_ = true;
+    bool showAttrCol_ = false;
     bool showGitCol_ = true;
+    bool dragCopies_ = false;
+    blitter::model::Side dragSourceSide_ = blitter::model::Side::Left;
+    std::vector<std::wstring> draggedPaths_;
 
     std::vector<std::pair<std::wstring, Microsoft::UI::Xaml::Controls::RadioMenuFlyoutItem>> themeMenuItems_;
 

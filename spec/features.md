@@ -30,7 +30,7 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | ID | Feature | Scope | Logical Behavior | macOS | Windows |
 |---|---|---|---|---|---|
 | `two-sides` | Two-sided workspace | `cross-platform` | Two side-by-side listers (`left`, `right`), each with a folder tree + detailed file list, path bar, and status bar. Active side is source; opposite side is destination. `Tab` switches active side. | ✓ | ✓ |
-| `multi-window` | Multiple windows | `cross-platform` | Each window owns an independent `Workspace`; all windows share one `AppModel` (settings, job queue, undo journal, notices). Window layouts restore on launch. | ✓ | Planned |
+| `multi-window` | Multiple windows | `cross-platform` | Each window owns an independent `Workspace`; all windows share one `AppModel` (settings, job queue, undo journal, notices). Window layouts restore on launch. | ✓ | ✓ |
 | `window-title-version` | Version in window title | `cross-platform` | Title displays `Blitter <VERSION>` from the shared `VERSION` file. | ✓ | ✓ |
 | `splitter-holding` | Independent side splitters | `cross-platform` | Moving a side's tree/list splitter resizes only that side's tree vs. list; it does not push the center divider between left and right sides. | ✓ | ✓ |
 
@@ -40,10 +40,10 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 |---|---|---|---|---|---|
 | `nav-history` | Per-side back/forward history | `cross-platform` | Each side maintains independent `backStack` and `forwardStack`. Navigating to a new folder pushes current location to `backStack` and clears `forwardStack`. | ✓ | ✓ |
 | `nav-parent` | Go to parent folder | `cross-platform` | Moves up one directory level and sets `pendingSelection` to the child folder we came from. Stops at root (`/` on macOS; drive root / UNC root on Windows). | ✓ | ✓ |
-| `nav-recent` | Recent folders menu | `cross-platform` | Per-side MRU list of visited folders, accessible from the path bar and shortcut (`⌘Y` / `Ctrl+Y`). | ✓ | Planned |
+| `nav-recent` | Recent folders menu | `cross-platform` | Per-side MRU list of visited folders, accessible from the path bar and shortcut (`⌘Y` / `Ctrl+Y`). | ✓ | ✓ |
 | `nav-favorites` | Favorites in tree & Go menu | `platform-adapted` | Ordered list of favorite folders in `[favorites].folders`. Default favorites adapt to OS (`~/Desktop`, `~/Documents`, `~/Downloads`, plus `/Applications` on macOS or drives on Windows). | ✓ | ✓ |
 | `nav-drives-roots` | Drive roots, UNC & WSL | `windows-only` | Folder tree root shows drives (`C:\`, `D:\`, etc.), network shares (`\\server\share`), and WSL roots (`\\wsl$\`). | — | ✓ |
-| `nav-volumes-eject` | Volumes & Eject (`eject`) | `platform-adapted` | Lists mounted volumes in tree; `eject` unmounts non-system volumes (DiskArbitration on macOS; Safely Remove / `IOCTL_STORAGE_EJECT_MEDIA` on Windows). | ✓ | Planned |
+| `nav-volumes-eject` | Volumes & Eject (`eject`) | `platform-adapted` | Lists mounted volumes in tree; `eject` unmounts non-system volumes (DiskArbitration on macOS; Safely Remove / `IOCTL_STORAGE_EJECT_MEDIA` on Windows). | ✓ | ✓ |
 
 ## 3. File List, Sorting & Filtering
 
@@ -73,7 +73,7 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | `safe-delete` | Safe Delete (`move-to-trash`) | `platform-adapted` | Default delete action. macOS: Trash (`⌘⌫`). Windows: Recycle Bin (`Del`, `SHFileOperationW` with `FOF_ALLOWUNDO`). | ✓ | ✓ |
 | `delete-immediate` | Delete Immediately | `platform-adapted` | Permanent delete with optional confirmation (`[files].confirm_delete`), `Shift+Del` on Windows / `⌥⌘⌫` on macOS. | ✓ | ✓ |
 | `undo` | Undo journal (`undo`) | `cross-platform` | Reverses the last file operation (move, rename, batch rename, copy, new folder). | ✓ | ✓ |
-| `drag-drop` | Native Drag & Drop | `platform-adapted` | Configurable default (`[files].drag_drop = "move" | "copy"`), with OS modifier overrides. | ✓ | Planned |
+| `drag-drop` | Native Drag & Drop | `platform-adapted` | Configurable default (`[files].drag_drop = "move" | "copy"`), with OS modifier overrides. | ✓ | ✓ |
 | `clipboard` | Native Clipboard (`copy-path`, `copy-name`) | `platform-adapted` | Copies paths or names to the OS clipboard (`NSPasteboard` / Win32 `CF_UNICODETEXT`). | ✓ | ✓ |
 
 ## 5. Find
@@ -108,7 +108,7 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 |---|---|---|---|---|---|
 | `automation-rpc` | JSON-RPC 2.0 automation server | `platform-adapted` | Line-delimited JSON-RPC 2.0 (`hello`, `state`, `navigate`, `activate`). Unix domain socket on macOS; per-user Windows Named Pipe (`\\.\pipe\blitter-automation-<user>`) on Windows. | ✓ | ✓ |
 | `cli-mcp` | `blitter` CLI & MCP server | `cross-platform` | `blitter state`, `blitter <path>`, `blitter <left> <right>`, `blitter navigate`, `blitter activate`, `blitter mcp`. | ✓ | ✓ |
-| `python-client` | `python/blitter.py` | `cross-platform` | Shared Python automation client. | ✓ | Planned |
+| `python-client` | `python/blitter.py` | `cross-platform` | Shared Python automation client. | ✓ | ✓ |
 
 ## 9. Platform-Specific Features
 

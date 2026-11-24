@@ -11,6 +11,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
         hstring const& sizeText,
         hstring const& modifiedText,
         hstring const& kindText,
+        hstring const& attrText,
         hstring const& gitText,
         Microsoft::UI::Xaml::Media::Brush const& nameBrush,
         bool isFolder,
@@ -21,6 +22,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
         Microsoft::UI::Xaml::GridLength sizeColWidth,
         Microsoft::UI::Xaml::GridLength modColWidth,
         Microsoft::UI::Xaml::GridLength kindColWidth,
+        Microsoft::UI::Xaml::GridLength attrColWidth,
         Microsoft::UI::Xaml::GridLength gitColWidth)
         : name_(name),
           editText_(name),
@@ -28,6 +30,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
           sizeText_(sizeText),
           modifiedText_(modifiedText),
           kindText_(kindText),
+          attrText_(attrText),
           gitText_(gitText),
           nameBrush_(nameBrush),
           isFolder_(isFolder),
@@ -38,6 +41,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
           sizeColWidth_(sizeColWidth),
           modColWidth_(modColWidth),
           kindColWidth_(kindColWidth),
+          attrColWidth_(attrColWidth),
           gitColWidth_(gitColWidth) {}
 
     hstring Name() const noexcept { return name_; }
@@ -45,6 +49,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
     hstring SizeText() const noexcept { return sizeText_; }
     hstring ModifiedText() const noexcept { return modifiedText_; }
     hstring KindText() const noexcept { return kindText_; }
+    hstring AttrText() const noexcept { return attrText_; }
     hstring GitText() const noexcept { return gitText_; }
     Microsoft::UI::Xaml::Media::Brush NameBrush() const noexcept { return nameBrush_; }
     bool IsFolder() const noexcept { return isFolder_; }
@@ -97,6 +102,11 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
         kindColWidth_ = value;
         raiseChanged(L"KindColWidth");
     }
+    Microsoft::UI::Xaml::GridLength AttrColWidth() const noexcept { return attrColWidth_; }
+    void AttrColWidth(Microsoft::UI::Xaml::GridLength value) {
+        attrColWidth_ = value;
+        raiseChanged(L"AttrColWidth");
+    }
     Microsoft::UI::Xaml::GridLength GitColWidth() const noexcept { return gitColWidth_; }
     void GitColWidth(Microsoft::UI::Xaml::GridLength value) {
         gitColWidth_ = value;
@@ -121,6 +131,7 @@ private:
     hstring sizeText_;
     hstring modifiedText_;
     hstring kindText_;
+    hstring attrText_;
     hstring gitText_;
     Microsoft::UI::Xaml::Media::Brush nameBrush_{nullptr};
     bool isFolder_ = false;
@@ -132,6 +143,7 @@ private:
     Microsoft::UI::Xaml::GridLength sizeColWidth_{82.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
     Microsoft::UI::Xaml::GridLength modColWidth_{128.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
     Microsoft::UI::Xaml::GridLength kindColWidth_{96.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
+    Microsoft::UI::Xaml::GridLength attrColWidth_{0.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
     Microsoft::UI::Xaml::GridLength gitColWidth_{84.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
     event<Microsoft::UI::Xaml::Data::PropertyChangedEventHandler> propertyChanged_;
 };

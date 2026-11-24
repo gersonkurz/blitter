@@ -10,6 +10,7 @@ namespace BlitterApp
             String sizeText,
             String modifiedText,
             String kindText,
+            String attrText,
             String gitText,
             Microsoft.UI.Xaml.Media.Brush nameBrush,
             Boolean isFolder,
@@ -20,6 +21,7 @@ namespace BlitterApp
             Microsoft.UI.Xaml.GridLength sizeColWidth,
             Microsoft.UI.Xaml.GridLength modColWidth,
             Microsoft.UI.Xaml.GridLength kindColWidth,
+            Microsoft.UI.Xaml.GridLength attrColWidth,
             Microsoft.UI.Xaml.GridLength gitColWidth);
 
         String Name { get; };
@@ -27,6 +29,7 @@ namespace BlitterApp
         String SizeText { get; };
         String ModifiedText { get; };
         String KindText { get; };
+        String AttrText { get; };
         String GitText { get; };
         Microsoft.UI.Xaml.Media.Brush NameBrush { get; };
         Boolean IsFolder { get; };
@@ -43,6 +46,7 @@ namespace BlitterApp
         Microsoft.UI.Xaml.GridLength SizeColWidth { get; set; };
         Microsoft.UI.Xaml.GridLength ModColWidth { get; set; };
         Microsoft.UI.Xaml.GridLength KindColWidth { get; set; };
+        Microsoft.UI.Xaml.GridLength AttrColWidth { get; set; };
         Microsoft.UI.Xaml.GridLength GitColWidth { get; set; };
     }
 }

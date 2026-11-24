@@ -29,5 +29,6 @@ struct FreeSpaceInfo {
 std::vector<VolumeInfo> listVolumes();
 std::vector<CloudRootInfo> listCloudRoots();
 std::optional<FreeSpaceInfo> queryFreeSpace(const std::wstring& folderPath);
+bool ejectVolume(const std::wstring& folderOrRootPath, std::wstring& errorOut);
 
 } // namespace blitter::core
