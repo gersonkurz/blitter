@@ -2,11 +2,13 @@
 
 #include "MainWindow.g.h"
 #include "FileEntryViewModel.h"
+#include "FolderNodeViewModel.h"
 
 #include "blitter/core/AutomationPipe.hpp"
 #include "blitter/core/DirectoryListing.hpp"
 #include "blitter/core/FolderWatcher.hpp"
 #include "blitter/core/JobQueue.hpp"
+#include "blitter/core/StateStore.hpp"
 #include "blitter/git/GitRepository.hpp"
 #include "blitter/model/Theme.hpp"
 #include "blitter/model/UndoJournal.hpp"
@@ -58,11 +60,23 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnOpenTerminalClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnOpenCodeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnOpenSettingsFileClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnElevateClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnZoomInClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnZoomOutClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnZoomResetClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
-    // Keyboard & focus
+    // Keyboard, mouse wheel & focus
     void OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnRootPointerWheelChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
     void OnLeftPanePointerPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
     void OnRightPanePointerPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+
+    // Context menus
+    void OnLeftListContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
+    void OnRightListContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
+    void OnLeftTreeContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
+    void OnRightTreeContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
 
     // Left side handlers
     void OnLeftBackClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -99,6 +113,17 @@ private:
     void reloadBothSides();
     void populateTreeRoots(Microsoft::UI::Xaml::Controls::TreeView const& tree);
     void applyTheme();
+    void adjustFontSize(double delta);
+    void setFontSize(double newSize);
+    void saveWindowState();
+    void showInfoDialog(const std::wstring& title, const std::wstring& message);
+    void showListContextMenu(blitter::model::Side side, Microsoft::UI::Xaml::UIElement const& sender, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const& args);
+    void showTreeContextMenu(blitter::model::Side side, Microsoft::UI::Xaml::UIElement const& sender, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const& args);
+    void openGitLogForPath(const std::wstring& folder);
+    void openGitCommitForPath(const std::wstring& folder);
+    void openGitSyncForPath(const std::wstring& folder);
+    void openGitCleanForPath(const std::wstring& folder);
+    void openGitCloneInPath(const std::wstring& folder);
     void render();
     void renderSide(blitter::model::Side side);
     void renderJobsStrip();
@@ -125,6 +150,7 @@ private:
     std::shared_ptr<blitter::core::CancellationFlag> searchCancel_;
     std::wstring searchRootFolder_;
 
+    double fontSize_ = 13.0;
     std::uint64_t leftRenderedVersion_ = 0;
     std::uint64_t rightRenderedVersion_ = 0;
     bool updatingSelection_ = false;

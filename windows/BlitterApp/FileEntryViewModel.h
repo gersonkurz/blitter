@@ -15,7 +15,8 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
         Microsoft::UI::Xaml::Media::Brush const& nameBrush,
         bool isFolder,
         bool isHighlighted,
-        bool isHidden)
+        bool isHidden,
+        double fontSize)
         : name_(name),
           glyph_(glyph),
           sizeText_(sizeText),
@@ -25,7 +26,8 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
           nameBrush_(nameBrush),
           isFolder_(isFolder),
           isHighlighted_(isHighlighted),
-          isHidden_(isHidden) {}
+          isHidden_(isHidden),
+          fontSize_(fontSize) {}
 
     hstring Name() const noexcept { return name_; }
     hstring Glyph() const noexcept { return glyph_; }
@@ -38,6 +40,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
     bool IsHighlighted() const noexcept { return isHighlighted_; }
     bool IsHidden() const noexcept { return isHidden_; }
     double ItemOpacity() const noexcept { return isHidden_ ? 0.55 : 1.0; }
+    double FontSize() const noexcept { return fontSize_; }
 
 private:
     hstring name_;
@@ -50,6 +53,7 @@ private:
     bool isFolder_ = false;
     bool isHighlighted_ = false;
     bool isHidden_ = false;
+    double fontSize_ = 13.0;
 };
 
 } // namespace winrt::BlitterApp::implementation

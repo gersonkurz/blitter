@@ -1,0 +1,15 @@
+namespace BlitterApp
+{
+    [bindable]
+    [default_interface]
+    runtimeclass FolderNodeViewModel
+    {
+        FolderNodeViewModel(String name, String fullPath, String glyph, Boolean hasUnrealizedChildren);
+
+        String Name { get; };
+        String FullPath { get; };
+        String Glyph { get; };
+        Boolean HasUnrealizedChildren { get; set; };
+        Windows.Foundation.Collections.IObservableVector<FolderNodeViewModel> Children { get; };
+    }
+}

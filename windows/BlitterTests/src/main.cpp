@@ -4,6 +4,7 @@
 #include "blitter/core/FileOperations.hpp"
 #include "blitter/core/JobQueue.hpp"
 #include "blitter/core/Paths.hpp"
+#include "blitter/core/StateStore.hpp"
 #include "blitter/core/Volumes.hpp"
 #include "blitter/git/GitRepository.hpp"
 #include "blitter/git/GitStatus.hpp"
@@ -250,6 +251,30 @@ void testGitRepositoryAndAutomationPipe() {
     const auto resp = blitter::core::AutomationClient::sendRequest(R"({"jsonrpc":"2.0","id":1,"method":"hello","params":{}})", testPipe);
     CHECK(resp.has_value() && resp->find("Blitter") != std::string::npos);
     server.stop();
+
+    // StateStore round-trip
+    const auto stateFile = (std::filesystem::temp_directory_path() / L"blitter_state_test.ini").wstring();
+    blitter::core::AppWindowState savedState;
+    savedState.x = 120;
+    savedState.y = 80;
+    savedState.width = 1600;
+    savedState.height = 900;
+    savedState.maximized = true;
+    savedState.leftPath = L"C:\\Projects";
+    savedState.rightPath = L"C:\\Windows";
+    savedState.activeSide = L"right";
+    savedState.showHidden = true;
+    savedState.fontSize = 15.0;
+    savedState.themeScheme = L"nord";
+    CHECK(blitter::core::StateStore::save(savedState, stateFile));
+    const auto loadedState = blitter::core::StateStore::load(stateFile);
+    CHECK(loadedState.x == 120 && loadedState.y == 80);
+    CHECK(loadedState.width == 1600 && loadedState.height == 900 && loadedState.maximized);
+    CHECK(loadedState.leftPath == L"C:\\Projects" && loadedState.rightPath == L"C:\\Windows");
+    CHECK(loadedState.activeSide == L"right" && loadedState.showHidden);
+    CHECK(loadedState.fontSize == 15.0 && loadedState.themeScheme == L"nord");
+    std::error_code ec;
+    std::filesystem::remove(stateFile, ec);
 }
 
 } // namespace

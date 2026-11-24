@@ -1,4 +1,5 @@
 import "FileEntryViewModel.idl";
+import "FolderNodeViewModel.idl";
 
 namespace BlitterApp
 {

@@ -99,6 +99,9 @@
     <ClInclude Include="FileEntryViewModel.h">
       <DependentUpon>FileEntryViewModel.idl</DependentUpon>
     </ClInclude>
+    <ClInclude Include="FolderNodeViewModel.h">
+      <DependentUpon>FolderNodeViewModel.idl</DependentUpon>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -117,6 +120,9 @@
     <ClCompile Include="FileEntryViewModel.cpp">
       <DependentUpon>FileEntryViewModel.idl</DependentUpon>
     </ClCompile>
+    <ClCompile Include="FolderNodeViewModel.cpp">
+      <DependentUpon>FolderNodeViewModel.idl</DependentUpon>
+    </ClCompile>
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -129,6 +135,7 @@
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </Midl>
     <Midl Include="FileEntryViewModel.idl" />
+    <Midl Include="FolderNodeViewModel.idl" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

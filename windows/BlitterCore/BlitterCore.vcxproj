@@ -46,6 +46,7 @@
     <ClInclude Include="include\blitter\core\GitProcess.hpp" />
     <ClInclude Include="include\blitter\core\JobQueue.hpp" />
     <ClInclude Include="include\blitter\core\Paths.hpp" />
+    <ClInclude Include="include\blitter\core\StateStore.hpp" />
     <ClInclude Include="include\blitter\core\Volumes.hpp" />
   </ItemGroup>
   <ItemGroup>
@@ -58,6 +59,7 @@
     <ClCompile Include="src\GitProcess.cpp" />
     <ClCompile Include="src\JobQueue.cpp" />
     <ClCompile Include="src\Paths.cpp" />
+    <ClCompile Include="src\StateStore.cpp" />
     <ClCompile Include="src\Volumes.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

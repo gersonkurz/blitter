@@ -14,7 +14,8 @@ namespace BlitterApp
             Microsoft.UI.Xaml.Media.Brush nameBrush,
             Boolean isFolder,
             Boolean isHighlighted,
-            Boolean isHidden);
+            Boolean isHidden,
+            Double fontSize);
 
         String Name { get; };
         String Glyph { get; };
@@ -27,5 +28,6 @@ namespace BlitterApp
         Boolean IsHighlighted { get; };
         Boolean IsHidden { get; };
         Double ItemOpacity { get; };
+        Double FontSize { get; };
     }
 }
