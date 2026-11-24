@@ -98,17 +98,3 @@ Everything goes through the `justfile` (`just` with no arguments lists the recip
 
 - Work is coordinated through GitHub issues on `gersonkurz/blitter`.
 - Git: work directly on `main`, one task per commit. Commit messages reference the issue (`Fixes #N`). Commit and push only after `just verify` passes and the review loop approves; pushing approved commits to `main` needs no further confirmation. Experimental or risky work goes on a short-lived branch that is merged or deleted afterwards. Releases are tagged (`v0.1.0`).
-
-## Review loop
-
-One import line per machine — Claude Code skips an import whose path does not
-exist and loads the others, so both can stand:
-
-@C:/Projects/yaaadabi/protocol.md
-@~/development/yaaadabi/protocol.md
-
-Loop parameters:
-- Verify: `just verify` - add whatever verification is typical for Swift projects on the mac
-- Yardstick docs: CLAUDE.md (ground rules, decisions, architecture, not doing)
-- Review focus: Stability, Speed, Code Simplicity / Maintainability, Functionality - roughly in that order.
-- Task list: GitHub issues on gersonkurz/blitter, one issue per [task] finding, label `review-task`
