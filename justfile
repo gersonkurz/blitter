@@ -1,25 +1,31 @@
-# Build automation for Blitter (macOS only)
-# Requires: just, xcodegen, xcbeautify, swiftformat, swiftlint
+# Cross-platform build automation for Blitter (macOS: Xcode/Swift, Windows: MSBuild/C++20/WinUI 3)
+# macOS requires: just, xcodegen, xcbeautify, swiftformat, swiftlint
+# Windows requires: just, VS 18 Developer Command Prompt (cmd.exe + msbuild)
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
+set windows-shell := ["cmd.exe", "/c"]
 
 project := "Blitter.xcodeproj"
 scheme := "Blitter"
 derived_data := "build/DerivedData"
 destination := "platform=macOS,arch=arm64"
+win_sln := "windows\\Blitter.sln"
+win_bin := "windows\\build\\bin\\x64"
 
-# Version from project.yml (MARKETING_VERSION)
-version := `grep -E '^\s*MARKETING_VERSION:' project.yml | head -1 | sed -E 's/.*: *//'`
+# Shared version from VERSION (single source of truth for macOS & Windows)
+version := trim(read("VERSION"))
 
 # Show the available recipes
 default:
     @just --list
 
 # Generate Blitter.xcodeproj from project.yml
+[macos]
 generate:
     xcodegen generate --quiet
 
 # Render the app icon (docs/logo/*.svg) into Sources/BlitterApp/AppIcon.icns
+[macos]
 icon:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -32,13 +38,22 @@ icon:
 # Build the app (Debug or Release): `just build Release`. Arguments are positional, so
 # `just build config=Release` would pass "config=Release" — refused here with a clear message
 # instead of a misleading package-resolution error from xcodebuild.
+[macos]
 build config="Debug": generate
     @config={{quote(config)}}; case "$config" in Debug|Release) ;; *) printf 'error: unknown configuration "%s" — use: just build Debug | just build Release\n' "$config" >&2; exit 2;; esac
     xcodebuild build -project {{project}} -scheme {{scheme}} -configuration {{quote(config)}} \
         -destination "{{destination}}" -derivedDataPath {{derived_data}} | xcbeautify --quiet
 
+# Build the Windows solution (Debug or Release): `just build Release`
+[windows]
+build config="Debug":
+    @if /I not "{{config}}"=="Debug" if /I not "{{config}}"=="Release" (echo error: unknown configuration "{{config}}" - use: just build Debug ^| just build Release >&2 & exit /b 2)
+    msbuild {{win_sln}} /t:Restore /p:RestoreSources="%USERPROFILE%\.nuget\packages" /nologo /v:minimal
+    msbuild {{win_sln}} /t:Build /p:Configuration={{config}} /p:Platform=x64 /m /nologo /v:minimal
+
 # Slow and uneven inside a full test run, so it runs on its own; .blitterprobe is a kind no real file has.
 # Check that Open With's Always Open really changes a kind's default app (on .blitterprobe)
+[macos]
 launch-services: generate
     TEST_RUNNER_BLITTER_LAUNCH_SERVICES=1 xcodebuild test -project {{project}} -scheme {{scheme}} \
         -configuration Debug -destination "{{destination}}" -derivedDataPath {{derived_data}} \
@@ -46,6 +61,7 @@ launch-services: generate
 
 # Make the manual's screenshots from the app (docs/manual/images); see CLAUDE.md, Manual.
 # In English (US), whatever this Mac's language: sizes read "3.3 MB" as the manual does.
+[macos]
 screenshots: generate
     TEST_RUNNER_BLITTER_SCREENSHOTS=1 xcodebuild test -project {{project}} -scheme {{scheme}} -configuration Debug \
         -destination "{{destination}}" -derivedDataPath {{derived_data}} \
@@ -54,6 +70,7 @@ screenshots: generate
 # The manual's pictures of open menus (#69): the real app, isolated (BLITTER_PROFILE), on demo
 # folders, driven over its automation socket. Needs Screen Recording for this terminal, and the
 # Mac to itself for its half a minute: menus open only in the active app.
+[macos]
 menu-screenshots: (build "Debug")
     #!/usr/bin/env bash
     set -euo pipefail
@@ -126,19 +143,27 @@ menu-screenshots: (build "Debug")
     echo "Pictures of open menus in docs/manual/images (menu-*.png)."
 
 # Write the manual's generated reference pages (docs/manual/reference) from the code
+[macos]
 manual: generate
     TEST_RUNNER_BLITTER_WRITE_MANUAL=1 xcodebuild test -project {{project}} -scheme {{scheme}} -configuration Debug \
         -destination "{{destination}}" -derivedDataPath {{derived_data}} \
         -only-testing:BlitterModelTests/ManualReferenceTests | xcbeautify --quiet
 
 # Build and launch the Debug app
+[macos]
 run: (build "Debug")
     open "{{derived_data}}/Build/Products/Debug/Blitter.app"
+
+# Build and launch BlitterApp.exe (Debug or Release)
+[windows]
+run config="Debug": (build config)
+    start "" "{{win_bin}}\{{config}}\BlitterApp\BlitterApp.exe"
 
 # Run all unit tests. xcodebuild always executes them; there is no test result cache.
 # Where `just test` puts a run's result bundle and log (a failed run's are kept in failed-runs/).
 test_output := "build"
 
+[macos]
 test: generate
     #!/usr/bin/env bash
     # A failed run keeps its result bundle and full log in build/failed-runs (#120): a test that
@@ -164,13 +189,20 @@ test: generate
     fi
     exit "$status"
 
+# Build and run Windows C++ unit tests & spec conformance fixtures
+[windows]
+test config="Debug": (build config)
+    "{{win_bin}}\{{config}}\BlitterTests\BlitterTests.exe"
+
 # Check formatting, lint rules and module boundaries without changing anything
+[macos]
 lint: check-boundaries
     swiftformat --lint .
     swiftlint lint --strict --quiet
 
 # BlitterCore, BlitterModel and BlitterGit must not depend on UI frameworks; Core and Model
 # not on BlitterGit either
+[macos]
 check-boundaries:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -188,16 +220,30 @@ check-boundaries:
     fi
     echo "Module boundaries OK"
 
+# BlitterCore, BlitterModel and BlitterGit must not include WinUI/XAML headers; Core/Model not BlitterGit
+[windows]
+check-boundaries:
+    @findstr /S /I /N /C:"winrt/Microsoft.UI" /C:"winrt/Windows.UI.Xaml" /C:"microsoft.ui.xaml" /C:"App.xaml" /C:"MainWindow.xaml" windows\BlitterCore\*.* windows\BlitterModel\*.* windows\BlitterGit\*.* >nul 2>&1 && (echo error: BlitterCore, BlitterModel and BlitterGit must not include WinUI/XAML headers >&2 & exit /b 1) || ver >nul
+    @findstr /S /I /N /C:"blitter/git/" windows\BlitterCore\*.* windows\BlitterModel\*.* >nul 2>&1 && (echo error: BlitterCore and BlitterModel must not depend on BlitterGit >&2 & exit /b 1) || ver >nul
+    @echo Windows module boundaries OK
+
 # Format all sources in place
+[macos]
 format:
     swiftformat .
 
 # Everything that must pass before review: generate, lint, build and test
+[macos]
 verify: generate lint test
+
+# Everything that must pass before review on Windows: boundaries, build and unit tests
+[windows]
+verify config="Debug": check-boundaries (test config)
 
 # Build a Developer ID signed Release app and wrap it in a signed DMG under releases/.
 # Signs with $MACOS_CODESIGN_IDENTITY (default: the Developer ID Application certificate).
 # Everything is staged in build/ first; existing artifacts in releases/ are only touched on success.
+[macos]
 package: generate
     #!/usr/bin/env bash
     set -euo pipefail
@@ -222,6 +268,7 @@ package: generate
 # First the app is notarized and stapled, so a copy in /Applications opens without asking Apple
 # (offline too); then the DMG, made again around it, in turn. Each must come back Accepted.
 # Notarize and staple the packaged release (#99): the app, then the DMG around it.
+[macos]
 notarize profile="blitter-notary":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -262,16 +309,30 @@ notarize profile="blitter-notary":
     (cd releases && shasum -a 256 "Blitter-{{version}}.dmg" > checksums.txt)
 
 # Remove build output and the generated project
+[macos]
 clean:
     rm -rf build releases {{project}}
 
+# Remove Windows build outputs
+[windows]
+clean:
+    @if exist windows\build rmdir /s /q windows\build
+
 # Show build information
+[macos]
 info:
     @echo "Blitter {{version}}"
     @echo "Xcode: $(xcodebuild -version | head -1)"
     @echo "Swift: $(swift --version 2>&1 | head -1)"
 
+# Show Windows build information
+[windows]
+info:
+    @echo Blitter {{version}} (Windows)
+    @msbuild -version -nologo
+
 # Run the timing probes (large temporary folders; takes a while)
+[macos]
 bench: generate
     TEST_RUNNER_BLITTER_BENCHMARK=1 xcodebuild test -project {{project}} -scheme {{scheme}} -configuration Release ENABLE_TESTABILITY=YES \
         -destination "{{destination}}" -derivedDataPath {{derived_data}} \
