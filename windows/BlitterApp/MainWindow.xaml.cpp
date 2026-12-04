@@ -113,6 +113,88 @@ SolidColorBrush makeBrush(blitter::model::RgbColor c) {
     return SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, c.r, c.g, c.b));
 }
 
+struct WinUiThemeKey {
+    const wchar_t* key;
+    int baseIndex;
+    std::uint8_t alpha = 255;
+};
+
+constexpr WinUiThemeKey kWinUiThemeKeys[] = {
+    // Surfaces
+    {L"ApplicationPageBackgroundThemeBrush", 0x0},
+    {L"SolidBackgroundFillColorBaseBrush", 0x0},
+    {L"LayerFillColorDefaultBrush", 0x1},
+    {L"CardBackgroundFillColorDefaultBrush", 0x1},
+    {L"MenuFlyoutPresenterBackground", 0x1},
+    {L"ContentDialogBackground", 0x0},
+    {L"ContentDialogTopOverlay", 0x1},
+    {L"ControlFillColorDefaultBrush", 0x1},
+    {L"ControlFillColorSecondaryBrush", 0x2},
+    {L"SubtleFillColorSecondaryBrush", 0x2, 140},
+    {L"SubtleFillColorTertiaryBrush", 0x2, 90},
+    {L"ControlAltFillColorSecondaryBrush", 0x1, 120},
+    {L"ButtonBackground", 0x1},
+    {L"ButtonBackgroundPointerOver", 0x2},
+    {L"ButtonBackgroundPressed", 0x2},
+    {L"TextControlBackground", 0x1},
+    {L"TextControlBackgroundPointerOver", 0x2},
+    {L"TextControlBackgroundFocused", 0x0},
+    {L"ComboBoxBackground", 0x1},
+    {L"ComboBoxBackgroundPointerOver", 0x2},
+    {L"ComboBoxDropDownBackground", 0x1},
+    {L"MenuFlyoutItemBackgroundPointerOver", 0x2},
+    {L"MenuFlyoutSubItemBackgroundPointerOver", 0x2},
+    {L"MenuFlyoutSubItemBackgroundSubMenuOpened", 0x2},
+    {L"MenuBarItemBackgroundPointerOver", 0x2},
+    {L"MenuBarItemBackgroundSelected", 0x2},
+    {L"ListViewItemBackgroundPointerOver", 0x2, 120},
+    {L"ListViewItemBackgroundSelected", 0x2, 220},
+    {L"ListViewItemBackgroundSelectedPointerOver", 0x2, 245},
+    {L"TreeViewItemBackgroundPointerOver", 0x2, 120},
+    {L"TreeViewItemBackgroundSelected", 0x2, 220},
+    {L"TreeViewItemBackgroundSelectedPointerOver", 0x2, 245},
+    // Text
+    {L"TextFillColorPrimaryBrush", 0x5},
+    {L"TextFillColorSecondaryBrush", 0x4},
+    {L"TextFillColorTertiaryBrush", 0x3},
+    {L"TextFillColorDisabledBrush", 0x3},
+    {L"ButtonForeground", 0x5},
+    {L"ButtonForegroundPointerOver", 0x5},
+    {L"ButtonForegroundPressed", 0x4},
+    {L"TextControlForeground", 0x5},
+    {L"TextControlForegroundPointerOver", 0x5},
+    {L"TextControlForegroundFocused", 0x5},
+    {L"TextControlPlaceholderForeground", 0x4},
+    {L"TextControlPlaceholderForegroundPointerOver", 0x4},
+    {L"TextControlPlaceholderForegroundFocused", 0x3},
+    {L"ComboBoxForeground", 0x5},
+    {L"MenuFlyoutItemForeground", 0x5},
+    {L"MenuFlyoutItemForegroundPointerOver", 0x5},
+    {L"MenuFlyoutSubItemForeground", 0x5},
+    {L"MenuFlyoutSubItemForegroundPointerOver", 0x5},
+    {L"MenuFlyoutSubItemChevron", 0x4},
+    {L"TreeViewItemForeground", 0x5},
+    {L"TreeViewItemForegroundPointerOver", 0x5},
+    {L"TreeViewItemForegroundSelected", 0xD},
+    {L"TreeViewItemForegroundSelectedPointerOver", 0xD},
+    {L"ToggleSwitchContentForeground", 0x5},
+    // Strokes, accent, destructive
+    {L"DividerStrokeColorDefaultBrush", 0x2},
+    {L"CardStrokeColorDefaultBrush", 0x2},
+    {L"ControlStrokeColorDefaultBrush", 0x3, 180},
+    {L"ControlStrongStrokeColorDefaultBrush", 0x3},
+    {L"MenuFlyoutPresenterBorderBrush", 0x2},
+    {L"ContentDialogBorderBrush", 0x3},
+    {L"TextControlBorderBrush", 0x2},
+    {L"ButtonBorderBrush", 0x2},
+    {L"AccentFillColorDefaultBrush", 0xD},
+    {L"AccentTextFillColorPrimaryBrush", 0xD},
+    {L"ListViewItemSelectionIndicatorBrush", 0xD},
+    {L"ToggleSwitchFillOn", 0xD},
+    {L"ToggleSwitchFillOnPointerOver", 0xD},
+    {L"SystemFillColorCriticalBrush", 0x8},
+};
+
 bool gitStatusEqual(const blitter::git::FolderGitStatus& a, const blitter::git::FolderGitStatus& b) {
     if (a.isWorkingCopy != b.isWorkingCopy || a.repoRoot != b.repoRoot || a.branch != b.branch ||
         a.ahead != b.ahead || a.behind != b.behind || a.entryStates.size() != b.entryStates.size()) {
@@ -269,6 +351,7 @@ MainWindow::MainWindow()
     startSettingsWatcher();
 
     Closed([this](auto&&, auto&&) { saveWindowState(); });
+    RootGrid().ActualThemeChanged([this](auto&&, auto&&) { applyThemeToChrome(); });
     workspace_.onChange = [this]() { render(); };
 
     auto dispatcher = DispatcherQueue();
@@ -344,6 +427,9 @@ void MainWindow::buildThemeMenu() {
     menu.Items().Clear();
     themeMenuItems_.clear();
 
+    menu.Items().Append(makeFlyoutItem(L"Select Theme with Preview\u2026", L"\uE790", [this]() { OnSelectThemeClick(nullptr, nullptr); }));
+    menu.Items().Append(MenuFlyoutSeparator{});
+
     auto addItem = [&](MenuFlyoutSubItem const& target, const std::wstring& label, const std::wstring& id) {
         RadioMenuFlyoutItem item;
         item.GroupName(L"BlitterTheme");
@@ -354,6 +440,8 @@ void MainWindow::buildThemeMenu() {
     };
 
     addItem(menu, L"Use Windows setting", L"system");
+    addItem(menu, L"Windows Light", L"light");
+    addItem(menu, L"Windows Dark", L"dark");
     menu.Items().Append(MenuFlyoutSeparator{});
 
     MenuFlyoutSubItem lightSub;
@@ -361,7 +449,9 @@ void MainWindow::buildThemeMenu() {
     MenuFlyoutSubItem darkSub;
     darkSub.Text(L"Dark themes");
 
-    for (const auto& s : blitter::model::ThemeCatalog::allBuiltIn()) {
+    std::vector<blitter::model::Base16Scheme> sorted = blitter::model::ThemeCatalog::allBuiltIn();
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return lowerStr(a.title) < lowerStr(b.title); });
+    for (const auto& s : sorted) {
         addItem(s.isDark ? darkSub : lightSub, s.title, s.name);
     }
     menu.Items().Append(lightSub);
@@ -416,23 +506,89 @@ void MainWindow::showInfoDialog(const std::wstring& title, const std::wstring& m
 }
 
 void MainWindow::applyTheme() {
-    const bool sysDark = (RootGrid().ActualTheme() == ElementTheme::Dark);
-    resolvedTheme_ = blitter::model::ThemeCatalog::resolve(workspace_.settings().theme, sysDark);
-    const auto activeId = workspace_.settings().theme.dark;
+    const auto activeId = lowerStr(workspace_.settings().theme.dark);
     for (auto& [id, item] : themeMenuItems_) {
-        item.IsChecked(id == activeId);
+        item.IsChecked(lowerStr(id) == activeId);
     }
 
-    if (!resolvedTheme_.isSystem) {
-        RootGrid().RequestedTheme(resolvedTheme_.isDark ? ElementTheme::Dark : ElementTheme::Light);
-        RootGrid().Background(makeBrush(resolvedTheme_.background));
-    } else {
-        RootGrid().RequestedTheme(ElementTheme::Default);
-        RootGrid().Background(nullptr);
+    const bool highContrast = Windows::UI::ViewManagement::AccessibilitySettings{}.HighContrast();
+    const auto schemeOpt = highContrast ? std::nullopt : blitter::model::ThemeCatalog::findBuiltIn(activeId);
+
+    const bool sysDark = (Application::Current().RequestedTheme() == ApplicationTheme::Dark);
+    const ElementTheme target = schemeOpt.has_value()
+        ? (schemeOpt->isDark ? ElementTheme::Dark : ElementTheme::Light)
+        : (activeId == L"light" ? ElementTheme::Light : (activeId == L"dark" ? ElementTheme::Dark : ElementTheme::Default));
+    const bool effectiveDark = (target == ElementTheme::Default) ? sysDark : (target == ElementTheme::Dark);
+
+    resolvedTheme_ = blitter::model::ThemeCatalog::resolve(workspace_.settings().theme, effectiveDark);
+
+    auto resources = Application::Current().Resources();
+    for (const auto& k : kWinUiThemeKeys) {
+        if (schemeOpt.has_value()) {
+            const auto c = schemeOpt->base[static_cast<std::size_t>(k.baseIndex)];
+            resources.Insert(box_value(k.key), SolidColorBrush(Windows::UI::ColorHelper::FromArgb(k.alpha, c.r, c.g, c.b)));
+        } else {
+            resources.TryRemove(box_value(k.key));
+        }
     }
+
+    if (schemeOpt.has_value()) {
+        RootGrid().Background(makeBrush(schemeOpt->base[0]));
+    } else {
+        RootGrid().ClearValue(Panel::BackgroundProperty());
+    }
+
+    // Force WinUI to re-resolve control theme dictionaries by stepping through the opposite theme first (pserv6 technique)
+    RootGrid().RequestedTheme(effectiveDark ? ElementTheme::Light : ElementTheme::Dark);
+    RootGrid().RequestedTheme(target);
+
+    // Re-attach MicaBackdrop so its tint tracks the new theme
+    SystemBackdrop(nullptr);
+    SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+
+    applyThemeToChrome();
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
     render();
+}
+
+void MainWindow::applyThemeToChrome() {
+    const bool isDark = (RootGrid().ActualTheme() == ElementTheme::Dark);
+    Windows::UI::Color textCol = isDark
+        ? Windows::UI::ColorHelper::FromArgb(255, 240, 240, 240)
+        : Windows::UI::ColorHelper::FromArgb(255, 28, 28, 28);
+    Windows::UI::Color pageCol = isDark
+        ? Windows::UI::ColorHelper::FromArgb(255, 32, 32, 32)
+        : Windows::UI::ColorHelper::FromArgb(255, 243, 243, 243);
+
+    if (!resolvedTheme_.isSystem) {
+        textCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.text.r, resolvedTheme_.text.g, resolvedTheme_.text.b);
+        pageCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.background.r, resolvedTheme_.background.g, resolvedTheme_.background.b);
+    }
+
+    auto mix = [&](int percent) {
+        auto ch = [percent](uint8_t a, uint8_t b) {
+            return static_cast<uint8_t>((a * (100 - percent) + b * percent) / 100);
+        };
+        return Windows::UI::ColorHelper::FromArgb(255, ch(pageCol.R, textCol.R), ch(pageCol.G, textCol.G), ch(pageCol.B, textCol.B));
+    };
+
+    if (auto appWindow = AppWindow()) {
+        auto titleBar = appWindow.TitleBar();
+        titleBar.ButtonBackgroundColor(Windows::UI::Colors::Transparent());
+        titleBar.ButtonInactiveBackgroundColor(Windows::UI::Colors::Transparent());
+        titleBar.ButtonForegroundColor(textCol);
+        titleBar.ButtonInactiveForegroundColor(mix(50));
+        titleBar.ButtonHoverForegroundColor(textCol);
+        titleBar.ButtonHoverBackgroundColor(mix(12));
+        titleBar.ButtonPressedForegroundColor(textCol);
+        titleBar.ButtonPressedBackgroundColor(mix(20));
+    }
+
+    if (hwnd_) {
+        const BOOL darkFlag = isDark ? TRUE : FALSE;
+        DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
+    }
 }
 
 void MainWindow::applyColumnWidths() {
@@ -1337,6 +1493,257 @@ void MainWindow::showTreeContextMenu(blitter::model::Side side, UIElement const&
 // Settings Dialog, Font Picker, Elevation & About
 // ---------------------------------------------------------------------------
 
+void MainWindow::OnSelectThemeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    struct ThemeOption {
+        std::wstring id;
+        std::wstring title;
+        std::wstring category; // L"System", L"Light", L"Dark"
+        bool isDark = false;
+        std::optional<blitter::model::Base16Scheme> scheme;
+    };
+
+    std::vector<ThemeOption> allOptions;
+    allOptions.push_back({L"system", L"Use Windows setting", L"System", false, std::nullopt});
+    allOptions.push_back({L"light", L"Windows Light", L"Light", false, std::nullopt});
+    allOptions.push_back({L"dark", L"Windows Dark", L"Dark", true, std::nullopt});
+
+    auto builtIn = blitter::model::ThemeCatalog::allBuiltIn();
+    std::sort(builtIn.begin(), builtIn.end(), [](const auto& a, const auto& b) {
+        if (a.isDark != b.isDark) return !a.isDark; // Light first, then Dark
+        return lowerStr(a.title) < lowerStr(b.title);
+    });
+    for (const auto& s : builtIn) {
+        allOptions.push_back({s.name, s.title, s.isDark ? L"Dark" : L"Light", s.isDark, s});
+    }
+
+    const std::wstring originalLight = workspace_.settings().theme.light;
+    const std::wstring originalDark = workspace_.settings().theme.dark;
+    const std::wstring originalId = lowerStr(originalDark.empty() ? L"system" : originalDark);
+
+    StackPanel root;
+    root.Spacing(10);
+    root.MinWidth(520);
+
+    // Filter row: All / Light / Dark + Search box
+    Grid filterRow;
+    filterRow.ColumnSpacing(8);
+    ColumnDefinition fc0; fc0.Width(GridLength{1, GridUnitType::Auto});
+    ColumnDefinition fc1; fc1.Width(GridLength{1, GridUnitType::Star});
+    filterRow.ColumnDefinitions().Append(fc0);
+    filterRow.ColumnDefinitions().Append(fc1);
+
+    StackPanel modeBtns;
+    modeBtns.Orientation(Orientation::Horizontal);
+    modeBtns.Spacing(4);
+    ToggleButton allBtn; allBtn.Content(box_value(L"All")); allBtn.IsChecked(true);
+    ToggleButton lightBtn; lightBtn.Content(box_value(L"Light"));
+    ToggleButton darkBtn; darkBtn.Content(box_value(L"Dark"));
+    modeBtns.Children().Append(allBtn);
+    modeBtns.Children().Append(lightBtn);
+    modeBtns.Children().Append(darkBtn);
+    Grid::SetColumn(modeBtns, 0);
+
+    TextBox searchBox;
+    searchBox.PlaceholderText(L"Filter themes\u2026");
+    Grid::SetColumn(searchBox, 1);
+
+    filterRow.Children().Append(modeBtns);
+    filterRow.Children().Append(searchBox);
+    root.Children().Append(filterRow);
+
+    ListView themeList;
+    themeList.Height(290);
+    themeList.SelectionMode(ListViewSelectionMode::Single);
+    root.Children().Append(themeList);
+
+    // Live mini-preview card inside the dialog
+    Border previewCard;
+    previewCard.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
+    previewCard.Padding(ThicknessHelper::FromUniformLength(10));
+    previewCard.BorderThickness(ThicknessHelper::FromUniformLength(1));
+
+    StackPanel previewStack;
+    previewStack.Spacing(3);
+    TextBlock previewHeading; previewHeading.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); previewHeading.FontSize(12);
+    TextBlock previewFolder; previewFolder.FontFamily(FontFamily(L"Consolas")); previewFolder.FontSize(12);
+    TextBlock previewFile; previewFile.FontFamily(FontFamily(L"Consolas")); previewFile.FontSize(12);
+    TextBlock previewGitClean; previewGitClean.FontFamily(FontFamily(L"Consolas")); previewGitClean.FontSize(12);
+    TextBlock previewGitMod; previewGitMod.FontFamily(FontFamily(L"Consolas")); previewGitMod.FontSize(12);
+    TextBlock previewGitAb; previewGitAb.FontFamily(FontFamily(L"Consolas")); previewGitAb.FontSize(12);
+    previewStack.Children().Append(previewHeading);
+    previewStack.Children().Append(previewFolder);
+    previewStack.Children().Append(previewFile);
+    previewStack.Children().Append(previewGitClean);
+    previewStack.Children().Append(previewGitMod);
+    previewStack.Children().Append(previewGitAb);
+    previewCard.Child(previewStack);
+    root.Children().Append(previewCard);
+
+    auto visibleOptions = std::make_shared<std::vector<ThemeOption>>();
+    auto currentMode = std::make_shared<std::wstring>(L"all");
+    auto selectedId = std::make_shared<std::wstring>(originalId);
+    auto populating = std::make_shared<bool>(false);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Select Theme (Live Preview)"));
+    dlg.Content(root);
+    dlg.PrimaryButtonText(L"Apply");
+    dlg.CloseButtonText(L"Cancel");
+    dlg.DefaultButton(ContentDialogButton::Primary);
+
+    auto updatePreviewCard = [this, previewCard, previewHeading, previewFolder, previewFile, previewGitClean, previewGitMod, previewGitAb](const ThemeOption& opt) {
+        previewHeading.Text(hstring(L"Preview: " + opt.title + L" (" + opt.category + L")"));
+        previewFolder.Text(L"  [Folder]  Projects/");
+        previewFile.Text(L"  [File]    README.md              4.2 KB");
+        previewGitClean.Text(L"  [Git OK]  blitter-gemini/        Unchanged");
+        previewGitMod.Text(L"  [Git Mod] MainWindow.xaml.cpp    Modified");
+        previewGitAb.Text(L"  [Git Sync] repo-sync/            \u21912 \u21931");
+
+        previewCard.Background(makeBrush(resolvedTheme_.background));
+        previewCard.BorderBrush(makeBrush(resolvedTheme_.selection));
+        previewHeading.Foreground(makeBrush(resolvedTheme_.text));
+        previewFolder.Foreground(makeBrush(resolvedTheme_.folder));
+        previewFile.Foreground(makeBrush(resolvedTheme_.text));
+        previewGitClean.Foreground(makeBrush(resolvedTheme_.gitClean));
+        previewGitMod.Foreground(makeBrush(resolvedTheme_.gitModified));
+        previewGitAb.Foreground(makeBrush(resolvedTheme_.gitAheadBehind));
+    };
+
+    auto applyLive = [this, dlg, updatePreviewCard](const ThemeOption& opt) {
+        auto s = workspace_.settings();
+        s.theme.light = opt.id;
+        s.theme.dark = opt.id;
+        workspace_.setSettings(std::move(s));
+        applyTheme();
+        dlg.RequestedTheme(RootGrid().ActualTheme());
+        updatePreviewCard(opt);
+    };
+
+    auto populateList = [allOptions, visibleOptions, currentMode, selectedId, populating, themeList, searchBox]() {
+        *populating = true;
+        themeList.Items().Clear();
+        visibleOptions->clear();
+        const std::wstring q = lowerStr(searchBox.Text().c_str());
+
+        int matchIndex = -1;
+        for (const auto& opt : allOptions) {
+            if (*currentMode == L"light" && opt.category != L"Light") continue;
+            if (*currentMode == L"dark" && opt.category != L"Dark") continue;
+            if (!q.empty() && lowerStr(opt.title).find(q) == std::wstring::npos && lowerStr(opt.id).find(q) == std::wstring::npos) continue;
+
+            const int idx = static_cast<int>(visibleOptions->size());
+            visibleOptions->push_back(opt);
+
+            Grid row;
+            row.Padding(ThicknessHelper::FromLengths(4, 5, 4, 5));
+            row.ColumnSpacing(8);
+            ColumnDefinition c0; c0.Width(GridLength{1, GridUnitType::Star});
+            ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Auto});
+            ColumnDefinition c2; c2.Width(GridLength{1, GridUnitType::Auto});
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+            row.ColumnDefinitions().Append(c2);
+
+            TextBlock titleTb;
+            titleTb.Text(hstring(opt.title));
+            titleTb.VerticalAlignment(VerticalAlignment::Center);
+            Grid::SetColumn(titleTb, 0);
+            row.Children().Append(titleTb);
+
+            Border badge;
+            badge.CornerRadius(CornerRadiusHelper::FromUniformRadius(3));
+            badge.Padding(ThicknessHelper::FromLengths(6, 1, 6, 1));
+            badge.VerticalAlignment(VerticalAlignment::Center);
+            badge.Opacity(0.75);
+            TextBlock badgeTb;
+            badgeTb.Text(hstring(opt.category));
+            badgeTb.FontSize(11);
+            badge.Child(badgeTb);
+            Grid::SetColumn(badge, 1);
+            row.Children().Append(badge);
+
+            StackPanel swatches;
+            swatches.Orientation(Orientation::Horizontal);
+            swatches.Spacing(2);
+            swatches.VerticalAlignment(VerticalAlignment::Center);
+            if (opt.scheme.has_value()) {
+                static constexpr int kSwatchIndices[] = {0x0, 0x1, 0x2, 0x5, 0x8, 0xB, 0xD, 0xE};
+                for (int si : kSwatchIndices) {
+                    Border chip;
+                    chip.Width(14);
+                    chip.Height(14);
+                    chip.CornerRadius(CornerRadiusHelper::FromUniformRadius(2));
+                    chip.Background(makeBrush(opt.scheme->base[static_cast<std::size_t>(si)]));
+                    chip.BorderThickness(ThicknessHelper::FromUniformLength(0.5));
+                    chip.BorderBrush(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(90, 128, 128, 128)));
+                    swatches.Children().Append(chip);
+                }
+            }
+            Grid::SetColumn(swatches, 2);
+            row.Children().Append(swatches);
+
+            themeList.Items().Append(row);
+            if (lowerStr(opt.id) == lowerStr(*selectedId)) matchIndex = idx;
+        }
+        if (matchIndex >= 0) {
+            themeList.SelectedIndex(matchIndex);
+            themeList.ScrollIntoView(themeList.Items().GetAt(static_cast<uint32_t>(matchIndex)));
+        }
+        *populating = false;
+    };
+
+    allBtn.Click([allBtn, lightBtn, darkBtn, currentMode, populateList](auto&&, auto&&) {
+        allBtn.IsChecked(true); lightBtn.IsChecked(false); darkBtn.IsChecked(false);
+        *currentMode = L"all";
+        populateList();
+    });
+    lightBtn.Click([allBtn, lightBtn, darkBtn, currentMode, populateList](auto&&, auto&&) {
+        allBtn.IsChecked(false); lightBtn.IsChecked(true); darkBtn.IsChecked(false);
+        *currentMode = L"light";
+        populateList();
+    });
+    darkBtn.Click([allBtn, lightBtn, darkBtn, currentMode, populateList](auto&&, auto&&) {
+        allBtn.IsChecked(false); lightBtn.IsChecked(false); darkBtn.IsChecked(true);
+        *currentMode = L"dark";
+        populateList();
+    });
+    searchBox.TextChanged([populateList](auto&&, auto&&) { populateList(); });
+
+    themeList.SelectionChanged([visibleOptions, selectedId, populating, themeList, applyLive](auto&&, auto&&) {
+        if (*populating) return;
+        const int idx = themeList.SelectedIndex();
+        if (idx >= 0 && static_cast<std::size_t>(idx) < visibleOptions->size()) {
+            const auto& opt = (*visibleOptions)[static_cast<std::size_t>(idx)];
+            *selectedId = opt.id;
+            applyLive(opt);
+        }
+    });
+
+    populateList();
+    for (const auto& opt : allOptions) {
+        if (lowerStr(opt.id) == originalId) {
+            updatePreviewCard(opt);
+            break;
+        }
+    }
+
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf, originalLight, originalDark](auto const& op, auto const& status) {
+        if (auto strong = weakSelf.get()) {
+            if (status == Windows::Foundation::AsyncStatus::Completed && op.GetResults() == ContentDialogResult::Primary) {
+                strong->saveWindowState();
+            } else {
+                auto s = strong->workspace_.settings();
+                s.theme.light = originalLight;
+                s.theme.dark = originalDark;
+                strong->workspace_.setSettings(std::move(s));
+                strong->applyTheme();
+            }
+        }
+    });
+}
+
 void MainWindow::OnChooseFontClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
     LOGFONTW lf{};
     wcsncpy_s(lf.lfFaceName, fontFamilyName_.c_str(), _TRUNCATE);
@@ -1384,10 +1791,16 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
         fontLabel.Text(hstring(L"Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
     });
 
-    TextBlock themeHint;
-    themeHint.Text(L"Color schemes (21 Base16 Light & Dark themes) are available directly in View \u2192 Theme.");
-    themeHint.TextWrapping(TextWrapping::Wrap);
-    themeHint.Opacity(0.8);
+    StackPanel themeRow;
+    themeRow.Orientation(Orientation::Horizontal);
+    themeRow.Spacing(10);
+    TextBlock themeLabel;
+    themeLabel.Text(hstring(L"Theme: " + workspace_.settings().theme.dark));
+    themeLabel.VerticalAlignment(VerticalAlignment::Center);
+    Button selectThemeBtn;
+    selectThemeBtn.Content(box_value(L"Select Theme with Preview\u2026"));
+    themeRow.Children().Append(themeLabel);
+    themeRow.Children().Append(selectThemeBtn);
 
     CheckBox hiddenCheck; hiddenCheck.Content(box_value(L"Show Hidden Files")); hiddenCheck.IsChecked(workspace_.showsHiddenFiles());
     CheckBox gitCheck; gitCheck.Content(box_value(L"Color Git working copies and show Git column")); gitCheck.IsChecked(workspace_.settings().files.gitColors);
@@ -1405,7 +1818,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
 
     panel.Children().Append(fontRow);
     panel.Children().Append(fontSlider);
-    panel.Children().Append(themeHint);
+    panel.Children().Append(themeRow);
     panel.Children().Append(hiddenCheck);
     panel.Children().Append(gitCheck);
     panel.Children().Append(confirmDelCheck);
@@ -1421,6 +1834,13 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     dlg.DefaultButton(ContentDialogButton::Primary);
 
     auto weakSelf = get_weak();
+    auto dispatcher = DispatcherQueue();
+    selectThemeBtn.Click([dlg, weakSelf, dispatcher](auto&&, auto&&) {
+        dlg.Hide();
+        dispatcher.TryEnqueue([weakSelf]() {
+            if (auto strong = weakSelf.get()) strong->OnSelectThemeClick(nullptr, nullptr);
+        });
+    });
     dlg.ShowAsync().Completed([weakSelf, hiddenCheck, gitCheck, confirmDelCheck](auto const& op, auto const&) {
         if (op.GetResults() != ContentDialogResult::Primary) return;
         if (auto strong = weakSelf.get()) {

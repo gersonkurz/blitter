@@ -66,6 +66,7 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnOpenSettingsFileClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnAboutClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSelectThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnChooseFontClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnElevateClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnZoomInClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -163,6 +164,7 @@ private:
     void reloadBothSides();
     void populateTreeRoots(Microsoft::UI::Xaml::Controls::TreeView const& tree);
     void applyTheme();
+    void applyThemeToChrome();
     void applyColumnWidths();
     void updateSortHeaders(blitter::model::Side side);
     void updateTreeFontRecursive(Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel> const& nodes);
