@@ -240,6 +240,27 @@ verify: generate lint test
 [windows]
 verify config="Debug": check-boundaries (test config)
 
+# Stage Release|x64 payload and build the standalone Windows MSI via MSIS (into releases\ & windows\setup\)
+[windows]
+package: (build "Release")
+    @if exist windows\build\stage\x64 rmdir /s /q windows\build\stage\x64
+    @if exist windows\build\symbols\x64 rmdir /s /q windows\build\symbols\x64
+    @mkdir windows\build\stage\x64
+    @mkdir windows\build\symbols\x64
+    @robocopy {{win_bin}}\Release\BlitterApp windows\build\stage\x64 /E /XF *.pdb *.exp *.lib *.ilk *.winmd >nul & if errorlevel 8 exit /b 1
+    @copy /Y {{win_bin}}\Release\BlitterCli\blitter.exe windows\build\stage\x64\ >nul
+    @copy /Y {{win_bin}}\Release\BlitterApp\*.pdb windows\build\symbols\x64\ >nul
+    @copy /Y {{win_bin}}\Release\BlitterCli\*.pdb windows\build\symbols\x64\ >nul
+    @cd windows\setup && msis /BUILD /STANDALONE blitter-x64.msis
+    @if not exist releases mkdir releases
+    @copy /Y windows\setup\blitter-{{version}}-x64.msi releases\ >nul
+    @echo Created releases\blitter-{{version}}-x64.msi
+
+# Verify the built Windows MSI without installing it (msiexec /a extract + SHA-256 check)
+[windows]
+check-msi:
+    @powershell -NoProfile -ExecutionPolicy Bypass -File windows\scripts\check-msi.ps1
+
 # Build a Developer ID signed Release app and wrap it in a signed DMG under releases/.
 # Signs with $MACOS_CODESIGN_IDENTITY (default: the Developer ID Application certificate).
 # Everything is staged in build/ first; existing artifacts in releases/ are only touched on success.

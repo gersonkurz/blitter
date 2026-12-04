@@ -119,4 +119,4 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | `macos-packages` | App & Bundle packages | `macos-only` | Treats `.app`/bundles conforming to `com.apple.package` as files. | ✓ | — |
 | `macos-notarize` | Signed & Notarized DMG | `macos-only` | Developer ID signing, notarization, and stapled DMG release. | ✓ | — |
 | `win-onedrive` | OneDrive Files On-Demand | `windows-only` | Detects `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / `FILE_ATTRIBUTE_OFFLINE` without hydrating cloud files. | — | ✓ |
-| `win-packaging` | Windows Installer / MSIX / Portable ZIP | `windows-only` | Self-contained unpackaged WinUI 3 build ready for ZIP/MSIX distribution on joint releases. | — | WIP |
+| `win-packaging` | Windows Installer (MSI via MSIS) | `windows-only` | Self-contained unpackaged WinUI 3 + `blitter.exe` CLI packaged as a standalone x64 MSI via MSIS (`just package`, verified via `just check-msi`). | — | ✓ |

@@ -79,6 +79,11 @@ windows/**/ARM64/
 windows/**/Generated Files/
 windows/**/obj/
 windows/**/bin/
+windows/setup/*.msi
+windows/setup/*.exe
+windows/setup/*.wixobj
+windows/setup/*.wixpdb
+windows/setup/*.wxs
 *.user
 *.suo
 *.aps

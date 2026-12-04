@@ -1,0 +1,36 @@
+<?xml version='1.0' encoding='utf-8'?>
+<setup>
+    <!-- Setup script uses MSIS - see https://github.com/gersonkurz/msis -->
+    <!-- PRODUCT_VERSION mirrors the root VERSION file. -->
+    <set name="PRODUCT_NAME" value="Blitter x64"/>
+    <set name="PRODUCT_VERSION" value="0.6.0"/>
+    <set name="LANGUAGE" value="en-us"/>
+    <set name="PLATFORM" value="x64"/>
+    <set name="REPAIR_ENABLED" value="True"/>
+    <set name="REMOVE_ENABLED" value="True"/>
+    <set name="BUILD_TARGET" value="blitter-{{PRODUCT_VERSION}}-x64.msi"/>
+    <set name="UPGRADE_CODE" value="A8F4C2E1-9B73-4D62-8E15-3C9A7F0B2D41"/>
+    <set name="MANUFACTURER" value="https://github.com/gersonkurz/blitter"/>
+    <set name="INSTALLDIR" value="Blitter"/>
+    <set name="ADD_TO_PATH" value="True"/>
+
+    <requires type="vcredist" version="2026"/>
+
+    <!-- Payload: BlitterApp.exe with its self-contained WinAppSDK runtime files, plus blitter.exe CLI/MCP
+         (staged by `just package` from windows\build\bin\x64\Release). Debug symbols (.pdb) are an optional
+         feature, unchecked by default. -->
+    <feature name="Blitter" enabled="yes" allowed="no">
+        <files source="..\build\stage\x64" target="INSTALLDIR"/>
+
+        <feature name="Start-Menu Shortcut" enabled="yes" allowed="yes">
+            <shortcut name="Blitter"
+                    target="STARTMENU"
+                    file="[INSTALLDIR]BlitterApp.exe"
+                    description="Fast, keyboard-driven two-sided file manager"/>
+        </feature>
+
+        <feature name="Debug Symbols" enabled="no" allowed="yes">
+            <files source="..\build\symbols\x64" target="INSTALLDIR"/>
+        </feature>
+    </feature>
+</setup>
