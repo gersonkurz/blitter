@@ -61,10 +61,11 @@ targets:
     platform: macOS
     sources: [Sources/BlitterGit]
     dependencies:
+      # Linking BlitterModel propagates TOMLKit/CTOML module maps without re-archiving TOMLKit into BlitterGit.
       - target: BlitterModel
+        link: true
+        embed: false
       - target: BlitterCore
-      # BlitterModel's interface refers to TOMLKit.
-      - package: TOMLKit
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
