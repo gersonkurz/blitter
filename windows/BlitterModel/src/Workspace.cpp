@@ -153,7 +153,7 @@ void Workspace::setSelection(Side side, std::set<std::wstring> names) {
 
 void Workspace::setQuickFilter(Side side, std::wstring pattern, bool filterMode) {
     auto& st = mutableState(side);
-    if (pattern.empty()) {
+    if (pattern.empty() && !filterMode) {
         clearQuickFilter(side);
         return;
     }

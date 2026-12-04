@@ -785,13 +785,14 @@ void MainWindow::renderSide(blitter::model::Side side) {
     updateSortHeaders(side);
 
     // QuickFilter bar visibility & status (Highlight vs Filter mode)
-    if (st.quickFilter.has_value() && !st.quickFilter->pattern.empty()) {
+    if (st.quickFilter.has_value()) {
         qfBar.Visibility(Visibility::Visible);
         const std::size_t matches = st.quickFilter->filterMode ? st.visibleEntries.size() : st.highlighted.size();
         std::wostringstream qss;
         qss << (st.quickFilter->filterMode ? L"Filter: " : L"Highlight: ")
             << L"\"" << st.quickFilter->pattern << L"\"  (" << matches << L" match" << (matches == 1 ? L"" : L"es") << L")";
         if (!st.quickFilter->filterMode) qss << L"  \u2014  \u2191/\u2193 next/prev, start with * to filter";
+        else if (st.quickFilter->pattern.empty()) qss << L"  \u2014  type to filter, Esc to clear";
         qfText.Text(hstring(qss.str()));
     } else {
         qfBar.Visibility(Visibility::Collapsed);
@@ -1088,10 +1089,13 @@ void MainWindow::OnRootCharacterReceived(UIElement const&, CharacterReceivedRout
     if (existing.has_value()) {
         nextPattern = existing->pattern;
         filterMode = existing->filterMode;
+        nextPattern.push_back(ch);
     } else if (ch == L'*') {
+        // '*' enters Filter mode with an empty pattern (macOS Blitter parity)
         filterMode = true;
+    } else {
+        nextPattern.push_back(ch);
     }
-    nextPattern.push_back(ch);
     workspace_.setQuickFilter(side, nextPattern, filterMode);
     if (!filterMode) {
         jumpQuickFilterMatch(side, true);
@@ -3051,9 +3055,14 @@ void MainWindow::OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, 
         if (e.Key() == Windows::System::VirtualKey::Escape) {
             workspace_.clearQuickFilter(side); e.Handled(true); return;
         }
-        if (e.Key() == Windows::System::VirtualKey::Back && !qf.pattern.empty()) {
-            auto next = qf.pattern; next.pop_back();
-            workspace_.setQuickFilter(side, next, qf.filterMode);
+        if (e.Key() == Windows::System::VirtualKey::Back) {
+            if (qf.pattern.empty()) {
+                workspace_.clearQuickFilter(side);
+            } else {
+                auto next = qf.pattern;
+                next.pop_back();
+                workspace_.setQuickFilter(side, next, qf.filterMode);
+            }
             e.Handled(true); return;
         }
         if (!qf.filterMode && e.Key() == Windows::System::VirtualKey::Down) {

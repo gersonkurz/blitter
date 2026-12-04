@@ -317,6 +317,23 @@ on = "folder"
     std::wstring ejectErr;
     CHECK(!blitter::core::ejectVolume(L"C:\\", ejectErr));
     CHECK(!ejectErr.empty());
+
+    // QuickFilter filter-mode parity: '*' enters empty filter mode, then "Mu" filters to "Music"
+    blitter::model::Workspace qfWs(L"C:\\", L"C:\\");
+    blitter::core::ListingOutcome sampleOut;
+    sampleOut.entries = {
+        blitter::core::DirectoryEntry{L"Documents", blitter::core::EntryKind::Directory, 0, 100, false, false, false, false, 0, 0},
+        blitter::core::DirectoryEntry{L"Music", blitter::core::EntryKind::Directory, 0, 100, false, false, false, false, 0, 0},
+        blitter::core::DirectoryEntry{L"Pictures", blitter::core::EntryKind::Directory, 0, 100, false, false, false, false, 0, 0},
+    };
+    qfWs.applyListing(blitter::model::Side::Right, L"C:\\", sampleOut, std::nullopt);
+    qfWs.setQuickFilter(blitter::model::Side::Right, L"", true);
+    CHECK(qfWs.state(blitter::model::Side::Right).quickFilter.has_value());
+    CHECK(qfWs.state(blitter::model::Side::Right).quickFilter->filterMode);
+    CHECK(qfWs.state(blitter::model::Side::Right).visibleEntries.size() == 3);
+    qfWs.setQuickFilter(blitter::model::Side::Right, L"Mu", true);
+    CHECK(qfWs.state(blitter::model::Side::Right).visibleEntries.size() == 1);
+    CHECK(qfWs.state(blitter::model::Side::Right).visibleEntries[0].entry.name == L"Music");
 }
 
 } // namespace
