@@ -1430,6 +1430,10 @@ void MainWindow::showTreeContextMenu(blitter::model::Side side, UIElement const&
     }
     if (folderPath.empty()) return;
 
+    const bool isRoot = blitter::core::Paths::isRoot(folderPath);
+    const std::wstring folderName = blitter::core::Paths::fileName(folderPath);
+    const std::wstring parentFolder = blitter::core::Paths::parent(folderPath);
+    const std::wstring otherSideFolder = workspace_.state(blitter::model::opposite(side)).entriesLocation;
     const bool isGitRepo = blitter::git::GitRepository::findRepoRoot(folderPath).has_value();
 
     MenuFlyout flyout;
@@ -1441,8 +1445,6 @@ void MainWindow::showTreeContextMenu(blitter::model::Side side, UIElement const&
         const auto dest = workspace_.navigate(blitter::model::Side::Right, folderPath);
         loadSideAsync(blitter::model::Side::Right, dest);
     }));
-    flyout.Items().Append(MenuFlyoutSeparator{});
-    flyout.Items().Append(makeFlyoutItem(L"Copy Path", L"\uE71B", [folderPath]() { copyTextToClipboard(folderPath); }));
     flyout.Items().Append(makeFlyoutItem(L"Reveal in Explorer", L"\uE838", [folderPath]() {
         const auto a = L"/select,\"" + folderPath + L"\"";
         ShellExecuteW(nullptr, L"open", L"explorer.exe", a.c_str(), nullptr, SW_SHOWNORMAL);
@@ -1465,6 +1467,178 @@ void MainWindow::showTreeContextMenu(blitter::model::Side side, UIElement const&
     }
     flyout.Items().Append(MenuFlyoutSeparator{});
 
+    flyout.Items().Append(makeFlyoutItem(L"New Folder\u2026", L"\uE8F4", [this, folderPath]() {
+        TextBox nameBox; nameBox.Text(L"New Folder"); nameBox.SelectAll();
+        ContentDialog dlg;
+        dlg.XamlRoot(RootGrid().XamlRoot());
+        dlg.Title(box_value(hstring(L"New Folder in " + folderPath)));
+        dlg.Content(nameBox);
+        dlg.PrimaryButtonText(L"Create");
+        dlg.CloseButtonText(L"Cancel");
+        dlg.DefaultButton(ContentDialogButton::Primary);
+        auto weakSelf = get_weak();
+        dlg.ShowAsync().Completed([weakSelf, folderPath, nameBox](auto const& op, auto const&) {
+            if (op.GetResults() != ContentDialogResult::Primary) return;
+            if (auto strong = weakSelf.get()) {
+                const auto res = blitter::core::FileOperations::createFolder(folderPath, nameBox.Text().c_str());
+                if (res.ok()) {
+                    strong->undoJournal_.record({blitter::model::UndoKind::NewFolder, L"New Folder", res.affectedPairs});
+                    strong->populateTreeRoots(strong->LeftTreeView());
+                    strong->populateTreeRoots(strong->RightTreeView());
+                    strong->reloadBothSides();
+                } else if (!res.errors.empty()) {
+                    strong->showInfoDialog(L"New Folder Failed", res.errors.front().message);
+                }
+            }
+        });
+    }));
+
+    if (!isRoot) {
+        flyout.Items().Append(makeFlyoutItem(L"Copy to Other Side", L"\uE8C8", [this, folderPath, otherSideFolder]() {
+            enqueueTransfer({folderPath}, otherSideFolder, true);
+        }));
+        flyout.Items().Append(makeFlyoutItem(L"Move to Other Side", L"\uE8DE", [this, folderPath, otherSideFolder]() {
+            enqueueTransfer({folderPath}, otherSideFolder, false);
+        }));
+        flyout.Items().Append(makeFlyoutItem(L"Rename\u2026", L"\uE70F", [this, folderPath, folderName]() {
+            TextBox nameBox; nameBox.Text(hstring(folderName)); nameBox.SelectAll();
+            ContentDialog dlg;
+            dlg.XamlRoot(RootGrid().XamlRoot());
+            dlg.Title(box_value(L"Rename Folder"));
+            dlg.Content(nameBox);
+            dlg.PrimaryButtonText(L"Rename");
+            dlg.CloseButtonText(L"Cancel");
+            dlg.DefaultButton(ContentDialogButton::Primary);
+            auto weakSelf = get_weak();
+            dlg.ShowAsync().Completed([weakSelf, folderPath, folderName, nameBox](auto const& op, auto const&) {
+                if (op.GetResults() != ContentDialogResult::Primary) return;
+                const std::wstring newName = nameBox.Text().c_str();
+                if (newName.empty() || newName == folderName) return;
+                if (auto strong = weakSelf.get()) {
+                    const auto res = blitter::core::FileOperations::renameItem(folderPath, newName);
+                    if (res.ok()) {
+                        strong->undoJournal_.record({blitter::model::UndoKind::Rename, L"Rename", res.affectedPairs});
+                        strong->populateTreeRoots(strong->LeftTreeView());
+                        strong->populateTreeRoots(strong->RightTreeView());
+                        strong->reloadBothSides();
+                    } else if (!res.errors.empty()) {
+                        strong->showInfoDialog(L"Rename Failed", res.errors.front().message);
+                    }
+                }
+            });
+        }));
+        flyout.Items().Append(makeFlyoutItem(L"Batch Rename\u2026", L"\uE8AC", [this, side, parentFolder, folderName]() {
+            const auto dest = workspace_.navigate(side, parentFolder);
+            workspace_.setSelection(side, {folderName});
+            loadSideAsync(side, dest);
+            OnBatchRenameClick(nullptr, nullptr);
+        }));
+    }
+
+    flyout.Items().Append(MenuFlyoutSeparator{});
+    flyout.Items().Append(makeFlyoutItem(L"Copy Path", L"\uE71B", [folderPath]() { copyTextToClipboard(folderPath); }));
+    flyout.Items().Append(makeFlyoutItem(L"Copy Name", L"\uE8C8", [folderPath, folderName]() {
+        copyTextToClipboard(folderName.empty() ? folderPath : folderName);
+    }));
+    flyout.Items().Append(makeFlyoutItem(L"Compare Folders", L"\uE8A9", [this, folderPath, otherSideFolder]() {
+        if (!blitter::core::DiffTools::launchCompare(folderPath, otherSideFolder)) {
+            showInfoDialog(L"Compare Folders", L"No diff tool found (install Beyond Compare, WinMerge, or Visual Studio Code).");
+        }
+    }));
+    flyout.Items().Append(makeFlyoutItem(L"Calculate Folder Size", L"\uE9D9", [this, side, folderPath]() {
+        auto dispatcher = DispatcherQueue();
+        auto weakSelf = get_weak();
+        jobQueue_.enqueue(
+            L"Calculate Folder Size: " + blitter::core::Paths::fileName(folderPath),
+            [folderPath, side, weakSelf, dispatcher](const blitter::core::ProgressCallback& prog, const blitter::core::CancellationFlag& cancel) {
+                blitter::core::FileOpResult res;
+                blitter::core::FileOpProgress p{0, 1, blitter::core::Paths::fileName(folderPath)};
+                prog(p);
+                const auto bytes = blitter::core::FileOperations::calculateFolderSize(folderPath, &cancel);
+                if (!cancel.isCancelled()) {
+                    dispatcher.TryEnqueue([weakSelf, side, folderPath, bytes]() {
+                        if (auto strong = weakSelf.get()) {
+                            strong->leftFolderSizes_[folderPath] = bytes;
+                            strong->rightFolderSizes_[folderPath] = bytes;
+                            strong->leftForceRefresh_ = true;
+                            strong->rightForceRefresh_ = true;
+                            strong->render();
+                            strong->showInfoDialog(L"Folder Size", folderPath + L"\n\nTotal size: " + formatBytes(bytes));
+                        }
+                    });
+                }
+                p.completedItems = 1;
+                prog(p);
+                return res;
+            });
+    }));
+
+    if (!isRoot) {
+        flyout.Items().Append(MenuFlyoutSeparator{});
+        flyout.Items().Append(makeFlyoutItem(L"Move to Recycle Bin", L"\uE74D", [this, folderPath, parentFolder]() {
+            auto dispatcher = DispatcherQueue();
+            auto weakSelf = get_weak();
+            jobQueue_.enqueue(
+                L"Move folder to Recycle Bin",
+                [folderPath](const blitter::core::ProgressCallback&, const blitter::core::CancellationFlag&) {
+                    return blitter::core::FileOperations::moveToRecycleBin({folderPath});
+                },
+                [weakSelf, dispatcher, folderPath, parentFolder](const blitter::core::JobSnapshot&) {
+                    dispatcher.TryEnqueue([weakSelf, folderPath, parentFolder]() {
+                        if (auto strong = weakSelf.get()) {
+                            if (strong->workspace_.state(blitter::model::Side::Left).location == folderPath) {
+                                strong->workspace_.navigate(blitter::model::Side::Left, parentFolder, false);
+                            }
+                            if (strong->workspace_.state(blitter::model::Side::Right).location == folderPath) {
+                                strong->workspace_.navigate(blitter::model::Side::Right, parentFolder, false);
+                            }
+                            strong->populateTreeRoots(strong->LeftTreeView());
+                            strong->populateTreeRoots(strong->RightTreeView());
+                            strong->reloadBothSides();
+                        }
+                    });
+                });
+        }));
+        flyout.Items().Append(makeFlyoutItem(L"Delete Immediately\u2026", L"\uE711", [this, folderPath, parentFolder]() {
+            auto runDelete = [this, folderPath, parentFolder]() {
+                auto dispatcher = DispatcherQueue();
+                auto weakSelf = get_weak();
+                jobQueue_.enqueue(
+                    L"Delete folder",
+                    [folderPath](const blitter::core::ProgressCallback& prog, const blitter::core::CancellationFlag& cancel) {
+                        return blitter::core::FileOperations::deleteImmediately({folderPath}, prog, &cancel);
+                    },
+                    [weakSelf, dispatcher, folderPath, parentFolder](const blitter::core::JobSnapshot&) {
+                        dispatcher.TryEnqueue([weakSelf, folderPath, parentFolder]() {
+                            if (auto strong = weakSelf.get()) {
+                                if (strong->workspace_.state(blitter::model::Side::Left).location == folderPath) {
+                                    strong->workspace_.navigate(blitter::model::Side::Left, parentFolder, false);
+                                }
+                                if (strong->workspace_.state(blitter::model::Side::Right).location == folderPath) {
+                                    strong->workspace_.navigate(blitter::model::Side::Right, parentFolder, false);
+                                }
+                                strong->populateTreeRoots(strong->LeftTreeView());
+                                strong->populateTreeRoots(strong->RightTreeView());
+                                strong->reloadBothSides();
+                            }
+                        });
+                    });
+            };
+            if (!workspace_.settings().files.confirmDelete) { runDelete(); return; }
+            ContentDialog dlg;
+            dlg.XamlRoot(RootGrid().XamlRoot());
+            dlg.Title(box_value(L"Delete Immediately"));
+            dlg.Content(box_value(hstring(L"Permanently delete folder:\n" + folderPath + L"\n\nThis cannot be undone.")));
+            dlg.PrimaryButtonText(L"Delete");
+            dlg.CloseButtonText(L"Cancel");
+            dlg.ShowAsync().Completed([runDelete](auto const& op, auto const&) {
+                if (op.GetResults() == ContentDialogResult::Primary) runDelete();
+            });
+        }));
+    }
+
+    flyout.Items().Append(MenuFlyoutSeparator{});
+
     if (isGitRepo) {
         flyout.Items().Append(makeFlyoutItem(L"Git Log\u2026", L"\uE823", [this, folderPath]() { openGitLogForPath(folderPath); }));
         flyout.Items().Append(makeFlyoutItem(L"Git Commit\u2026", L"\uE73E", [this, folderPath]() { openGitCommitForPath(folderPath); }));
@@ -1482,6 +1656,15 @@ void MainWindow::showTreeContextMenu(blitter::model::Side side, UIElement const&
         const auto a = L"\"" + folderPath + L"\"";
         ShellExecuteW(nullptr, L"open", L"code.cmd", a.c_str(), folderPath.c_str(), SW_HIDE);
     }));
+
+    for (const auto& tool : workspace_.settings().tools) {
+        if (tool.on == L"files") continue;
+        flyout.Items().Append(makeFlyoutItem(tool.title.c_str(), L"\uE756", [this, tool, side, folderPath]() {
+            const auto dest = workspace_.navigate(side, folderPath);
+            loadSideAsync(side, dest);
+            runExternalTool(tool);
+        }));
+    }
 
     Windows::Foundation::Point pt{};
     if (args.TryGetPosition(sender, pt)) {
