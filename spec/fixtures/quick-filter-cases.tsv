@@ -1,0 +1,15 @@
+# Shared conformance fixture for QuickFilter matching (pattern <TAB> name <TAB> expected_match)
+# Empty pattern matches everything; plain text is case-insensitive substring; * and ? are wildcards.
+	README.md	true
+read	README.md	true
+READ	readme.txt	true
+md	README.md	true
+xyz	README.md	false
+*.md	README.md	true
+*.md	README.txt	false
+img_?.jpg	IMG_1.jpg	true
+img_?.jpg	IMG_12.jpg	false
+*test*	BlitterModelTests.swift	true
+foo*bar	foobar	true
+foo*bar	foo_middle_bar	true
+foo*bar	foobaz	false

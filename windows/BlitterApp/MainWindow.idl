@@ -1,0 +1,11 @@
+import "FileEntryViewModel.idl";
+import "FolderNodeViewModel.idl";
+
+namespace BlitterApp
+{
+    [default_interface]
+    runtimeclass MainWindow : Microsoft.UI.Xaml.Window
+    {
+        MainWindow();
+    }
+}

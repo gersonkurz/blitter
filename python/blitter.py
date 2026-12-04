@@ -23,13 +23,18 @@ script gets BLITTER_SOCKET set:
     on = "selection"
 """
 
+import getpass
 import json
 import os
 import socket
+import sys
 
 __all__ = ["Blitter", "BlitterError", "NotRunning", "DEFAULT_SOCKET"]
 
-DEFAULT_SOCKET = os.path.expanduser("~/Library/Application Support/Blitter/automation.sock")
+if sys.platform == "win32":
+    DEFAULT_SOCKET = rf"\\.\pipe\blitter-automation-{getpass.getuser()}"
+else:
+    DEFAULT_SOCKET = os.path.expanduser("~/Library/Application Support/Blitter/automation.sock")
 
 
 class BlitterError(Exception):
@@ -55,19 +60,34 @@ class Blitter:
     BlitterError for an error. `side` is "left" or "right"; None means the active side."""
 
     def __init__(self, path=None):
-        self.path = path or os.environ.get("BLITTER_SOCKET") or DEFAULT_SOCKET
-        self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            self._socket.connect(self.path)
-        except (FileNotFoundError, ConnectionRefusedError):
-            self._socket.close()
-            raise NotRunning(self.path) from None
-        self._reader = self._socket.makefile("r", encoding="utf-8", newline="\n")
+        self.path = path or os.environ.get("BLITTER_SOCKET") or os.environ.get("BLITTER_PIPE") or DEFAULT_SOCKET
+        self._is_win_pipe = (sys.platform == "win32" and self.path.startswith(r"\\.\pipe\\"))
+        self._socket = None
+        self._pipe = None
+        if self._is_win_pipe:
+            try:
+                self._pipe = open(self.path, "r+b", buffering=0)
+            except OSError:
+                raise NotRunning(self.path) from None
+            self._reader = None
+        else:
+            self._socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                self._socket.connect(self.path)
+            except (FileNotFoundError, ConnectionRefusedError):
+                self._socket.close()
+                raise NotRunning(self.path) from None
+            self._reader = self._socket.makefile("r", encoding="utf-8", newline="\n")
         self._next_id = 1
 
     def close(self):
-        self._reader.close()
-        self._socket.close()
+        if self._pipe is not None:
+            self._pipe.close()
+            self._pipe = None
+        if self._reader is not None:
+            self._reader.close()
+        if self._socket is not None:
+            self._socket.close()
 
     def __enter__(self):
         return self
@@ -81,7 +101,22 @@ class Blitter:
         self._next_id += 1
         params = {key: value for key, value in params.items() if value is not None}
         line = json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
-        self._socket.sendall(line.encode("utf-8") + b"\n")
+        payload = line.encode("utf-8") + b"\n"
+        if self._is_win_pipe:
+            self._pipe.write(payload)
+            buf = bytearray()
+            while True:
+                ch = self._pipe.read(1)
+                if not ch:
+                    raise BlitterError(-1, f"the connection to Blitter ended before it answered {method!r}")
+                if ch == b"\n":
+                    break
+                buf.extend(ch)
+            reply = json.loads(buf.decode("utf-8"))
+            if "error" in reply:
+                raise BlitterError(reply["error"].get("code"), reply["error"].get("message"))
+            return reply.get("result")
+        self._socket.sendall(payload)
         while True:
             answer = self._reader.readline()
             if not answer:

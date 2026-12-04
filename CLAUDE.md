@@ -6,9 +6,12 @@ decisions that hold; read it before starting any work.
 
 ## Ground rules
 
-- **Mac only, Swift and AppKit.** SwiftUI only for preferences and dialogs, never for the file list or tree.
-- **Module boundaries:** see Architecture. Core, Model and Git never import AppKit, Cocoa or SwiftUI; Model never
-  touches views (`just check-boundaries`, part of `just verify`).
+- **Dual native architecture (AI as the cross-platform layer):**
+  - **macOS:** Swift and AppKit (`Sources/`). SwiftUI only for preferences and dialogs, never for the file list or tree.
+  - **Windows:** C++20 and WinUI 3 (`windows/`). C++/WinRT + direct Win32/kernel APIs, never Qt/Electron.
+  - **Shared logical spec:** `spec/features.md` classifies every feature as `cross-platform`, `platform-adapted`, `macos-only`, or `windows-only` and tracks parity. Shared conformance fixtures live in `spec/fixtures/` and are run by both platforms' test suites.
+  - **Joint releases:** `VERSION` is the single source of the version for both platforms.
+- **Module boundaries:** see Architecture. Core, Model and Git never import AppKit, Cocoa, SwiftUI, or WinUI/XAML headers; Model never touches views (`just check-boundaries` on macOS, `windows/scripts/check-boundaries.ps1` on Windows).
 - **Every user action is a command in BlitterModel.** The UI calls commands and never changes file system state or
   model state directly. The automation socket (the `blitter` tool, MCP, Python) runs the same commands and actions.
 - **Speed comes first:**

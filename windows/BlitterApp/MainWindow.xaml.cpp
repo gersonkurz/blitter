@@ -1,0 +1,3273 @@
+#include "pch.h"
+#include "App.xaml.h"
+#include "MainWindow.xaml.h"
+#include "MainWindow.g.cpp"
+
+#include "blitter/core/ContentSearch.hpp"
+#include "blitter/core/DiffTools.hpp"
+#include "blitter/core/FileOperations.hpp"
+#include "blitter/core/Paths.hpp"
+#include "blitter/core/Volumes.hpp"
+#include "blitter/model/BatchRename.hpp"
+#include "blitter/model/CompareAndSelect.hpp"
+#include "blitter/model/Settings.hpp"
+#include "blitter/model/Sorting.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <ctime>
+#include <cwctype>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace Microsoft::UI::Xaml::Controls::Primitives;
+using namespace Microsoft::UI::Xaml::Input;
+using namespace Microsoft::UI::Xaml::Media;
+
+namespace winrt::BlitterApp::implementation {
+
+namespace {
+
+std::wstring lowerStr(std::wstring_view s) {
+    std::wstring out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+    return out;
+}
+
+std::wstring utf8ToWide(std::string_view utf8) {
+    if (utf8.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
+    return out;
+}
+
+std::string wideToUtf8(std::wstring_view w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return {};
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+std::string jsonEscape(std::string_view s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (c == '\\') out += "\\\\";
+        else if (c == '"') out += "\\\"";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else out.push_back(c);
+    }
+    return out;
+}
+
+std::wstring formatBytes(std::int64_t bytes) {
+    static constexpr const wchar_t* kUnits[] = {L"B", L"KB", L"MB", L"GB", L"TB"};
+    double value = static_cast<double>(bytes);
+    std::size_t unit = 0;
+    while (value >= 1024.0 && unit + 1 < std::size(kUnits)) {
+        value /= 1024.0;
+        ++unit;
+    }
+    std::wostringstream ss;
+    if (unit == 0) ss << bytes << L" B";
+    else ss << std::fixed << std::setprecision(1) << value << L" " << kUnits[unit];
+    return ss.str();
+}
+
+std::wstring formatTimestamp(std::int64_t epochSeconds) {
+    if (epochSeconds <= 0) return {};
+    const std::time_t tt = static_cast<std::time_t>(epochSeconds);
+    std::tm localTm{};
+    if (localtime_s(&localTm, &tt) != 0) return {};
+    wchar_t buf[32]{};
+    wcsftime(buf, std::size(buf), L"%d.%m.%Y %H:%M", &localTm);
+    return buf;
+}
+
+std::wstring formatAttributes(std::uint32_t attrs) {
+    std::wstring out;
+    out.push_back((attrs & FILE_ATTRIBUTE_READONLY) ? L'R' : L'-');
+    out.push_back((attrs & FILE_ATTRIBUTE_HIDDEN) ? L'H' : L'-');
+    out.push_back((attrs & FILE_ATTRIBUTE_SYSTEM) ? L'S' : L'-');
+    out.push_back((attrs & FILE_ATTRIBUTE_ARCHIVE) ? L'A' : L'-');
+    out.push_back((attrs & FILE_ATTRIBUTE_COMPRESSED) ? L'C' : L'-');
+    return out;
+}
+
+bool isKeyDown(Windows::System::VirtualKey key) {
+    const auto state = Microsoft::UI::Input::InputKeyboardSource::GetKeyStateForCurrentThread(key);
+    return (state & Windows::UI::Core::CoreVirtualKeyStates::Down) == Windows::UI::Core::CoreVirtualKeyStates::Down;
+}
+
+SolidColorBrush makeBrush(blitter::model::RgbColor c) {
+    return SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, c.r, c.g, c.b));
+}
+
+struct WinUiThemeKey {
+    const wchar_t* key;
+    int baseIndex;
+    std::uint8_t alpha = 255;
+};
+
+constexpr WinUiThemeKey kWinUiThemeKeys[] = {
+    // Surfaces
+    {L"ApplicationPageBackgroundThemeBrush", 0x0},
+    {L"SolidBackgroundFillColorBaseBrush", 0x0},
+    {L"LayerFillColorDefaultBrush", 0x1},
+    {L"CardBackgroundFillColorDefaultBrush", 0x1},
+    {L"MenuFlyoutPresenterBackground", 0x1},
+    {L"ContentDialogBackground", 0x0},
+    {L"ContentDialogTopOverlay", 0x1},
+    {L"ControlFillColorDefaultBrush", 0x1},
+    {L"ControlFillColorSecondaryBrush", 0x2},
+    {L"SubtleFillColorSecondaryBrush", 0x2, 140},
+    {L"SubtleFillColorTertiaryBrush", 0x2, 90},
+    {L"ControlAltFillColorSecondaryBrush", 0x1, 120},
+    {L"ButtonBackground", 0x1},
+    {L"ButtonBackgroundPointerOver", 0x2},
+    {L"ButtonBackgroundPressed", 0x2},
+    {L"TextControlBackground", 0x1},
+    {L"TextControlBackgroundPointerOver", 0x2},
+    {L"TextControlBackgroundFocused", 0x0},
+    {L"ComboBoxBackground", 0x1},
+    {L"ComboBoxBackgroundPointerOver", 0x2},
+    {L"ComboBoxDropDownBackground", 0x1},
+    {L"MenuFlyoutItemBackgroundPointerOver", 0x2},
+    {L"MenuFlyoutSubItemBackgroundPointerOver", 0x2},
+    {L"MenuFlyoutSubItemBackgroundSubMenuOpened", 0x2},
+    {L"MenuBarItemBackgroundPointerOver", 0x2},
+    {L"MenuBarItemBackgroundSelected", 0x2},
+    {L"ListViewItemBackgroundPointerOver", 0x2, 120},
+    {L"ListViewItemBackgroundSelected", 0x2, 220},
+    {L"ListViewItemBackgroundSelectedPointerOver", 0x2, 245},
+    {L"TreeViewItemBackgroundPointerOver", 0x2, 120},
+    {L"TreeViewItemBackgroundSelected", 0x2, 220},
+    {L"TreeViewItemBackgroundSelectedPointerOver", 0x2, 245},
+    // Text
+    {L"TextFillColorPrimaryBrush", 0x5},
+    {L"TextFillColorSecondaryBrush", 0x4},
+    {L"TextFillColorTertiaryBrush", 0x3},
+    {L"TextFillColorDisabledBrush", 0x3},
+    {L"ButtonForeground", 0x5},
+    {L"ButtonForegroundPointerOver", 0x5},
+    {L"ButtonForegroundPressed", 0x4},
+    {L"TextControlForeground", 0x5},
+    {L"TextControlForegroundPointerOver", 0x5},
+    {L"TextControlForegroundFocused", 0x5},
+    {L"TextControlPlaceholderForeground", 0x4},
+    {L"TextControlPlaceholderForegroundPointerOver", 0x4},
+    {L"TextControlPlaceholderForegroundFocused", 0x3},
+    {L"ComboBoxForeground", 0x5},
+    {L"MenuFlyoutItemForeground", 0x5},
+    {L"MenuFlyoutItemForegroundPointerOver", 0x5},
+    {L"MenuFlyoutSubItemForeground", 0x5},
+    {L"MenuFlyoutSubItemForegroundPointerOver", 0x5},
+    {L"MenuFlyoutSubItemChevron", 0x4},
+    {L"TreeViewItemForeground", 0x5},
+    {L"TreeViewItemForegroundPointerOver", 0x5},
+    {L"TreeViewItemForegroundSelected", 0xD},
+    {L"TreeViewItemForegroundSelectedPointerOver", 0xD},
+    {L"ToggleSwitchContentForeground", 0x5},
+    // Strokes, accent, destructive
+    {L"DividerStrokeColorDefaultBrush", 0x2},
+    {L"CardStrokeColorDefaultBrush", 0x2},
+    {L"ControlStrokeColorDefaultBrush", 0x3, 180},
+    {L"ControlStrongStrokeColorDefaultBrush", 0x3},
+    {L"MenuFlyoutPresenterBorderBrush", 0x2},
+    {L"ContentDialogBorderBrush", 0x3},
+    {L"TextControlBorderBrush", 0x2},
+    {L"ButtonBorderBrush", 0x2},
+    {L"AccentFillColorDefaultBrush", 0xD},
+    {L"AccentTextFillColorPrimaryBrush", 0xD},
+    {L"ListViewItemSelectionIndicatorBrush", 0xD},
+    {L"ToggleSwitchFillOn", 0xD},
+    {L"ToggleSwitchFillOnPointerOver", 0xD},
+    {L"SystemFillColorCriticalBrush", 0x8},
+};
+
+bool gitStatusEqual(const blitter::git::FolderGitStatus& a, const blitter::git::FolderGitStatus& b) {
+    if (a.isWorkingCopy != b.isWorkingCopy || a.repoRoot != b.repoRoot || a.branch != b.branch ||
+        a.ahead != b.ahead || a.behind != b.behind || a.entryStates.size() != b.entryStates.size()) {
+        return false;
+    }
+    for (const auto& [k, v] : a.entryStates) {
+        const auto it = b.entryStates.find(k);
+        if (it == b.entryStates.end() || it->second.state != v.state ||
+            it->second.ahead != v.ahead || it->second.behind != v.behind) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void copyTextToClipboard(const std::wstring& text) {
+    if (!OpenClipboard(nullptr)) return;
+    EmptyClipboard();
+    const std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (mem) {
+        void* dst = GlobalLock(mem);
+        if (dst) {
+            std::memcpy(dst, text.c_str(), bytes);
+            GlobalUnlock(mem);
+        }
+        SetClipboardData(CF_UNICODETEXT, mem);
+    }
+    CloseClipboard();
+}
+
+MenuFlyoutItem makeFlyoutItem(const wchar_t* text, const wchar_t* glyph, std::function<void()> onClick) {
+    MenuFlyoutItem item;
+    item.Text(text);
+    if (glyph != nullptr && glyph[0] != L'\0') {
+        FontIcon icon;
+        icon.Glyph(glyph);
+        item.Icon(icon);
+    }
+    item.Click([cb = std::move(onClick)](auto&&, auto&&) { if (cb) cb(); });
+    return item;
+}
+
+template <typename T>
+T findDataContextInAncestors(DependencyObject start) {
+    DependencyObject cur = start;
+    while (cur) {
+        if (auto fe = cur.try_as<FrameworkElement>()) {
+            if (auto dc = fe.DataContext()) {
+                if (auto typed = dc.try_as<T>()) return typed;
+            }
+        }
+        cur = VisualTreeHelper::GetParent(cur);
+    }
+    return nullptr;
+}
+
+TextBox findDescendantTextBox(DependencyObject parent) {
+    if (!parent) return nullptr;
+    const int count = VisualTreeHelper::GetChildrenCount(parent);
+    for (int i = 0; i < count; ++i) {
+        auto child = VisualTreeHelper::GetChild(parent, i);
+        if (auto tb = child.try_as<TextBox>()) return tb;
+        if (auto found = findDescendantTextBox(child)) return found;
+    }
+    return nullptr;
+}
+
+bool isTextInputFocused(XamlRoot const& xamlRoot) {
+    if (!xamlRoot) return false;
+    auto focused = FocusManager::GetFocusedElement(xamlRoot);
+    if (!focused) return false;
+    if (focused.try_as<TextBox>() || focused.try_as<ComboBox>() || focused.try_as<RichEditBox>()) {
+        return true;
+    }
+    return false;
+}
+
+std::string extractJsonStringField(const std::string& json, const std::string& field) {
+    const std::string needle = "\"" + field + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) return {};
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return {};
+    pos = json.find('"', pos + 1);
+    if (pos == std::string::npos) return {};
+    ++pos;
+    std::string out;
+    bool esc = false;
+    while (pos < json.size()) {
+        const char c = json[pos++];
+        if (esc) { out.push_back(c); esc = false; }
+        else if (c == '\\') esc = true;
+        else if (c == '"') break;
+        else out.push_back(c);
+    }
+    return out;
+}
+
+} // namespace
+
+MainWindow::MainWindow()
+    : workspace_(blitter::core::Paths::userHomeDir(), blitter::core::Paths::userHomeDir()) {
+    InitializeComponent();
+
+    if (auto native = try_as<IWindowNative>()) {
+        native->get_WindowHandle(&hwnd_);
+    }
+
+    const bool elevated = blitter::core::StateStore::isProcessElevated();
+    Title(elevated ? L"Blitter " BLITTER_VERSION_WSTR L" [Administrator]" : L"Blitter " BLITTER_VERSION_WSTR);
+    TitleText().Text(L"Blitter " BLITTER_VERSION_WSTR);
+    AdminBadge().Visibility(elevated ? Visibility::Visible : Visibility::Collapsed);
+    ElevateButton().Visibility(elevated ? Visibility::Collapsed : Visibility::Visible);
+    ElevateMenuItem().Visibility(elevated ? Visibility::Collapsed : Visibility::Visible);
+
+    auto settings = blitter::model::Settings::loadFromFile(blitter::core::Paths::defaultSettingsPath());
+    const auto saved = blitter::core::StateStore::load();
+    fontSize_ = saved.fontSize;
+    fontFamilyName_ = saved.fontFamily.empty() ? L"Segoe UI" : saved.fontFamily;
+    colSizeWidth_ = saved.colSizeWidth;
+    colModWidth_ = saved.colModWidth;
+    colKindWidth_ = saved.colKindWidth;
+    colGitWidth_ = saved.colGitWidth;
+
+    if (!saved.themeLight.empty()) settings.theme.light = saved.themeLight;
+    if (!saved.themeDark.empty()) settings.theme.dark = saved.themeDark;
+    dragCopies_ = (lowerStr(settings.files.dragDrop) == L"copy");
+    DragCopiesMenuItem().IsChecked(dragCopies_);
+    workspace_.setSettings(std::move(settings));
+
+    LeftTreeCol().Width(GridLength{saved.leftTreeWidth, GridUnitType::Pixel});
+    RightTreeCol().Width(GridLength{saved.rightTreeWidth, GridUnitType::Pixel});
+
+    workspace_.mutableState(blitter::model::Side::Left).recentFolders = saved.leftRecent;
+    workspace_.mutableState(blitter::model::Side::Right).recentFolders = saved.rightRecent;
+
+    if (saved.showHidden && !workspace_.showsHiddenFiles()) workspace_.toggleHiddenFiles();
+    if (!saved.leftPath.empty() && std::filesystem::exists(saved.leftPath)) workspace_.navigate(blitter::model::Side::Left, saved.leftPath, false);
+    if (!saved.rightPath.empty() && std::filesystem::exists(saved.rightPath)) workspace_.navigate(blitter::model::Side::Right, saved.rightPath, false);
+    if (saved.activeSide == L"right") workspace_.activate(blitter::model::Side::Right);
+
+    if (auto appWindow = AppWindow()) {
+        if (saved.x >= 0 && saved.y >= 0) appWindow.MoveAndResize({saved.x, saved.y, saved.width, saved.height});
+        else appWindow.Resize({saved.width, saved.height});
+        if (saved.maximized) {
+            if (auto presenter = appWindow.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>()) presenter.Maximize();
+        }
+    }
+
+    setupTitleBar();
+    buildThemeMenu();
+    rebuildToolsMenu();
+    startSettingsWatcher();
+
+    Closed([this](auto&&, auto&&) { saveWindowState(); });
+    RootGrid().ActualThemeChanged([this](auto&&, auto&&) { applyThemeToChrome(); });
+    workspace_.onChange = [this]() { render(); };
+
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    jobQueue_.onChange = [weakSelf, dispatcher]() {
+        dispatcher.TryEnqueue([weakSelf]() { if (auto strong = weakSelf.get()) strong->renderJobsStrip(); });
+    };
+
+    leftItems_ = single_threaded_observable_vector<Windows::Foundation::IInspectable>();
+    rightItems_ = single_threaded_observable_vector<Windows::Foundation::IInspectable>();
+    LeftListView().ItemsSource(leftItems_);
+    RightListView().ItemsSource(rightItems_);
+
+    applyColumnWidths();
+    applyTheme();
+    populateTreeRoots(LeftTreeView());
+    populateTreeRoots(RightTreeView());
+
+    loadSideAsync(blitter::model::Side::Left, workspace_.state(blitter::model::Side::Left).location);
+    loadSideAsync(blitter::model::Side::Right, workspace_.state(blitter::model::Side::Right).location);
+    startAutomationServer();
+    render();
+}
+
+MainWindow::~MainWindow() {
+    automationServer_.stop();
+    settingsWatcher_.stop();
+    leftWatcher_.stop();
+    rightWatcher_.stop();
+    if (leftCancel_) leftCancel_->cancel();
+    if (rightCancel_) rightCancel_->cancel();
+    if (searchCancel_) searchCancel_->cancel();
+}
+
+void MainWindow::setupTitleBar() {
+    ExtendsContentIntoTitleBar(true);
+    SetTitleBar(TitleBarRow());
+    if (auto appWindow = AppWindow()) {
+        appWindow.TitleBar().PreferredHeightOption(Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
+    }
+    TitleBarRow().SizeChanged([this](auto&&, auto&&) { updateTitleBarRegions(); });
+    TitleToolBar().SizeChanged([this](auto&&, auto&&) { updateTitleBarRegions(); });
+}
+
+void MainWindow::updateTitleBarRegions() {
+    auto appWindow = AppWindow();
+    if (!appWindow || !RootGrid().XamlRoot()) return;
+    const double scale = RootGrid().XamlRoot().RasterizationScale();
+    const double rightInset = appWindow.TitleBar().RightInset() / scale;
+    if (rightInset > 0) CaptionInset().Width(rightInset);
+
+    std::vector<Windows::Graphics::RectInt32> rects;
+    auto addPassthrough = [&](FrameworkElement const& el) {
+        if (!el || el.Visibility() != Visibility::Visible || el.ActualWidth() <= 0 || el.ActualHeight() <= 0) return;
+        const auto pt = el.TransformToVisual(nullptr).TransformPoint({0, 0});
+        rects.push_back(Windows::Graphics::RectInt32{
+            static_cast<int32_t>(std::floor(pt.X * scale)),
+            static_cast<int32_t>(std::floor(pt.Y * scale)),
+            static_cast<int32_t>(std::ceil(el.ActualWidth() * scale)),
+            static_cast<int32_t>(std::ceil(el.ActualHeight() * scale)),
+        });
+    };
+    addPassthrough(MainMenuBar());
+    addPassthrough(TitleToolBar());
+    addPassthrough(ElevateButton());
+
+    auto nonClient = Microsoft::UI::Input::InputNonClientPointerSource::GetForWindowId(appWindow.Id());
+    nonClient.SetRegionRects(Microsoft::UI::Input::NonClientRegionKind::Passthrough, rects);
+}
+
+void MainWindow::buildThemeMenu() {
+    auto menu = ThemeSubMenu();
+    menu.Items().Clear();
+    themeMenuItems_.clear();
+
+    menu.Items().Append(makeFlyoutItem(L"Select Theme with Preview\u2026", L"\uE790", [this]() { OnSelectThemeClick(nullptr, nullptr); }));
+    menu.Items().Append(MenuFlyoutSeparator{});
+
+    auto addItem = [&](MenuFlyoutSubItem const& target, const std::wstring& label, const std::wstring& id) {
+        RadioMenuFlyoutItem item;
+        item.GroupName(L"BlitterTheme");
+        item.Text(hstring(label));
+        item.Click([this, id](auto&&, auto&&) { selectThemeScheme(id); });
+        target.Items().Append(item);
+        themeMenuItems_.emplace_back(id, item);
+    };
+
+    addItem(menu, L"Use Windows setting", L"system");
+    addItem(menu, L"Windows Light", L"light");
+    addItem(menu, L"Windows Dark", L"dark");
+    menu.Items().Append(MenuFlyoutSeparator{});
+
+    MenuFlyoutSubItem lightSub;
+    lightSub.Text(L"Light themes");
+    MenuFlyoutSubItem darkSub;
+    darkSub.Text(L"Dark themes");
+
+    std::vector<blitter::model::Base16Scheme> sorted = blitter::model::ThemeCatalog::allBuiltIn();
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return lowerStr(a.title) < lowerStr(b.title); });
+    for (const auto& s : sorted) {
+        addItem(s.isDark ? darkSub : lightSub, s.title, s.name);
+    }
+    menu.Items().Append(lightSub);
+    menu.Items().Append(darkSub);
+}
+
+void MainWindow::selectThemeScheme(const std::wstring& schemeId) {
+    auto s = workspace_.settings();
+    s.theme.light = schemeId;
+    s.theme.dark = schemeId;
+    workspace_.setSettings(std::move(s));
+    applyTheme();
+    saveWindowState();
+}
+
+void MainWindow::saveWindowState() {
+    blitter::core::AppWindowState st;
+    if (auto appWindow = AppWindow()) {
+        if (auto presenter = appWindow.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>()) {
+            st.maximized = (presenter.State() == Microsoft::UI::Windowing::OverlappedPresenterState::Maximized);
+        }
+        const auto pos = appWindow.Position();
+        const auto sz = appWindow.Size();
+        st.x = pos.X; st.y = pos.Y; st.width = sz.Width; st.height = sz.Height;
+    }
+    st.leftPath = workspace_.state(blitter::model::Side::Left).location;
+    st.rightPath = workspace_.state(blitter::model::Side::Right).location;
+    st.activeSide = (workspace_.activeSide() == blitter::model::Side::Right) ? L"right" : L"left";
+    st.showHidden = workspace_.showsHiddenFiles();
+    st.fontSize = fontSize_;
+    st.fontFamily = fontFamilyName_;
+    st.themeLight = workspace_.settings().theme.light;
+    st.themeDark = workspace_.settings().theme.dark;
+    st.leftTreeWidth = LeftTreeCol().Width().Value;
+    st.rightTreeWidth = RightTreeCol().Width().Value;
+    st.colSizeWidth = colSizeWidth_;
+    st.colModWidth = colModWidth_;
+    st.colKindWidth = colKindWidth_;
+    st.colGitWidth = colGitWidth_;
+    st.leftRecent = workspace_.state(blitter::model::Side::Left).recentFolders;
+    st.rightRecent = workspace_.state(blitter::model::Side::Right).recentFolders;
+    blitter::core::StateStore::save(st);
+}
+
+void MainWindow::showInfoDialog(const std::wstring& title, const std::wstring& message) {
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(hstring(title)));
+    dlg.Content(box_value(hstring(message)));
+    dlg.CloseButtonText(L"OK");
+    dlg.ShowAsync();
+}
+
+void MainWindow::applyTheme() {
+    const auto activeId = lowerStr(workspace_.settings().theme.dark);
+    for (auto& [id, item] : themeMenuItems_) {
+        item.IsChecked(lowerStr(id) == activeId);
+    }
+
+    const bool highContrast = Windows::UI::ViewManagement::AccessibilitySettings{}.HighContrast();
+    const auto schemeOpt = highContrast ? std::nullopt : blitter::model::ThemeCatalog::findBuiltIn(activeId);
+
+    const bool sysDark = (Application::Current().RequestedTheme() == ApplicationTheme::Dark);
+    const ElementTheme target = schemeOpt.has_value()
+        ? (schemeOpt->isDark ? ElementTheme::Dark : ElementTheme::Light)
+        : (activeId == L"light" ? ElementTheme::Light : (activeId == L"dark" ? ElementTheme::Dark : ElementTheme::Default));
+    const bool effectiveDark = (target == ElementTheme::Default) ? sysDark : (target == ElementTheme::Dark);
+
+    resolvedTheme_ = blitter::model::ThemeCatalog::resolve(workspace_.settings().theme, effectiveDark);
+
+    auto resources = Application::Current().Resources();
+    for (const auto& k : kWinUiThemeKeys) {
+        if (schemeOpt.has_value()) {
+            const auto c = schemeOpt->base[static_cast<std::size_t>(k.baseIndex)];
+            resources.Insert(box_value(k.key), SolidColorBrush(Windows::UI::ColorHelper::FromArgb(k.alpha, c.r, c.g, c.b)));
+        } else {
+            resources.TryRemove(box_value(k.key));
+        }
+    }
+
+    if (schemeOpt.has_value()) {
+        RootGrid().Background(makeBrush(schemeOpt->base[0]));
+    } else {
+        RootGrid().ClearValue(Panel::BackgroundProperty());
+    }
+
+    // Force WinUI to re-resolve control theme dictionaries by stepping through the opposite theme first (pserv6 technique)
+    RootGrid().RequestedTheme(effectiveDark ? ElementTheme::Light : ElementTheme::Dark);
+    RootGrid().RequestedTheme(target);
+
+    // Re-attach MicaBackdrop so its tint tracks the new theme
+    SystemBackdrop(nullptr);
+    SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+
+    applyThemeToChrome();
+    leftForceRefresh_ = true;
+    rightForceRefresh_ = true;
+    render();
+}
+
+void MainWindow::applyThemeToChrome() {
+    const bool isDark = (RootGrid().ActualTheme() == ElementTheme::Dark);
+    Windows::UI::Color textCol = isDark
+        ? Windows::UI::ColorHelper::FromArgb(255, 240, 240, 240)
+        : Windows::UI::ColorHelper::FromArgb(255, 28, 28, 28);
+    Windows::UI::Color pageCol = isDark
+        ? Windows::UI::ColorHelper::FromArgb(255, 32, 32, 32)
+        : Windows::UI::ColorHelper::FromArgb(255, 243, 243, 243);
+
+    if (!resolvedTheme_.isSystem) {
+        textCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.text.r, resolvedTheme_.text.g, resolvedTheme_.text.b);
+        pageCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.background.r, resolvedTheme_.background.g, resolvedTheme_.background.b);
+    }
+
+    auto mix = [&](int percent) {
+        auto ch = [percent](uint8_t a, uint8_t b) {
+            return static_cast<uint8_t>((a * (100 - percent) + b * percent) / 100);
+        };
+        return Windows::UI::ColorHelper::FromArgb(255, ch(pageCol.R, textCol.R), ch(pageCol.G, textCol.G), ch(pageCol.B, textCol.B));
+    };
+
+    if (auto appWindow = AppWindow()) {
+        auto titleBar = appWindow.TitleBar();
+        titleBar.ButtonBackgroundColor(Windows::UI::Colors::Transparent());
+        titleBar.ButtonInactiveBackgroundColor(Windows::UI::Colors::Transparent());
+        titleBar.ButtonForegroundColor(textCol);
+        titleBar.ButtonInactiveForegroundColor(mix(50));
+        titleBar.ButtonHoverForegroundColor(textCol);
+        titleBar.ButtonHoverBackgroundColor(mix(12));
+        titleBar.ButtonPressedForegroundColor(textCol);
+        titleBar.ButtonPressedBackgroundColor(mix(20));
+    }
+
+    if (hwnd_) {
+        const BOOL darkFlag = isDark ? TRUE : FALSE;
+        DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
+    }
+}
+
+void MainWindow::applyColumnWidths() {
+    const GridLength sz{showSizeCol_ ? colSizeWidth_ : 0.0, GridUnitType::Pixel};
+    const GridLength mod{showModCol_ ? colModWidth_ : 0.0, GridUnitType::Pixel};
+    const GridLength kind{showKindCol_ ? colKindWidth_ : 0.0, GridUnitType::Pixel};
+    const GridLength attr{showAttrCol_ ? colAttrWidth_ : 0.0, GridUnitType::Pixel};
+    const GridLength git{showGitCol_ ? colGitWidth_ : 0.0, GridUnitType::Pixel};
+
+    LeftSizeCol().Width(sz);
+    LeftModCol().Width(mod);
+    LeftKindCol().Width(kind);
+    LeftAttrCol().Width(attr);
+    LeftGitCol().Width(git);
+
+    RightSizeCol().Width(sz);
+    RightModCol().Width(mod);
+    RightKindCol().Width(kind);
+    RightAttrCol().Width(attr);
+    RightGitCol().Width(git);
+
+    auto updateRows = [&](Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> const& list) {
+        if (!list) return;
+        for (auto const& obj : list) {
+            if (auto vm = obj.try_as<BlitterApp::FileEntryViewModel>()) {
+                vm.SizeColWidth(sz);
+                vm.ModColWidth(mod);
+                vm.KindColWidth(kind);
+                vm.AttrColWidth(attr);
+                vm.GitColWidth(git);
+            }
+        }
+    };
+    updateRows(leftItems_);
+    updateRows(rightItems_);
+}
+
+void MainWindow::updateSortHeaders(blitter::model::Side side) {
+    const auto& sort = workspace_.state(side).sort;
+    const bool isLeft = (side == blitter::model::Side::Left);
+    const std::wstring arrow = sort.ascending ? L" \u25B2" : L" \u25BC";
+
+    auto setHeader = [&](Button const& btn, const wchar_t* label, blitter::model::SortColumn col) {
+        const bool active = (sort.column == col);
+        btn.Content(box_value(hstring(active ? (std::wstring(label) + arrow) : std::wstring(label))));
+        btn.FontWeight(active ? Windows::UI::Text::FontWeights::SemiBold() : Windows::UI::Text::FontWeights::Normal());
+    };
+
+    setHeader(isLeft ? LeftNameHeader() : RightNameHeader(), L"Name", blitter::model::SortColumn::Name);
+    setHeader(isLeft ? LeftSizeHeader() : RightSizeHeader(), L"Size", blitter::model::SortColumn::Size);
+    setHeader(isLeft ? LeftModHeader() : RightModHeader(), L"Modified", blitter::model::SortColumn::Modified);
+    setHeader(isLeft ? LeftKindHeader() : RightKindHeader(), L"Kind", blitter::model::SortColumn::Kind);
+}
+
+void MainWindow::updateTreeFontRecursive(Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel> const& nodes) {
+    if (!nodes) return;
+    FontFamily ff{hstring(fontFamilyName_)};
+    for (auto const& node : nodes) {
+        node.FontSize(fontSize_);
+        node.FontFamily(ff);
+        updateTreeFontRecursive(node.Children());
+    }
+}
+
+void MainWindow::adjustFontSize(double delta) { setFontSize(fontSize_ + delta); }
+
+void MainWindow::setFontSize(double newSize) {
+    const double clamped = std::clamp(newSize, 8.0, 28.0);
+    if (clamped == fontSize_) return;
+    fontSize_ = clamped;
+    if (auto leftRoots = LeftTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(leftRoots);
+    if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
+    leftForceRefresh_ = true;
+    rightForceRefresh_ = true;
+    render();
+}
+
+void MainWindow::setFontFamily(const std::wstring& family) {
+    if (family.empty() || family == fontFamilyName_) return;
+    fontFamilyName_ = family;
+    if (auto leftRoots = LeftTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(leftRoots);
+    if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
+    leftForceRefresh_ = true;
+    rightForceRefresh_ = true;
+    render();
+}
+
+void MainWindow::populateTreeRoots(TreeView const& tree) {
+    auto roots = single_threaded_observable_vector<BlitterApp::FolderNodeViewModel>();
+    FontFamily ff{hstring(fontFamilyName_)};
+
+    for (const auto& fav : workspace_.settings().favoriteFolders) {
+        const auto expanded = blitter::core::Paths::expandTilde(fav);
+        const auto label = blitter::core::Paths::fileName(expanded);
+        roots.Append(make<FolderNodeViewModel>(hstring(label.empty() ? expanded : label), hstring(expanded), L"\uE734", true, fontSize_, ff));
+    }
+    for (const auto& cloud : blitter::core::listCloudRoots()) {
+        roots.Append(make<FolderNodeViewModel>(hstring(cloud.label), hstring(cloud.path), cloud.isSharePoint ? L"\uE774" : L"\uE753", true, fontSize_, ff));
+    }
+    for (const auto& vol : blitter::core::listVolumes()) {
+        roots.Append(make<FolderNodeViewModel>(hstring(vol.label), hstring(vol.rootPath), vol.isNetwork ? L"\uE8CE" : L"\uEDA2", true, fontSize_, ff));
+    }
+    tree.ItemsSource(roots);
+}
+
+void MainWindow::loadSideAsync(blitter::model::Side side, const std::wstring& folderPath) {
+    auto& cancelSlot = (side == blitter::model::Side::Left) ? leftCancel_ : rightCancel_;
+    if (cancelSlot) cancelSlot->cancel();
+    auto cancelFlag = std::make_shared<blitter::core::CancellationFlag>();
+    cancelSlot = cancelFlag;
+
+    auto& watcher = (side == blitter::model::Side::Left) ? leftWatcher_ : rightWatcher_;
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+
+    watcher.watch(folderPath, [weakSelf, dispatcher, side](const std::wstring& changedFolder) {
+        dispatcher.TryEnqueue([weakSelf, side, changedFolder]() {
+            if (auto strong = weakSelf.get()) {
+                if (strong->workspace_.state(side).location == changedFolder) {
+                    strong->loadSideAsync(side, changedFolder);
+                }
+            }
+        });
+    });
+
+    const bool gitEnabled = workspace_.settings().files.gitColors;
+
+    std::thread([weakSelf, dispatcher, side, folderPath, cancelFlag, gitEnabled]() {
+        auto outcome = blitter::core::listDirectory(folderPath, cancelFlag.get());
+        auto freeSpace = blitter::core::queryFreeSpace(folderPath);
+        blitter::git::FolderGitStatus gitStatus;
+        if (gitEnabled && !cancelFlag->isCancelled()) {
+            gitStatus = blitter::git::GitRepository::queryFolderStatus(folderPath, outcome.entries, cancelFlag.get());
+        }
+        if (cancelFlag->isCancelled()) return;
+
+        dispatcher.TryEnqueue([weakSelf, side, folderPath, outcome = std::move(outcome), freeSpace = std::move(freeSpace), gitStatus = std::move(gitStatus)]() mutable {
+            if (auto strong = weakSelf.get()) {
+                auto& prevGit = (side == blitter::model::Side::Left) ? strong->leftGit_ : strong->rightGit_;
+                const bool gitChanged = !gitStatusEqual(prevGit, gitStatus);
+                prevGit = std::move(gitStatus);
+                if (gitChanged) {
+                    if (side == blitter::model::Side::Left) strong->leftForceRefresh_ = true;
+                    else strong->rightForceRefresh_ = true;
+                }
+                strong->workspace_.applyListing(side, folderPath, outcome, std::move(freeSpace));
+            }
+        });
+    }).detach();
+}
+
+void MainWindow::reloadBothSides() {
+    loadSideAsync(blitter::model::Side::Left, workspace_.state(blitter::model::Side::Left).location);
+    loadSideAsync(blitter::model::Side::Right, workspace_.state(blitter::model::Side::Right).location);
+}
+
+void MainWindow::render() {
+    HiddenToggleButton().IsChecked(workspace_.showsHiddenFiles());
+
+    const bool canUndo = undoJournal_.canUndo();
+    UndoMenuItem().IsEnabled(canUndo);
+    UndoMenuItem().Text(hstring(undoJournal_.undoTitle()));
+    UndoToolbarButton().IsEnabled(canUndo);
+
+    const bool leftActive = (workspace_.activeSide() == blitter::model::Side::Left);
+    auto accent = Application::Current().Resources().Lookup(box_value(L"AccentFillColorDefaultBrush")).try_as<Brush>();
+    auto transparent = SolidColorBrush(Windows::UI::Colors::Transparent());
+    LeftActiveBar().Background(leftActive && accent ? accent : transparent);
+    RightActiveBar().Background(!leftActive && accent ? accent : transparent);
+
+    renderSide(blitter::model::Side::Left);
+    renderSide(blitter::model::Side::Right);
+    renderJobsStrip();
+}
+
+void MainWindow::renderSide(blitter::model::Side side) {
+    const auto& st = workspace_.state(side);
+    const bool isLeft = (side == blitter::model::Side::Left);
+    const auto& gitInfo = isLeft ? leftGit_ : rightGit_;
+    const auto& folderSizes = isLeft ? leftFolderSizes_ : rightFolderSizes_;
+
+    auto pathBox = isLeft ? LeftPathBox() : RightPathBox();
+    auto backBtn = isLeft ? LeftBackButton() : RightBackButton();
+    auto fwdBtn = isLeft ? LeftForwardButton() : RightForwardButton();
+    auto upBtn = isLeft ? LeftUpButton() : RightUpButton();
+    auto statusText = isLeft ? LeftStatusText() : RightStatusText();
+    auto qfBar = isLeft ? LeftQuickFilterBar() : RightQuickFilterBar();
+    auto qfText = isLeft ? LeftQuickFilterText() : RightQuickFilterText();
+    auto& renderedVersion = isLeft ? leftRenderedVersion_ : rightRenderedVersion_;
+    auto& renderedLocation = isLeft ? leftRenderedLocation_ : rightRenderedLocation_;
+    auto& forceRefresh = isLeft ? leftForceRefresh_ : rightForceRefresh_;
+    auto items = isLeft ? leftItems_ : rightItems_;
+
+    updateSortHeaders(side);
+
+    // QuickFilter bar visibility & status (Highlight vs Filter mode)
+    if (st.quickFilter.has_value()) {
+        qfBar.Visibility(Visibility::Visible);
+        const std::size_t matches = st.quickFilter->filterMode ? st.visibleEntries.size() : st.highlighted.size();
+        std::wostringstream qss;
+        qss << (st.quickFilter->filterMode ? L"Filter: " : L"Highlight: ")
+            << L"\"" << st.quickFilter->pattern << L"\"  (" << matches << L" match" << (matches == 1 ? L"" : L"es") << L")";
+        if (!st.quickFilter->filterMode) qss << L"  \u2014  \u2191/\u2193 next/prev, start with * to filter";
+        else if (st.quickFilter->pattern.empty()) qss << L"  \u2014  type to filter, Esc to clear";
+        qfText.Text(hstring(qss.str()));
+    } else {
+        qfBar.Visibility(Visibility::Collapsed);
+    }
+
+    if (pathBox.Text().c_str() != st.location || pathBox.Items().Size() != st.recentFolders.size()) {
+        updatingPathBox_ = true;
+        pathBox.Items().Clear();
+        for (const auto& rec : st.recentFolders) pathBox.Items().Append(box_value(hstring(rec)));
+        pathBox.Text(hstring(st.location));
+        updatingPathBox_ = false;
+    }
+
+    backBtn.IsEnabled(st.canGoBack());
+    fwdBtn.IsEnabled(st.canGoForward());
+    upBtn.IsEnabled(st.canGoToParent());
+
+    if (items && (renderedVersion != st.entriesVersion || forceRefresh)) {
+        const bool sameFolder = (renderedLocation == st.entriesLocation);
+        const bool forced = forceRefresh;
+        renderedVersion = st.entriesVersion;
+        renderedLocation = st.entriesLocation;
+        forceRefresh = false;
+
+        FontFamily ff{hstring(fontFamilyName_)};
+        const GridLength szCol{showSizeCol_ ? colSizeWidth_ : 0.0, GridUnitType::Pixel};
+        const GridLength modCol{showModCol_ ? colModWidth_ : 0.0, GridUnitType::Pixel};
+        const GridLength kindCol{showKindCol_ ? colKindWidth_ : 0.0, GridUnitType::Pixel};
+        const GridLength attrColLen{showAttrCol_ ? colAttrWidth_ : 0.0, GridUnitType::Pixel};
+        const GridLength gitColLen{showGitCol_ ? colGitWidth_ : 0.0, GridUnitType::Pixel};
+
+        auto textBrush = makeBrush(resolvedTheme_.text);
+        auto folderBrush = makeBrush(resolvedTheme_.folder);
+        auto execBrush = makeBrush(resolvedTheme_.executable);
+        auto symlinkBrush = makeBrush(resolvedTheme_.symlink);
+        auto gitCleanBrush = makeBrush(resolvedTheme_.gitClean);
+        auto gitModBrush = makeBrush(resolvedTheme_.gitModified);
+        auto gitAbBrush = makeBrush(resolvedTheme_.gitAheadBehind);
+
+        std::vector<BlitterApp::FileEntryViewModel> nextRows;
+        nextRows.reserve(st.visibleEntries.size());
+
+        for (const auto& listed : st.visibleEntries) {
+            const bool isFolder = listed.isFolder();
+            const std::wstring glyph = isFolder ? L"\uE8B7" : (listed.entry.kind == blitter::core::EntryKind::Symlink ? L"\uE71B" : L"\uE8A5");
+
+            // macOS parity: folders show "--" until measured
+            std::wstring sizeStr = L"--";
+            if (isFolder) {
+                const auto szIt = folderSizes.find(blitter::core::Paths::join(st.entriesLocation, listed.entry.name));
+                if (szIt != folderSizes.end()) sizeStr = formatBytes(szIt->second);
+            } else {
+                sizeStr = formatBytes(listed.entry.size);
+            }
+
+            std::wstring gitCol;
+            Brush nameBrush = isFolder ? folderBrush : (listed.entry.kind == blitter::core::EntryKind::Symlink ? symlinkBrush : (listed.entry.isExecutable() ? execBrush : textBrush));
+
+            const auto gitIt = gitInfo.entryStates.find(lowerStr(listed.entry.name));
+            if (gitIt != gitInfo.entryStates.end()) {
+                gitCol = gitIt->second.columnText();
+                if (gitIt->second.state == blitter::git::WorkingCopyState::Clean) nameBrush = gitCleanBrush;
+                else if (gitIt->second.state == blitter::git::WorkingCopyState::Modified) nameBrush = gitModBrush;
+                else if (gitIt->second.state == blitter::git::WorkingCopyState::AheadBehind) nameBrush = gitAbBrush;
+            } else if (gitInfo.isWorkingCopy) {
+                gitCol = L"Unchanged";
+                nameBrush = gitCleanBrush;
+            }
+
+            nextRows.push_back(make<FileEntryViewModel>(
+                hstring(listed.entry.name),
+                hstring(glyph),
+                hstring(sizeStr),
+                hstring(formatTimestamp(listed.entry.modifiedEpochSeconds)),
+                hstring(listed.kindDescription),
+                hstring(formatAttributes(listed.entry.attributes)),
+                hstring(gitCol),
+                nameBrush,
+                isFolder,
+                st.highlighted.contains(listed.entry.name),
+                listed.entry.isHidden,
+                fontSize_,
+                ff,
+                szCol,
+                modCol,
+                kindCol,
+                attrColLen,
+                gitColLen));
+        }
+
+        updatingSelection_ = true;
+        if (!sameFolder) {
+            items.Clear();
+            for (const auto& row : nextRows) items.Append(row);
+        } else {
+            const auto newCount = static_cast<uint32_t>(nextRows.size());
+            while (items.Size() > newCount) items.RemoveAtEnd();
+            const uint32_t existing = items.Size();
+            for (uint32_t i = 0; i < existing; ++i) {
+                auto oldVm = items.GetAt(i).try_as<BlitterApp::FileEntryViewModel>();
+                const auto& newVm = nextRows[i];
+                const bool changed = forced || !oldVm ||
+                    oldVm.Name() != newVm.Name() ||
+                    oldVm.SizeText() != newVm.SizeText() ||
+                    oldVm.ModifiedText() != newVm.ModifiedText() ||
+                    oldVm.KindText() != newVm.KindText() ||
+                    oldVm.AttrText() != newVm.AttrText() ||
+                    oldVm.GitText() != newVm.GitText() ||
+                    oldVm.IsHighlighted() != newVm.IsHighlighted() ||
+                    oldVm.IsHidden() != newVm.IsHidden() ||
+                    oldVm.FontSize() != newVm.FontSize();
+                if (changed) items.SetAt(i, newVm);
+            }
+            for (uint32_t i = existing; i < newCount; ++i) items.Append(nextRows[i]);
+        }
+        updatingSelection_ = false;
+    }
+
+    if (st.status == blitter::model::LoadStatus::Loading) {
+        statusText.Text(L"Loading\u2026");
+    } else if (st.status == blitter::model::LoadStatus::Failed) {
+        statusText.Text(hstring(L"Error: " + st.errorMessage));
+    } else {
+        std::wostringstream ss;
+        ss << st.totals.folders << L" folders, " << st.totals.files << L" files (" << formatBytes(st.totals.bytes) << L")";
+        if (!st.selection.empty()) {
+            const auto sel = st.selectedTotals();
+            ss << L"  |  Selected: " << st.selection.size() << L" (" << formatBytes(sel.bytes) << L")";
+        }
+        if (gitInfo.isWorkingCopy && !gitInfo.branch.empty()) {
+            ss << L"  |  git: " << gitInfo.branch;
+            if (gitInfo.ahead > 0 || gitInfo.behind > 0) ss << L" (\u2191" << gitInfo.ahead << L" \u2193" << gitInfo.behind << L")";
+        }
+        if (st.freeSpace.has_value()) {
+            ss << L"  |  Free: " << formatBytes(static_cast<std::int64_t>(st.freeSpace->availableBytes));
+        }
+        statusText.Text(hstring(ss.str()));
+    }
+}
+
+void MainWindow::renderJobsStrip() {
+    const auto snaps = jobQueue_.snapshots();
+    const bool active = jobQueue_.hasActiveJobs();
+    JobsStrip().Visibility(active ? Visibility::Visible : Visibility::Collapsed);
+    if (!active) return;
+
+    std::size_t waiting = 0;
+    std::wstring summary;
+    for (const auto& j : snaps) {
+        if (j.state == blitter::core::JobState::Running) {
+            summary = j.title + L" (" + std::to_wstring(j.completedItems) + L"/" + std::to_wstring(j.totalItems) + L")";
+            if (!j.currentItem.empty()) summary += L" \u2014 " + j.currentItem;
+        } else if (j.state == blitter::core::JobState::Waiting) {
+            ++waiting;
+        }
+    }
+    if (waiting > 0) summary += L"  (+" + std::to_wstring(waiting) + L" waiting)";
+    JobsStripText().Text(hstring(summary));
+}
+
+std::vector<std::wstring> MainWindow::selectedFullPaths(blitter::model::Side side) const {
+    const auto& st = workspace_.state(side);
+    std::vector<std::wstring> paths;
+    for (const auto& name : st.selection) paths.push_back(blitter::core::Paths::join(st.entriesLocation, name));
+    return paths;
+}
+
+std::wstring MainWindow::activeGitTargetPath() const {
+    const auto side = workspace_.activeSide();
+    const auto& st = workspace_.state(side);
+    if (st.selection.size() == 1) {
+        const auto& name = *st.selection.begin();
+        const auto it = st.visibleIndex.find(name);
+        if (it != st.visibleIndex.end() && it->second < st.visibleEntries.size() && st.visibleEntries[it->second].isFolder()) {
+            return blitter::core::Paths::join(st.entriesLocation, name);
+        }
+    }
+    return st.entriesLocation;
+}
+
+void MainWindow::openSelectedOnSide(blitter::model::Side side) {
+    const auto& st = workspace_.state(side);
+    if (st.selection.size() != 1) return;
+    const auto& name = *st.selection.begin();
+    const auto it = st.visibleIndex.find(name);
+    if (it == st.visibleIndex.end() || it->second >= st.visibleEntries.size()) return;
+
+    const auto& item = st.visibleEntries[it->second];
+    const auto fullPath = blitter::core::Paths::join(st.entriesLocation, item.entry.name);
+    if (item.isFolder()) {
+        const auto dest = workspace_.navigate(side, fullPath);
+        loadSideAsync(side, dest);
+    } else {
+        ShellExecuteW(nullptr, L"open", fullPath.c_str(), nullptr, st.entriesLocation.c_str(), SW_SHOWNORMAL);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Inline Rename (F2 directly in the ListView row!)
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnRenameClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto& st = workspace_.state(side);
+    if (st.selection.size() != 1) return;
+
+    auto listView = (side == blitter::model::Side::Left) ? LeftListView() : RightListView();
+    auto items = (side == blitter::model::Side::Left) ? leftItems_ : rightItems_;
+    const auto targetName = *st.selection.begin();
+
+    for (uint32_t i = 0; i < items.Size(); ++i) {
+        if (auto vm = items.GetAt(i).try_as<BlitterApp::FileEntryViewModel>()) {
+            if (vm.Name().c_str() == targetName) {
+                editingVm_ = vm;
+                editingSide_ = side;
+                vm.EditText(vm.Name());
+                vm.IsEditing(true);
+
+                auto dispatcher = DispatcherQueue();
+                dispatcher.TryEnqueue([listView, i, targetName]() {
+                    if (auto container = listView.ContainerFromIndex(static_cast<int32_t>(i))) {
+                        if (auto tb = findDescendantTextBox(container)) {
+                            tb.Focus(FocusState::Programmatic);
+                            const auto dot = targetName.find_last_of(L'.');
+                            const int32_t selLen = static_cast<int32_t>((dot != std::wstring::npos && dot > 0) ? dot : targetName.size());
+                            tb.Select(0, selLen);
+                        }
+                    }
+                });
+                return;
+            }
+        }
+    }
+}
+
+void MainWindow::commitInlineRename(BlitterApp::FileEntryViewModel const& vm, bool commit) {
+    if (!vm || !vm.IsEditing()) return;
+    const std::wstring oldName = vm.Name().c_str();
+    const std::wstring newName = vm.EditText().c_str();
+    vm.IsEditing(false);
+    editingVm_ = nullptr;
+
+    if (!commit || newName.empty() || newName == oldName) return;
+
+    const auto folder = workspace_.state(editingSide_).entriesLocation;
+    const auto res = blitter::core::FileOperations::renameItem(blitter::core::Paths::join(folder, oldName), newName);
+    if (res.ok()) {
+        undoJournal_.record({blitter::model::UndoKind::Rename, L"Rename", res.affectedPairs});
+        reloadBothSides();
+    } else if (!res.errors.empty()) {
+        showInfoDialog(L"Rename Failed", res.errors.front().message);
+    }
+}
+
+void MainWindow::OnInlineRenameKeyDown(Windows::Foundation::IInspectable const& sender, KeyRoutedEventArgs const& e) {
+    auto tb = sender.try_as<TextBox>();
+    if (!tb) return;
+    auto vm = tb.DataContext().try_as<BlitterApp::FileEntryViewModel>();
+    if (!vm) return;
+
+    if (e.Key() == Windows::System::VirtualKey::Enter) {
+        commitInlineRename(vm, true);
+        e.Handled(true);
+    } else if (e.Key() == Windows::System::VirtualKey::Escape) {
+        commitInlineRename(vm, false);
+        e.Handled(true);
+    }
+}
+
+void MainWindow::OnInlineRenameLostFocus(Windows::Foundation::IInspectable const& sender, RoutedEventArgs const&) {
+    if (auto tb = sender.try_as<TextBox>()) {
+        if (auto vm = tb.DataContext().try_as<BlitterApp::FileEntryViewModel>()) {
+            commitInlineRename(vm, true);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fast Filter (macOS Blitter parity: type to Highlight, * to Filter, Up/Down to jump)
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnRootCharacterReceived(UIElement const&, CharacterReceivedRoutedEventArgs const& args) {
+    if (editingVm_ || isTextInputFocused(RootGrid().XamlRoot())) return;
+    if (isKeyDown(Windows::System::VirtualKey::Control) || isKeyDown(Windows::System::VirtualKey::Menu)) return;
+
+    const wchar_t ch = args.Character();
+    if (ch < 32 || ch == 127) return;
+
+    const auto side = workspace_.activeSide();
+    const auto& existing = workspace_.state(side).quickFilter;
+
+    std::wstring nextPattern;
+    bool filterMode = false;
+    if (existing.has_value()) {
+        nextPattern = existing->pattern;
+        filterMode = existing->filterMode;
+        nextPattern.push_back(ch);
+    } else if (ch == L'*') {
+        // '*' enters Filter mode with an empty pattern (macOS Blitter parity)
+        filterMode = true;
+    } else {
+        nextPattern.push_back(ch);
+    }
+    workspace_.setQuickFilter(side, nextPattern, filterMode);
+    if (!filterMode) {
+        jumpQuickFilterMatch(side, true);
+    }
+    args.Handled(true);
+}
+
+void MainWindow::jumpQuickFilterMatch(blitter::model::Side side, bool forward) {
+    const auto& st = workspace_.state(side);
+    if (st.highlighted.empty()) return;
+
+    std::vector<std::size_t> matchRows;
+    for (std::size_t i = 0; i < st.visibleEntries.size(); ++i) {
+        if (st.highlighted.contains(st.visibleEntries[i].entry.name)) {
+            matchRows.push_back(i);
+        }
+    }
+    if (matchRows.empty()) return;
+
+    std::size_t currentRow = 0;
+    bool hasCurrent = false;
+    if (!st.selection.empty()) {
+        const auto it = st.visibleIndex.find(*st.selection.begin());
+        if (it != st.visibleIndex.end()) { currentRow = it->second; hasCurrent = true; }
+    }
+
+    std::size_t targetRow = matchRows.front();
+    if (hasCurrent) {
+        if (forward) {
+            auto it = std::upper_bound(matchRows.begin(), matchRows.end(), currentRow);
+            targetRow = (it != matchRows.end()) ? *it : matchRows.front();
+        } else {
+            auto it = std::lower_bound(matchRows.begin(), matchRows.end(), currentRow);
+            targetRow = (it != matchRows.begin()) ? *std::prev(it) : matchRows.back();
+        }
+    }
+
+    auto listView = (side == blitter::model::Side::Left) ? LeftListView() : RightListView();
+    auto items = (side == blitter::model::Side::Left) ? leftItems_ : rightItems_;
+    if (targetRow < items.Size()) {
+        auto item = items.GetAt(static_cast<uint32_t>(targetRow));
+        updatingSelection_ = true;
+        listView.SelectedItems().Clear();
+        listView.SelectedItems().Append(item);
+        listView.ScrollIntoView(item);
+        updatingSelection_ = false;
+        workspace_.setSelection(side, {st.visibleEntries[targetRow].entry.name});
+    }
+}
+
+void MainWindow::OnLeftToggleFilterModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (const auto& qf = workspace_.state(blitter::model::Side::Left).quickFilter) {
+        workspace_.setQuickFilter(blitter::model::Side::Left, qf->pattern, !qf->filterMode);
+    }
+}
+void MainWindow::OnLeftClearFilterClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.clearQuickFilter(blitter::model::Side::Left);
+}
+void MainWindow::OnRightToggleFilterModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (const auto& qf = workspace_.state(blitter::model::Side::Right).quickFilter) {
+        workspace_.setQuickFilter(blitter::model::Side::Right, qf->pattern, !qf->filterMode);
+    }
+}
+void MainWindow::OnRightClearFilterClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.clearQuickFilter(blitter::model::Side::Right);
+}
+
+// ---------------------------------------------------------------------------
+// Splitters & Resize Grab Cursors (Center, Tree, and Columns)
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnResizeSplitterEntered(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const&) {
+    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+    if (auto border = sender.try_as<Border>()) {
+        if (auto inner = border.Child().try_as<Border>()) {
+            inner.Background(Application::Current().Resources().Lookup(box_value(L"AccentFillColorDefaultBrush")).try_as<Brush>());
+        }
+    }
+}
+
+void MainWindow::OnResizeSplitterExited(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const&) {
+    if (!draggingCenter_ && !draggingTree_ && !draggingCol_) {
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    }
+    if (auto border = sender.try_as<Border>()) {
+        if (auto inner = border.Child().try_as<Border>()) {
+            inner.Background(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+        }
+    }
+}
+
+void MainWindow::OnCenterSplitterPressed(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const& e) {
+    auto border = sender.try_as<Border>();
+    if (!border) return;
+    draggingCenter_ = true;
+    dragStartX_ = e.GetCurrentPoint(RootGrid()).Position().X;
+    dragStartWidth_ = LeftPaneGrid().ActualWidth();
+    border.CapturePointer(e.Pointer());
+    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+    e.Handled(true);
+}
+
+void MainWindow::OnCenterSplitterMoved(Windows::Foundation::IInspectable const&, PointerRoutedEventArgs const& e) {
+    if (!draggingCenter_) return;
+    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+    const double totalW = SidesGrid().ActualWidth() - 6.0;
+    if (totalW <= 480.0) return;
+    const double curX = e.GetCurrentPoint(RootGrid()).Position().X;
+    const double leftW = std::clamp(dragStartWidth_ + (curX - dragStartX_), 240.0, totalW - 240.0);
+    LeftSideCol().Width(GridLength{leftW, GridUnitType::Star});
+    RightSideCol().Width(GridLength{totalW - leftW, GridUnitType::Star});
+    e.Handled(true);
+}
+
+void MainWindow::OnCenterSplitterReleased(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const& e) {
+    if (!draggingCenter_) return;
+    draggingCenter_ = false;
+    if (auto border = sender.try_as<Border>()) border.ReleasePointerCapture(e.Pointer());
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    e.Handled(true);
+}
+
+void MainWindow::OnTreeSplitterPressed(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const& e) {
+    auto border = sender.try_as<Border>();
+    if (!border) return;
+    draggingTree_ = true;
+    draggingLeftTree_ = (border == LeftTreeSplitter());
+    dragStartX_ = e.GetCurrentPoint(RootGrid()).Position().X;
+    dragStartWidth_ = (draggingLeftTree_ ? LeftTreeCol() : RightTreeCol()).Width().Value;
+    border.CapturePointer(e.Pointer());
+    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+    e.Handled(true);
+}
+
+void MainWindow::OnTreeSplitterMoved(Windows::Foundation::IInspectable const&, PointerRoutedEventArgs const& e) {
+    if (!draggingTree_) return;
+    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+    const double curX = e.GetCurrentPoint(RootGrid()).Position().X;
+    const double newWidth = std::clamp(dragStartWidth_ + (curX - dragStartX_), 100.0, 600.0);
+    (draggingLeftTree_ ? LeftTreeCol() : RightTreeCol()).Width(GridLength{newWidth, GridUnitType::Pixel});
+    e.Handled(true);
+}
+
+void MainWindow::OnTreeSplitterReleased(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const& e) {
+    if (!draggingTree_) return;
+    draggingTree_ = false;
+    if (auto border = sender.try_as<Border>()) border.ReleasePointerCapture(e.Pointer());
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    e.Handled(true);
+}
+
+void MainWindow::OnColSplitterPressed(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const& e) {
+    auto border = sender.try_as<Border>();
+    if (!border || !border.Tag()) return;
+    draggingCol_ = true;
+    dragColTag_ = unbox_value_or<hstring>(border.Tag(), L"").c_str();
+    dragStartX_ = e.GetCurrentPoint(RootGrid()).Position().X;
+    if (dragColTag_ == L"size") dragStartWidth_ = colSizeWidth_;
+    else if (dragColTag_ == L"mod") dragStartWidth_ = colModWidth_;
+    else if (dragColTag_ == L"kind") dragStartWidth_ = colKindWidth_;
+    else if (dragColTag_ == L"attr") dragStartWidth_ = colAttrWidth_;
+    else if (dragColTag_ == L"git") dragStartWidth_ = colGitWidth_;
+    border.CapturePointer(e.Pointer());
+    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+    e.Handled(true);
+}
+
+void MainWindow::OnColSplitterMoved(Windows::Foundation::IInspectable const&, PointerRoutedEventArgs const& e) {
+    if (!draggingCol_) return;
+    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+    const double curX = e.GetCurrentPoint(RootGrid()).Position().X;
+    const double delta = dragStartX_ - curX;
+    if (dragColTag_ == L"size") colSizeWidth_ = std::clamp(dragStartWidth_ + delta, 48.0, 320.0);
+    else if (dragColTag_ == L"mod") colModWidth_ = std::clamp(dragStartWidth_ + delta, 70.0, 320.0);
+    else if (dragColTag_ == L"kind") colKindWidth_ = std::clamp(dragStartWidth_ + delta, 50.0, 320.0);
+    else if (dragColTag_ == L"attr") colAttrWidth_ = std::clamp(dragStartWidth_ + delta, 44.0, 160.0);
+    else if (dragColTag_ == L"git") colGitWidth_ = std::clamp(dragStartWidth_ + delta, 48.0, 320.0);
+    applyColumnWidths();
+    e.Handled(true);
+}
+
+void MainWindow::OnColSplitterReleased(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const& e) {
+    if (!draggingCol_) return;
+    draggingCol_ = false;
+    if (auto border = sender.try_as<Border>()) border.ReleasePointerCapture(e.Pointer());
+    SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    saveWindowState();
+    e.Handled(true);
+}
+
+void MainWindow::OnHeaderContextRequested(UIElement const& sender, ContextRequestedEventArgs const& args) {
+    MenuFlyout flyout;
+    auto addToggle = [&](const wchar_t* label, bool& flag) {
+        ToggleMenuFlyoutItem item;
+        item.Text(label);
+        item.IsChecked(flag);
+        item.Click([this, &flag](auto&&, auto&&) {
+            flag = !flag;
+            applyColumnWidths();
+        });
+        flyout.Items().Append(item);
+    };
+    addToggle(L"Size", showSizeCol_);
+    addToggle(L"Modified", showModCol_);
+    addToggle(L"Kind", showKindCol_);
+    addToggle(L"Attributes (RHSAC)", showAttrCol_);
+    addToggle(L"Git", showGitCol_);
+    flyout.Items().Append(MenuFlyoutSeparator{});
+    flyout.Items().Append(makeFlyoutItem(L"Default Columns", L"", [this]() {
+        showSizeCol_ = showModCol_ = showKindCol_ = showGitCol_ = true;
+        showAttrCol_ = false;
+        colSizeWidth_ = 82.0; colModWidth_ = 128.0; colKindWidth_ = 96.0; colAttrWidth_ = 64.0; colGitWidth_ = 84.0;
+        applyColumnWidths();
+    }));
+
+    Windows::Foundation::Point pt{};
+    if (args.TryGetPosition(sender, pt)) {
+        FlyoutShowOptions opts; opts.Position(pt);
+        flyout.ShowAt(sender, opts);
+    } else if (auto fe = sender.try_as<FrameworkElement>()) {
+        flyout.ShowAt(fe);
+    }
+    args.Handled(true);
+}
+
+// ---------------------------------------------------------------------------
+// Context Menus (File List & Folder Tree)
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnLeftListContextRequested(UIElement const& sender, ContextRequestedEventArgs const& args) { showListContextMenu(blitter::model::Side::Left, sender, args); }
+void MainWindow::OnRightListContextRequested(UIElement const& sender, ContextRequestedEventArgs const& args) { showListContextMenu(blitter::model::Side::Right, sender, args); }
+void MainWindow::OnLeftTreeContextRequested(UIElement const& sender, ContextRequestedEventArgs const& args) { showTreeContextMenu(blitter::model::Side::Left, sender, args); }
+void MainWindow::OnRightTreeContextRequested(UIElement const& sender, ContextRequestedEventArgs const& args) { showTreeContextMenu(blitter::model::Side::Right, sender, args); }
+
+void MainWindow::showListContextMenu(blitter::model::Side side, UIElement const& sender, ContextRequestedEventArgs const& args) {
+    workspace_.activate(side);
+    auto listView = (side == blitter::model::Side::Left) ? LeftListView() : RightListView();
+
+    if (auto src = args.OriginalSource().try_as<DependencyObject>()) {
+        if (auto clicked = findDataContextInAncestors<BlitterApp::FileEntryViewModel>(src)) {
+            const std::wstring clickedName = clicked.Name().c_str();
+            if (!workspace_.state(side).selection.contains(clickedName)) {
+                updatingSelection_ = true;
+                listView.SelectedItems().Clear();
+                listView.SelectedItems().Append(clicked);
+                updatingSelection_ = false;
+                workspace_.setSelection(side, {clickedName});
+            }
+        }
+    }
+
+    const auto& st = workspace_.state(side);
+    const bool hasSelection = !st.selection.empty();
+    const bool singleSel = (st.selection.size() == 1);
+    const auto gitTarget = activeGitTargetPath();
+    const bool isGitTarget = blitter::git::GitRepository::findRepoRoot(gitTarget).has_value();
+
+    MenuFlyout flyout;
+    if (singleSel) {
+        flyout.Items().Append(makeFlyoutItem(L"Open", L"\uE8E5", [this, side]() { openSelectedOnSide(side); }));
+        const auto selName = *st.selection.begin();
+        const auto selIt = st.visibleIndex.find(selName);
+        if (selIt != st.visibleIndex.end() && selIt->second < st.visibleEntries.size() && !st.visibleEntries[selIt->second].isFolder()) {
+            const auto full = blitter::core::Paths::join(st.entriesLocation, selName);
+            flyout.Items().Append(makeFlyoutItem(L"Open With\u2026", L"\uE7AC", [full]() {
+                const auto argsStr = L"shell32.dll,OpenAs_RunDLL \"" + full + L"\"";
+                ShellExecuteW(nullptr, L"open", L"rundll32.exe", argsStr.c_str(), nullptr, SW_SHOWNORMAL);
+            }));
+        }
+    }
+    flyout.Items().Append(makeFlyoutItem(L"Reveal in Explorer", L"\uE838", [this]() { OnRevealInExplorerClick(nullptr, nullptr); }));
+    flyout.Items().Append(MenuFlyoutSeparator{});
+
+    if (hasSelection) {
+        flyout.Items().Append(makeFlyoutItem(L"Copy to Other Side (F5)", L"\uE8C8", [this]() { OnCopyToOtherSideClick(nullptr, nullptr); }));
+        flyout.Items().Append(makeFlyoutItem(L"Move to Other Side (F6)", L"\uE8DE", [this]() { OnMoveToOtherSideClick(nullptr, nullptr); }));
+        if (singleSel) flyout.Items().Append(makeFlyoutItem(L"Rename (F2)", L"\uE70F", [this]() { OnRenameClick(nullptr, nullptr); }));
+        flyout.Items().Append(makeFlyoutItem(L"Batch Rename\u2026 (Shift+F2)", L"\uE8AC", [this]() { OnBatchRenameClick(nullptr, nullptr); }));
+        flyout.Items().Append(MenuFlyoutSeparator{});
+        flyout.Items().Append(makeFlyoutItem(L"Copy Path", L"\uE71B", [this]() { OnCopyPathClick(nullptr, nullptr); }));
+        flyout.Items().Append(makeFlyoutItem(L"Copy Name", L"\uE8C8", [this]() { OnCopyNameClick(nullptr, nullptr); }));
+        flyout.Items().Append(makeFlyoutItem(L"Compare Files", L"\uE745", [this]() { OnCompareFilesClick(nullptr, nullptr); }));
+        flyout.Items().Append(MenuFlyoutSeparator{});
+        flyout.Items().Append(makeFlyoutItem(L"Move to Recycle Bin (Del)", L"\uE74D", [this]() { OnTrashClick(nullptr, nullptr); }));
+        flyout.Items().Append(makeFlyoutItem(L"Delete Immediately\u2026 (Shift+Del)", L"\uE711", [this]() { OnDeleteImmediatelyClick(nullptr, nullptr); }));
+    } else {
+        flyout.Items().Append(makeFlyoutItem(L"New Folder\u2026", L"\uE8F4", [this]() { OnNewFolderClick(nullptr, nullptr); }));
+        flyout.Items().Append(makeFlyoutItem(L"Copy Folder Path", L"\uE71B", [this]() { OnCopyPathClick(nullptr, nullptr); }));
+        flyout.Items().Append(makeFlyoutItem(L"Compare Folders", L"\uE8A9", [this]() { OnCompareFoldersClick(nullptr, nullptr); }));
+    }
+
+    flyout.Items().Append(makeFlyoutItem(L"Calculate Folder Sizes", L"\uE9D9", [this]() { OnFolderSizesClick(nullptr, nullptr); }));
+    flyout.Items().Append(MenuFlyoutSeparator{});
+
+    if (isGitTarget) {
+        flyout.Items().Append(makeFlyoutItem(L"Git Log\u2026", L"\uE823", [this, gitTarget]() { openGitLogForPath(gitTarget); }));
+        flyout.Items().Append(makeFlyoutItem(L"Git Commit\u2026", L"\uE73E", [this, gitTarget]() { openGitCommitForPath(gitTarget); }));
+        flyout.Items().Append(makeFlyoutItem(L"Git Sync\u2026", L"\uE895", [this, gitTarget]() { openGitSyncForPath(gitTarget); }));
+        flyout.Items().Append(makeFlyoutItem(L"Git Clean\u2026", L"\uEA99", [this, gitTarget]() { openGitCleanForPath(gitTarget); }));
+    } else {
+        flyout.Items().Append(makeFlyoutItem(L"Git Clone\u2026", L"\uE896", [this, folder = st.entriesLocation]() { openGitCloneInPath(folder); }));
+    }
+
+    flyout.Items().Append(MenuFlyoutSeparator{});
+    flyout.Items().Append(makeFlyoutItem(L"Open in Windows Terminal", L"\uE756", [gitTarget]() {
+        const auto a = L"-d \"" + gitTarget + L"\"";
+        ShellExecuteW(nullptr, L"open", L"wt.exe", a.c_str(), gitTarget.c_str(), SW_SHOWNORMAL);
+    }));
+    flyout.Items().Append(makeFlyoutItem(L"Open in VS Code", L"\uE943", [this]() { OnOpenCodeClick(nullptr, nullptr); }));
+
+    for (const auto& tool : workspace_.settings().tools) {
+        if (tool.on == L"selection" && !hasSelection) continue;
+        if (tool.on == L"files" && !hasSelection) continue;
+        flyout.Items().Append(makeFlyoutItem(tool.title.c_str(), L"\uE756", [this, tool]() { runExternalTool(tool); }));
+    }
+
+    Windows::Foundation::Point pt{};
+    if (args.TryGetPosition(sender, pt)) {
+        FlyoutShowOptions opts; opts.Position(pt);
+        flyout.ShowAt(sender, opts);
+    } else if (auto fe = sender.try_as<FrameworkElement>()) {
+        flyout.ShowAt(fe);
+    }
+    args.Handled(true);
+}
+
+void MainWindow::showTreeContextMenu(blitter::model::Side side, UIElement const& sender, ContextRequestedEventArgs const& args) {
+    workspace_.activate(side);
+    std::wstring folderPath = workspace_.state(side).entriesLocation;
+    if (auto src = args.OriginalSource().try_as<DependencyObject>()) {
+        if (auto vm = findDataContextInAncestors<BlitterApp::FolderNodeViewModel>(src)) folderPath = vm.FullPath().c_str();
+    }
+    if (folderPath.empty()) return;
+
+    const bool isGitRepo = blitter::git::GitRepository::findRepoRoot(folderPath).has_value();
+
+    MenuFlyout flyout;
+    flyout.Items().Append(makeFlyoutItem(L"Open in Left Side", L"\uE8B7", [this, folderPath]() {
+        const auto dest = workspace_.navigate(blitter::model::Side::Left, folderPath);
+        loadSideAsync(blitter::model::Side::Left, dest);
+    }));
+    flyout.Items().Append(makeFlyoutItem(L"Open in Right Side", L"\uE8B7", [this, folderPath]() {
+        const auto dest = workspace_.navigate(blitter::model::Side::Right, folderPath);
+        loadSideAsync(blitter::model::Side::Right, dest);
+    }));
+    flyout.Items().Append(MenuFlyoutSeparator{});
+    flyout.Items().Append(makeFlyoutItem(L"Copy Path", L"\uE71B", [folderPath]() { copyTextToClipboard(folderPath); }));
+    flyout.Items().Append(makeFlyoutItem(L"Reveal in Explorer", L"\uE838", [folderPath]() {
+        const auto a = L"/select,\"" + folderPath + L"\"";
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", a.c_str(), nullptr, SW_SHOWNORMAL);
+    }));
+    if (folderPath.size() >= 2 && folderPath[1] == L':') {
+        const std::wstring root = folderPath.substr(0, 2) + L"\\";
+        const UINT dtype = GetDriveTypeW(root.c_str());
+        if (dtype == DRIVE_REMOVABLE || dtype == DRIVE_CDROM) {
+            flyout.Items().Append(makeFlyoutItem(L"Eject Volume", L"\uF847", [this, root]() {
+                std::wstring err;
+                if (blitter::core::ejectVolume(root, err)) {
+                    populateTreeRoots(LeftTreeView());
+                    populateTreeRoots(RightTreeView());
+                    showInfoDialog(L"Eject Volume", L"Safely ejected " + root);
+                } else {
+                    showInfoDialog(L"Eject Volume Failed", err);
+                }
+            }));
+        }
+    }
+    flyout.Items().Append(MenuFlyoutSeparator{});
+
+    if (isGitRepo) {
+        flyout.Items().Append(makeFlyoutItem(L"Git Log\u2026", L"\uE823", [this, folderPath]() { openGitLogForPath(folderPath); }));
+        flyout.Items().Append(makeFlyoutItem(L"Git Commit\u2026", L"\uE73E", [this, folderPath]() { openGitCommitForPath(folderPath); }));
+        flyout.Items().Append(makeFlyoutItem(L"Git Sync\u2026", L"\uE895", [this, folderPath]() { openGitSyncForPath(folderPath); }));
+        flyout.Items().Append(makeFlyoutItem(L"Git Clean\u2026", L"\uEA99", [this, folderPath]() { openGitCleanForPath(folderPath); }));
+    }
+    flyout.Items().Append(makeFlyoutItem(L"Git Clone\u2026", L"\uE896", [this, folderPath]() { openGitCloneInPath(folderPath); }));
+
+    flyout.Items().Append(MenuFlyoutSeparator{});
+    flyout.Items().Append(makeFlyoutItem(L"Open in Windows Terminal", L"\uE756", [folderPath]() {
+        const auto a = L"-d \"" + folderPath + L"\"";
+        ShellExecuteW(nullptr, L"open", L"wt.exe", a.c_str(), folderPath.c_str(), SW_SHOWNORMAL);
+    }));
+    flyout.Items().Append(makeFlyoutItem(L"Open in VS Code", L"\uE943", [folderPath]() {
+        const auto a = L"\"" + folderPath + L"\"";
+        ShellExecuteW(nullptr, L"open", L"code.cmd", a.c_str(), folderPath.c_str(), SW_HIDE);
+    }));
+
+    Windows::Foundation::Point pt{};
+    if (args.TryGetPosition(sender, pt)) {
+        FlyoutShowOptions opts; opts.Position(pt);
+        flyout.ShowAt(sender, opts);
+    } else if (auto fe = sender.try_as<FrameworkElement>()) {
+        flyout.ShowAt(fe);
+    }
+    args.Handled(true);
+}
+
+// ---------------------------------------------------------------------------
+// Settings Dialog, Font Picker, Elevation & About
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnSelectThemeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    struct ThemeOption {
+        std::wstring id;
+        std::wstring title;
+        std::wstring category; // L"System", L"Light", L"Dark"
+        bool isDark = false;
+        std::optional<blitter::model::Base16Scheme> scheme;
+    };
+
+    std::vector<ThemeOption> allOptions;
+    allOptions.push_back({L"system", L"Use Windows setting", L"System", false, std::nullopt});
+    allOptions.push_back({L"light", L"Windows Light", L"Light", false, std::nullopt});
+    allOptions.push_back({L"dark", L"Windows Dark", L"Dark", true, std::nullopt});
+
+    auto builtIn = blitter::model::ThemeCatalog::allBuiltIn();
+    std::sort(builtIn.begin(), builtIn.end(), [](const auto& a, const auto& b) {
+        if (a.isDark != b.isDark) return !a.isDark; // Light first, then Dark
+        return lowerStr(a.title) < lowerStr(b.title);
+    });
+    for (const auto& s : builtIn) {
+        allOptions.push_back({s.name, s.title, s.isDark ? L"Dark" : L"Light", s.isDark, s});
+    }
+
+    const std::wstring originalLight = workspace_.settings().theme.light;
+    const std::wstring originalDark = workspace_.settings().theme.dark;
+    const std::wstring originalId = lowerStr(originalDark.empty() ? L"system" : originalDark);
+
+    StackPanel root;
+    root.Spacing(10);
+    root.MinWidth(520);
+
+    // Filter row: All / Light / Dark + Search box
+    Grid filterRow;
+    filterRow.ColumnSpacing(8);
+    ColumnDefinition fc0; fc0.Width(GridLength{1, GridUnitType::Auto});
+    ColumnDefinition fc1; fc1.Width(GridLength{1, GridUnitType::Star});
+    filterRow.ColumnDefinitions().Append(fc0);
+    filterRow.ColumnDefinitions().Append(fc1);
+
+    StackPanel modeBtns;
+    modeBtns.Orientation(Orientation::Horizontal);
+    modeBtns.Spacing(4);
+    ToggleButton allBtn; allBtn.Content(box_value(L"All")); allBtn.IsChecked(true);
+    ToggleButton lightBtn; lightBtn.Content(box_value(L"Light"));
+    ToggleButton darkBtn; darkBtn.Content(box_value(L"Dark"));
+    modeBtns.Children().Append(allBtn);
+    modeBtns.Children().Append(lightBtn);
+    modeBtns.Children().Append(darkBtn);
+    Grid::SetColumn(modeBtns, 0);
+
+    TextBox searchBox;
+    searchBox.PlaceholderText(L"Filter themes\u2026");
+    Grid::SetColumn(searchBox, 1);
+
+    filterRow.Children().Append(modeBtns);
+    filterRow.Children().Append(searchBox);
+    root.Children().Append(filterRow);
+
+    ListView themeList;
+    themeList.Height(290);
+    themeList.SelectionMode(ListViewSelectionMode::Single);
+    root.Children().Append(themeList);
+
+    // Live mini-preview card inside the dialog
+    Border previewCard;
+    previewCard.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
+    previewCard.Padding(ThicknessHelper::FromUniformLength(10));
+    previewCard.BorderThickness(ThicknessHelper::FromUniformLength(1));
+
+    StackPanel previewStack;
+    previewStack.Spacing(3);
+    TextBlock previewHeading; previewHeading.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); previewHeading.FontSize(12);
+    TextBlock previewFolder; previewFolder.FontFamily(FontFamily(L"Consolas")); previewFolder.FontSize(12);
+    TextBlock previewFile; previewFile.FontFamily(FontFamily(L"Consolas")); previewFile.FontSize(12);
+    TextBlock previewGitClean; previewGitClean.FontFamily(FontFamily(L"Consolas")); previewGitClean.FontSize(12);
+    TextBlock previewGitMod; previewGitMod.FontFamily(FontFamily(L"Consolas")); previewGitMod.FontSize(12);
+    TextBlock previewGitAb; previewGitAb.FontFamily(FontFamily(L"Consolas")); previewGitAb.FontSize(12);
+    previewStack.Children().Append(previewHeading);
+    previewStack.Children().Append(previewFolder);
+    previewStack.Children().Append(previewFile);
+    previewStack.Children().Append(previewGitClean);
+    previewStack.Children().Append(previewGitMod);
+    previewStack.Children().Append(previewGitAb);
+    previewCard.Child(previewStack);
+    root.Children().Append(previewCard);
+
+    auto visibleOptions = std::make_shared<std::vector<ThemeOption>>();
+    auto currentMode = std::make_shared<std::wstring>(L"all");
+    auto selectedId = std::make_shared<std::wstring>(originalId);
+    auto populating = std::make_shared<bool>(false);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Select Theme (Live Preview)"));
+    dlg.Content(root);
+    dlg.PrimaryButtonText(L"Apply");
+    dlg.CloseButtonText(L"Cancel");
+    dlg.DefaultButton(ContentDialogButton::Primary);
+
+    auto updatePreviewCard = [this, previewCard, previewHeading, previewFolder, previewFile, previewGitClean, previewGitMod, previewGitAb](const ThemeOption& opt) {
+        previewHeading.Text(hstring(L"Preview: " + opt.title + L" (" + opt.category + L")"));
+        previewFolder.Text(L"  [Folder]  Projects/");
+        previewFile.Text(L"  [File]    README.md              4.2 KB");
+        previewGitClean.Text(L"  [Git OK]  blitter-gemini/        Unchanged");
+        previewGitMod.Text(L"  [Git Mod] MainWindow.xaml.cpp    Modified");
+        previewGitAb.Text(L"  [Git Sync] repo-sync/            \u21912 \u21931");
+
+        previewCard.Background(makeBrush(resolvedTheme_.background));
+        previewCard.BorderBrush(makeBrush(resolvedTheme_.selection));
+        previewHeading.Foreground(makeBrush(resolvedTheme_.text));
+        previewFolder.Foreground(makeBrush(resolvedTheme_.folder));
+        previewFile.Foreground(makeBrush(resolvedTheme_.text));
+        previewGitClean.Foreground(makeBrush(resolvedTheme_.gitClean));
+        previewGitMod.Foreground(makeBrush(resolvedTheme_.gitModified));
+        previewGitAb.Foreground(makeBrush(resolvedTheme_.gitAheadBehind));
+    };
+
+    auto applyLive = [this, dlg, updatePreviewCard](const ThemeOption& opt) {
+        auto s = workspace_.settings();
+        s.theme.light = opt.id;
+        s.theme.dark = opt.id;
+        workspace_.setSettings(std::move(s));
+        applyTheme();
+        dlg.RequestedTheme(RootGrid().ActualTheme());
+        updatePreviewCard(opt);
+    };
+
+    auto populateList = [allOptions, visibleOptions, currentMode, selectedId, populating, themeList, searchBox]() {
+        *populating = true;
+        themeList.Items().Clear();
+        visibleOptions->clear();
+        const std::wstring q = lowerStr(searchBox.Text().c_str());
+
+        int matchIndex = -1;
+        for (const auto& opt : allOptions) {
+            if (*currentMode == L"light" && opt.category != L"Light") continue;
+            if (*currentMode == L"dark" && opt.category != L"Dark") continue;
+            if (!q.empty() && lowerStr(opt.title).find(q) == std::wstring::npos && lowerStr(opt.id).find(q) == std::wstring::npos) continue;
+
+            const int idx = static_cast<int>(visibleOptions->size());
+            visibleOptions->push_back(opt);
+
+            Grid row;
+            row.Padding(ThicknessHelper::FromLengths(4, 5, 4, 5));
+            row.ColumnSpacing(8);
+            ColumnDefinition c0; c0.Width(GridLength{1, GridUnitType::Star});
+            ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Auto});
+            ColumnDefinition c2; c2.Width(GridLength{1, GridUnitType::Auto});
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+            row.ColumnDefinitions().Append(c2);
+
+            TextBlock titleTb;
+            titleTb.Text(hstring(opt.title));
+            titleTb.VerticalAlignment(VerticalAlignment::Center);
+            Grid::SetColumn(titleTb, 0);
+            row.Children().Append(titleTb);
+
+            Border badge;
+            badge.CornerRadius(CornerRadiusHelper::FromUniformRadius(3));
+            badge.Padding(ThicknessHelper::FromLengths(6, 1, 6, 1));
+            badge.VerticalAlignment(VerticalAlignment::Center);
+            badge.Opacity(0.75);
+            TextBlock badgeTb;
+            badgeTb.Text(hstring(opt.category));
+            badgeTb.FontSize(11);
+            badge.Child(badgeTb);
+            Grid::SetColumn(badge, 1);
+            row.Children().Append(badge);
+
+            StackPanel swatches;
+            swatches.Orientation(Orientation::Horizontal);
+            swatches.Spacing(2);
+            swatches.VerticalAlignment(VerticalAlignment::Center);
+            if (opt.scheme.has_value()) {
+                static constexpr int kSwatchIndices[] = {0x0, 0x1, 0x2, 0x5, 0x8, 0xB, 0xD, 0xE};
+                for (int si : kSwatchIndices) {
+                    Border chip;
+                    chip.Width(14);
+                    chip.Height(14);
+                    chip.CornerRadius(CornerRadiusHelper::FromUniformRadius(2));
+                    chip.Background(makeBrush(opt.scheme->base[static_cast<std::size_t>(si)]));
+                    chip.BorderThickness(ThicknessHelper::FromUniformLength(0.5));
+                    chip.BorderBrush(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(90, 128, 128, 128)));
+                    swatches.Children().Append(chip);
+                }
+            }
+            Grid::SetColumn(swatches, 2);
+            row.Children().Append(swatches);
+
+            themeList.Items().Append(row);
+            if (lowerStr(opt.id) == lowerStr(*selectedId)) matchIndex = idx;
+        }
+        if (matchIndex >= 0) {
+            themeList.SelectedIndex(matchIndex);
+            themeList.ScrollIntoView(themeList.Items().GetAt(static_cast<uint32_t>(matchIndex)));
+        }
+        *populating = false;
+    };
+
+    allBtn.Click([allBtn, lightBtn, darkBtn, currentMode, populateList](auto&&, auto&&) {
+        allBtn.IsChecked(true); lightBtn.IsChecked(false); darkBtn.IsChecked(false);
+        *currentMode = L"all";
+        populateList();
+    });
+    lightBtn.Click([allBtn, lightBtn, darkBtn, currentMode, populateList](auto&&, auto&&) {
+        allBtn.IsChecked(false); lightBtn.IsChecked(true); darkBtn.IsChecked(false);
+        *currentMode = L"light";
+        populateList();
+    });
+    darkBtn.Click([allBtn, lightBtn, darkBtn, currentMode, populateList](auto&&, auto&&) {
+        allBtn.IsChecked(false); lightBtn.IsChecked(false); darkBtn.IsChecked(true);
+        *currentMode = L"dark";
+        populateList();
+    });
+    searchBox.TextChanged([populateList](auto&&, auto&&) { populateList(); });
+
+    themeList.SelectionChanged([visibleOptions, selectedId, populating, themeList, applyLive](auto&&, auto&&) {
+        if (*populating) return;
+        const int idx = themeList.SelectedIndex();
+        if (idx >= 0 && static_cast<std::size_t>(idx) < visibleOptions->size()) {
+            const auto& opt = (*visibleOptions)[static_cast<std::size_t>(idx)];
+            *selectedId = opt.id;
+            applyLive(opt);
+        }
+    });
+
+    populateList();
+    for (const auto& opt : allOptions) {
+        if (lowerStr(opt.id) == originalId) {
+            updatePreviewCard(opt);
+            break;
+        }
+    }
+
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf, originalLight, originalDark](auto const& op, auto const& status) {
+        if (auto strong = weakSelf.get()) {
+            if (status == Windows::Foundation::AsyncStatus::Completed && op.GetResults() == ContentDialogResult::Primary) {
+                strong->saveWindowState();
+            } else {
+                auto s = strong->workspace_.settings();
+                s.theme.light = originalLight;
+                s.theme.dark = originalDark;
+                strong->workspace_.setSettings(std::move(s));
+                strong->applyTheme();
+            }
+        }
+    });
+}
+
+void MainWindow::OnChooseFontClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    LOGFONTW lf{};
+    wcsncpy_s(lf.lfFaceName, fontFamilyName_.c_str(), _TRUNCATE);
+    const UINT dpi = hwnd_ ? GetDpiForWindow(hwnd_) : 96;
+    lf.lfHeight = -MulDiv(static_cast<int>(std::lround(fontSize_)), static_cast<int>(dpi), 72);
+
+    CHOOSEFONTW cf{};
+    cf.lStructSize = sizeof(cf);
+    cf.hwndOwner = hwnd_;
+    cf.lpLogFont = &lf;
+    cf.Flags = CF_INITTOLOGFONTSTRUCT | CF_SCREENFONTS | CF_NOSCRIPTSEL;
+
+    if (ChooseFontW(&cf)) {
+        setFontFamily(lf.lfFaceName);
+        if (cf.iPointSize > 0) setFontSize(static_cast<double>(cf.iPointSize) / 10.0);
+        saveWindowState();
+    }
+}
+
+void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    StackPanel panel;
+    panel.Spacing(12);
+    panel.MinWidth(480);
+
+    StackPanel fontRow;
+    fontRow.Orientation(Orientation::Horizontal);
+    fontRow.Spacing(10);
+    TextBlock fontLabel;
+    fontLabel.Text(hstring(L"Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
+    fontLabel.VerticalAlignment(VerticalAlignment::Center);
+    Button chooseFontBtn;
+    chooseFontBtn.Content(box_value(L"Choose Font\u2026"));
+    chooseFontBtn.Click([this, fontLabel](auto&&, auto&&) {
+        OnChooseFontClick(nullptr, nullptr);
+        fontLabel.Text(hstring(L"Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
+    });
+    fontRow.Children().Append(fontLabel);
+    fontRow.Children().Append(chooseFontBtn);
+
+    Slider fontSlider;
+    fontSlider.Header(box_value(L"Font Size (also Ctrl+Mousewheel)"));
+    fontSlider.Minimum(8.0); fontSlider.Maximum(28.0); fontSlider.StepFrequency(1.0); fontSlider.Value(fontSize_);
+    fontSlider.ValueChanged([this, fontLabel](auto&&, RangeBaseValueChangedEventArgs const& e) {
+        setFontSize(e.NewValue());
+        fontLabel.Text(hstring(L"Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
+    });
+
+    StackPanel themeRow;
+    themeRow.Orientation(Orientation::Horizontal);
+    themeRow.Spacing(10);
+    TextBlock themeLabel;
+    themeLabel.Text(hstring(L"Theme: " + workspace_.settings().theme.dark));
+    themeLabel.VerticalAlignment(VerticalAlignment::Center);
+    Button selectThemeBtn;
+    selectThemeBtn.Content(box_value(L"Select Theme with Preview\u2026"));
+    themeRow.Children().Append(themeLabel);
+    themeRow.Children().Append(selectThemeBtn);
+
+    CheckBox hiddenCheck; hiddenCheck.Content(box_value(L"Show Hidden Files")); hiddenCheck.IsChecked(workspace_.showsHiddenFiles());
+    CheckBox gitCheck; gitCheck.Content(box_value(L"Color Git working copies and show Git column")); gitCheck.IsChecked(workspace_.settings().files.gitColors);
+    CheckBox confirmDelCheck; confirmDelCheck.Content(box_value(L"Ask before Delete Immediately")); confirmDelCheck.IsChecked(workspace_.settings().files.confirmDelete);
+
+    const auto diffTool = blitter::core::DiffTools::detectAuto();
+    TextBlock diffInfo;
+    diffInfo.Text(hstring(L"Auto-detected Diff Tool: " + (diffTool.has_value() ? diffTool->name + L" (" + diffTool->executablePath + L")" : L"None detected")));
+    diffInfo.TextWrapping(TextWrapping::Wrap);
+    diffInfo.Opacity(0.8);
+
+    Button openTomlBtn;
+    openTomlBtn.Content(box_value(L"Open settings.toml in Editor"));
+    openTomlBtn.Click([this](auto&&, auto&&) { OnOpenSettingsFileClick(nullptr, nullptr); });
+
+    panel.Children().Append(fontRow);
+    panel.Children().Append(fontSlider);
+    panel.Children().Append(themeRow);
+    panel.Children().Append(hiddenCheck);
+    panel.Children().Append(gitCheck);
+    panel.Children().Append(confirmDelCheck);
+    panel.Children().Append(diffInfo);
+    panel.Children().Append(openTomlBtn);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Blitter Settings"));
+    dlg.Content(panel);
+    dlg.PrimaryButtonText(L"Save");
+    dlg.CloseButtonText(L"Close");
+    dlg.DefaultButton(ContentDialogButton::Primary);
+
+    auto weakSelf = get_weak();
+    auto dispatcher = DispatcherQueue();
+    selectThemeBtn.Click([dlg, weakSelf, dispatcher](auto&&, auto&&) {
+        dlg.Hide();
+        dispatcher.TryEnqueue([weakSelf]() {
+            if (auto strong = weakSelf.get()) strong->OnSelectThemeClick(nullptr, nullptr);
+        });
+    });
+    dlg.ShowAsync().Completed([weakSelf, hiddenCheck, gitCheck, confirmDelCheck](auto const& op, auto const&) {
+        if (op.GetResults() != ContentDialogResult::Primary) return;
+        if (auto strong = weakSelf.get()) {
+            if (hiddenCheck.IsChecked().Value() != strong->workspace_.showsHiddenFiles()) strong->workspace_.toggleHiddenFiles();
+            auto s = strong->workspace_.settings();
+            s.files.gitColors = gitCheck.IsChecked().Value();
+            s.files.confirmDelete = confirmDelCheck.IsChecked().Value();
+            strong->workspace_.setSettings(std::move(s));
+            strong->saveWindowState();
+            strong->reloadBothSides();
+        }
+    });
+}
+
+void MainWindow::OnElevateClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    saveWindowState();
+    if (blitter::core::StateStore::relaunchElevated()) Close();
+    else showInfoDialog(L"Elevation Cancelled", L"Could not restart Blitter as Administrator (UAC prompt was cancelled or denied).");
+}
+
+void MainWindow::OnZoomInClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { adjustFontSize(1.0); }
+void MainWindow::OnZoomOutClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { adjustFontSize(-1.0); }
+void MainWindow::OnZoomResetClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { setFontSize(13.0); }
+
+void MainWindow::OnRootPointerWheelChanged(Windows::Foundation::IInspectable const&, PointerRoutedEventArgs const& e) {
+    if (isKeyDown(Windows::System::VirtualKey::Control)) {
+        const auto delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
+        if (delta > 0) adjustFontSize(1.0);
+        else if (delta < 0) adjustFontSize(-1.0);
+        e.Handled(true);
+    }
+}
+
+void MainWindow::OnAboutClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    StackPanel panel; panel.Spacing(8); panel.MinWidth(420);
+    TextBlock heading; heading.Text(L"Blitter " BLITTER_VERSION_WSTR L" for Windows"); heading.FontSize(18); heading.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    TextBlock desc; desc.TextWrapping(TextWrapping::Wrap); desc.Text(L"A fast, keyboard-driven, two-sided native file manager built with C++20 and WinUI 3.");
+    TextBlock authors; authors.TextWrapping(TextWrapping::Wrap); authors.Text(L"Copyright \u00A9 2026 Gerson Kurz (MIT License).\nCo-authored with Gemini 4 Neon.");
+    HyperlinkButton docsLink; docsLink.Content(box_value(L"Blitter Manual (gersonkurz.github.io/blitter)")); docsLink.NavigateUri(Windows::Foundation::Uri(L"https://gersonkurz.github.io/blitter/"));
+    panel.Children().Append(heading); panel.Children().Append(desc); panel.Children().Append(authors); panel.Children().Append(docsLink);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"About Blitter"));
+    dlg.Content(panel);
+    dlg.CloseButtonText(L"OK");
+    dlg.DefaultButton(ContentDialogButton::Close);
+    dlg.ShowAsync();
+}
+
+// ---------------------------------------------------------------------------
+// File Operations, Jobs, Undo, Find, Compare
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnNewFolderClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto folder = workspace_.state(side).entriesLocation;
+    TextBox nameBox; nameBox.Text(L"New Folder"); nameBox.SelectAll();
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"New Folder"));
+    dlg.Content(nameBox);
+    dlg.PrimaryButtonText(L"Create");
+    dlg.CloseButtonText(L"Cancel");
+    dlg.DefaultButton(ContentDialogButton::Primary);
+
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf, folder, nameBox](auto const& op, auto const&) {
+        if (op.GetResults() != ContentDialogResult::Primary) return;
+        if (auto strong = weakSelf.get()) {
+            const auto res = blitter::core::FileOperations::createFolder(folder, nameBox.Text().c_str());
+            if (res.ok()) {
+                strong->undoJournal_.record({blitter::model::UndoKind::NewFolder, L"New Folder", res.affectedPairs});
+                strong->reloadBothSides();
+            }
+        }
+    });
+}
+
+void MainWindow::OnBatchRenameClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto& st = workspace_.state(side);
+    if (st.selection.empty()) { showInfoDialog(L"Batch Rename", L"Select one or more items first."); return; }
+
+    std::vector<std::wstring> names(st.selection.begin(), st.selection.end());
+    const auto folder = st.entriesLocation;
+
+    StackPanel panel; panel.Spacing(8);
+    TextBox findBox; findBox.Header(box_value(L"Find"));
+    TextBox replBox; replBox.Header(box_value(L"Replace with"));
+    TextBox prefixBox; prefixBox.Header(box_value(L"Prefix"));
+    TextBox suffixBox; suffixBox.Header(box_value(L"Suffix"));
+    CheckBox regexCheck; regexCheck.Content(box_value(L"Use regular expression"));
+    TextBlock previewText; previewText.FontFamily(FontFamily(L"Consolas")); previewText.TextWrapping(TextWrapping::Wrap);
+
+    auto updatePreview = [names, findBox, replBox, prefixBox, suffixBox, regexCheck, previewText]() {
+        blitter::model::BatchRenameRule rule;
+        rule.findText = findBox.Text().c_str();
+        rule.replaceText = replBox.Text().c_str();
+        rule.prefix = prefixBox.Text().c_str();
+        rule.suffix = suffixBox.Text().c_str();
+        rule.useRegex = regexCheck.IsChecked().Value();
+        const auto rows = blitter::model::BatchRename::preview(names, rule);
+        std::wostringstream ss;
+        for (std::size_t i = 0; i < std::min<std::size_t>(rows.size(), 8); ++i) {
+            ss << rows[i].originalName << L" \u2192 " << rows[i].proposedName;
+            if (rows[i].hasConflict) ss << L"  [CONFLICT]";
+            ss << L"\n";
+        }
+        previewText.Text(hstring(ss.str()));
+    };
+
+    findBox.TextChanged([updatePreview](auto&&, auto&&) { updatePreview(); });
+    replBox.TextChanged([updatePreview](auto&&, auto&&) { updatePreview(); });
+    prefixBox.TextChanged([updatePreview](auto&&, auto&&) { updatePreview(); });
+    suffixBox.TextChanged([updatePreview](auto&&, auto&&) { updatePreview(); });
+    regexCheck.Click([updatePreview](auto&&, auto&&) { updatePreview(); });
+    updatePreview();
+
+    panel.Children().Append(findBox); panel.Children().Append(replBox); panel.Children().Append(prefixBox);
+    panel.Children().Append(suffixBox); panel.Children().Append(regexCheck); panel.Children().Append(previewText);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Batch Rename"));
+    dlg.Content(panel);
+    dlg.PrimaryButtonText(L"Rename All");
+    dlg.CloseButtonText(L"Cancel");
+
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf, folder, names, findBox, replBox, prefixBox, suffixBox, regexCheck](auto const& op, auto const&) {
+        if (op.GetResults() != ContentDialogResult::Primary) return;
+        if (auto strong = weakSelf.get()) {
+            blitter::model::BatchRenameRule rule;
+            rule.findText = findBox.Text().c_str(); rule.replaceText = replBox.Text().c_str();
+            rule.prefix = prefixBox.Text().c_str(); rule.suffix = suffixBox.Text().c_str();
+            rule.useRegex = regexCheck.IsChecked().Value();
+            const auto rows = blitter::model::BatchRename::preview(names, rule);
+            std::vector<std::pair<std::wstring, std::wstring>> done;
+            for (const auto& r : rows) {
+                if (r.changed && !r.hasConflict) {
+                    const auto res = blitter::core::FileOperations::renameItem(blitter::core::Paths::join(folder, r.originalName), r.proposedName);
+                    if (res.ok() && !res.affectedPairs.empty()) done.push_back(res.affectedPairs.front());
+                }
+            }
+            if (!done.empty()) {
+                strong->undoJournal_.record({blitter::model::UndoKind::BatchRename, L"Batch Rename", std::move(done)});
+                strong->reloadBothSides();
+            }
+        }
+    });
+}
+
+void MainWindow::enqueueTransfer(const std::vector<std::wstring>& sources, const std::wstring& dest, bool copyMode) {
+    if (sources.empty() || dest.empty()) return;
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    const std::wstring title = (copyMode ? L"Copy " : L"Move ") + std::to_wstring(sources.size()) + L" item(s)";
+    jobQueue_.enqueue(
+        title,
+        [sources, dest, copyMode, weakSelf, dispatcher](const blitter::core::ProgressCallback& prog, const blitter::core::CancellationFlag& cancel) {
+            auto res = copyMode
+                ? blitter::core::FileOperations::copyItems(sources, dest, prog, &cancel)
+                : blitter::core::FileOperations::moveItems(sources, dest, prog, &cancel);
+            if (!res.affectedPairs.empty()) {
+                auto pairs = res.affectedPairs;
+                dispatcher.TryEnqueue([weakSelf, copyMode, pairs = std::move(pairs)]() mutable {
+                    if (auto strong = weakSelf.get()) {
+                        strong->undoJournal_.record({
+                            copyMode ? blitter::model::UndoKind::Copy : blitter::model::UndoKind::Move,
+                            copyMode ? L"Copy" : L"Move",
+                            std::move(pairs)
+                        });
+                    }
+                });
+            }
+            return res;
+        },
+        [weakSelf, dispatcher](const blitter::core::JobSnapshot&) {
+            dispatcher.TryEnqueue([weakSelf]() { if (auto strong = weakSelf.get()) strong->reloadBothSides(); });
+        });
+}
+
+void MainWindow::OnCopyToOtherSideClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    enqueueTransfer(selectedFullPaths(side), workspace_.state(blitter::model::opposite(side)).entriesLocation, true);
+}
+
+void MainWindow::OnMoveToOtherSideClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    enqueueTransfer(selectedFullPaths(side), workspace_.state(blitter::model::opposite(side)).entriesLocation, false);
+}
+
+void MainWindow::OnLeftDragItemsStarting(Windows::Foundation::IInspectable const&, DragItemsStartingEventArgs const& args) {
+    handleDragStart(blitter::model::Side::Left, args);
+}
+
+void MainWindow::OnRightDragItemsStarting(Windows::Foundation::IInspectable const&, DragItemsStartingEventArgs const& args) {
+    handleDragStart(blitter::model::Side::Right, args);
+}
+
+void MainWindow::handleDragStart(blitter::model::Side side, DragItemsStartingEventArgs const& args) {
+    dragSourceSide_ = side;
+    draggedPaths_.clear();
+    const auto folder = workspace_.state(side).entriesLocation;
+    std::wstring joined;
+    for (auto const& item : args.Items()) {
+        if (auto vm = item.try_as<BlitterApp::FileEntryViewModel>()) {
+            const auto full = blitter::core::Paths::join(folder, vm.Name().c_str());
+            draggedPaths_.push_back(full);
+            if (!joined.empty()) joined += L"\r\n";
+            joined += full;
+        }
+    }
+    if (draggedPaths_.empty()) {
+        args.Cancel(true);
+        return;
+    }
+    args.Data().RequestedOperation(
+        Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy |
+        Windows::ApplicationModel::DataTransfer::DataPackageOperation::Move);
+    args.Data().SetText(hstring(joined));
+}
+
+void MainWindow::OnListDragOver(Windows::Foundation::IInspectable const&, DragEventArgs const& args) {
+    const bool hasInternal = !draggedPaths_.empty();
+    const bool hasExternal = args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems());
+    if (!hasInternal && !hasExternal) {
+        args.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::None);
+        return;
+    }
+    bool wantCopy = dragCopies_;
+    if (isKeyDown(Windows::System::VirtualKey::Control)) wantCopy = true;
+    else if (isKeyDown(Windows::System::VirtualKey::Shift)) wantCopy = false;
+
+    args.AcceptedOperation(wantCopy
+        ? Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy
+        : Windows::ApplicationModel::DataTransfer::DataPackageOperation::Move);
+    args.DragUIOverride().Caption(wantCopy ? L"Copy here" : L"Move here");
+    args.DragUIOverride().IsCaptionVisible(true);
+    args.Handled(true);
+}
+
+void MainWindow::OnLeftListDrop(Windows::Foundation::IInspectable const&, DragEventArgs const& args) {
+    handleDropOnSide(blitter::model::Side::Left, args);
+}
+
+void MainWindow::OnRightListDrop(Windows::Foundation::IInspectable const&, DragEventArgs const& args) {
+    handleDropOnSide(blitter::model::Side::Right, args);
+}
+
+void MainWindow::handleDropOnSide(blitter::model::Side destSide, DragEventArgs const& args) {
+    const auto destFolder = workspace_.state(destSide).entriesLocation;
+    if (destFolder.empty()) return;
+
+    bool wantCopy = dragCopies_;
+    if (isKeyDown(Windows::System::VirtualKey::Control)) wantCopy = true;
+    else if (isKeyDown(Windows::System::VirtualKey::Shift)) wantCopy = false;
+
+    if (!draggedPaths_.empty()) {
+        auto sources = std::move(draggedPaths_);
+        draggedPaths_.clear();
+        if (destSide == dragSourceSide_) return;
+        enqueueTransfer(sources, destFolder, wantCopy);
+        args.Handled(true);
+        return;
+    }
+
+    if (args.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())) {
+        auto deferral = args.GetDeferral();
+        auto weakSelf = get_weak();
+        auto dispatcher = DispatcherQueue();
+        args.DataView().GetStorageItemsAsync().Completed([weakSelf, dispatcher, destFolder, wantCopy, deferral](auto const& op, auto const& status) {
+            if (status == Windows::Foundation::AsyncStatus::Completed) {
+                std::vector<std::wstring> paths;
+                for (auto const& si : op.GetResults()) {
+                    const std::wstring p = si.Path().c_str();
+                    if (!p.empty()) paths.push_back(p);
+                }
+                if (!paths.empty()) {
+                    dispatcher.TryEnqueue([weakSelf, paths = std::move(paths), destFolder, wantCopy]() {
+                        if (auto strong = weakSelf.get()) strong->enqueueTransfer(paths, destFolder, wantCopy);
+                    });
+                }
+            }
+            deferral.Complete();
+        });
+        args.Handled(true);
+    }
+}
+
+void MainWindow::OnFolderSizesClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto& st = workspace_.state(side);
+    std::vector<std::wstring> folders;
+    for (const auto& item : st.visibleEntries) {
+        if (item.isFolder() && (st.selection.empty() || st.selection.contains(item.entry.name))) {
+            folders.push_back(blitter::core::Paths::join(st.entriesLocation, item.entry.name));
+        }
+    }
+    if (folders.empty()) return;
+
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    jobQueue_.enqueue(
+        L"Calculate Folder Sizes",
+        [folders, side, weakSelf, dispatcher](const blitter::core::ProgressCallback& prog, const blitter::core::CancellationFlag& cancel) {
+            blitter::core::FileOpResult res;
+            blitter::core::FileOpProgress p{0, folders.size(), {}};
+            for (const auto& f : folders) {
+                if (cancel.isCancelled()) { res.cancelled = true; break; }
+                p.currentItem = blitter::core::Paths::fileName(f);
+                prog(p);
+                const auto bytes = blitter::core::FileOperations::calculateFolderSize(f, &cancel);
+                dispatcher.TryEnqueue([weakSelf, side, f, bytes]() {
+                    if (auto strong = weakSelf.get()) {
+                        auto& map = (side == blitter::model::Side::Left) ? strong->leftFolderSizes_ : strong->rightFolderSizes_;
+                        map[f] = bytes;
+                        if (side == blitter::model::Side::Left) strong->leftForceRefresh_ = true;
+                        else strong->rightForceRefresh_ = true;
+                        strong->render();
+                    }
+                });
+                ++p.completedItems;
+                prog(p);
+            }
+            return res;
+        });
+}
+
+void MainWindow::OnCompareFilesClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto leftSel = selectedFullPaths(side);
+    const auto rightSel = selectedFullPaths(blitter::model::opposite(side));
+    bool launched = false;
+    if (leftSel.size() == 2) launched = blitter::core::DiffTools::launchCompare(leftSel[0], leftSel[1]);
+    else if (leftSel.size() == 1 && rightSel.size() == 1) launched = blitter::core::DiffTools::launchCompare(leftSel[0], rightSel[0]);
+    else { showInfoDialog(L"Compare Files", L"Select two files on one side, or one file on each side."); return; }
+    if (!launched) showInfoDialog(L"Compare Files", L"No diff tool found (install Beyond Compare, WinMerge, or Visual Studio Code).");
+}
+
+void MainWindow::OnCompareFoldersClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (!blitter::core::DiffTools::launchCompare(
+            workspace_.state(blitter::model::Side::Left).entriesLocation,
+            workspace_.state(blitter::model::Side::Right).entriesLocation)) {
+        showInfoDialog(L"Compare Folders", L"No diff tool found (install Beyond Compare, WinMerge, or Visual Studio Code).");
+    }
+}
+
+void MainWindow::OnTrashClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto targets = selectedFullPaths(side);
+    if (targets.empty()) return;
+
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    jobQueue_.enqueue(
+        L"Move " + std::to_wstring(targets.size()) + L" item(s) to Recycle Bin",
+        [targets](const blitter::core::ProgressCallback&, const blitter::core::CancellationFlag&) {
+            return blitter::core::FileOperations::moveToRecycleBin(targets);
+        },
+        [weakSelf, dispatcher](const blitter::core::JobSnapshot&) {
+            dispatcher.TryEnqueue([weakSelf]() { if (auto strong = weakSelf.get()) strong->reloadBothSides(); });
+        });
+}
+
+void MainWindow::OnDeleteImmediatelyClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto targets = selectedFullPaths(side);
+    if (targets.empty()) return;
+
+    auto runDelete = [this, targets]() {
+        auto dispatcher = DispatcherQueue();
+        auto weakSelf = get_weak();
+        jobQueue_.enqueue(
+            L"Delete " + std::to_wstring(targets.size()) + L" item(s)",
+            [targets](const blitter::core::ProgressCallback& prog, const blitter::core::CancellationFlag& cancel) {
+                return blitter::core::FileOperations::deleteImmediately(targets, prog, &cancel);
+            },
+            [weakSelf, dispatcher](const blitter::core::JobSnapshot&) {
+                dispatcher.TryEnqueue([weakSelf]() { if (auto strong = weakSelf.get()) strong->reloadBothSides(); });
+            });
+    };
+
+    if (!workspace_.settings().files.confirmDelete) { runDelete(); return; }
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Delete Immediately"));
+    dlg.Content(box_value(hstring(L"Permanently delete " + std::to_wstring(targets.size()) + L" item(s)? This cannot be undone.")));
+    dlg.PrimaryButtonText(L"Delete");
+    dlg.CloseButtonText(L"Cancel");
+    dlg.ShowAsync().Completed([runDelete](auto const& op, auto const&) {
+        if (op.GetResults() == ContentDialogResult::Primary) runDelete();
+    });
+}
+
+void MainWindow::OnUndoClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (!undoJournal_.canUndo()) return;
+    undoJournal_.undoLast();
+    reloadBothSides();
+}
+
+void MainWindow::OnSelectAllClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    auto listView = (side == blitter::model::Side::Left) ? LeftListView() : RightListView();
+    listView.SelectAll();
+}
+
+void MainWindow::OnCopyPathClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto paths = selectedFullPaths(side);
+    if (paths.empty()) { copyTextToClipboard(workspace_.state(side).entriesLocation); return; }
+    std::wstring joined;
+    for (std::size_t i = 0; i < paths.size(); ++i) { if (i > 0) joined += L"\r\n"; joined += paths[i]; }
+    copyTextToClipboard(joined);
+}
+
+void MainWindow::OnCopyNameClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto& sel = workspace_.state(workspace_.activeSide()).selection;
+    if (sel.empty()) return;
+    std::wstring joined; bool first = true;
+    for (const auto& name : sel) { if (!first) joined += L"\r\n"; first = false; joined += name; }
+    copyTextToClipboard(joined);
+}
+
+void MainWindow::OnSelectPatternClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    TextBox patBox; patBox.PlaceholderText(L"e.g. *.cpp or IMG_*");
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Select by Pattern"));
+    dlg.Content(patBox);
+    dlg.PrimaryButtonText(L"Select");
+    dlg.CloseButtonText(L"Cancel");
+    dlg.DefaultButton(ContentDialogButton::Primary);
+
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf, patBox](auto const& op, auto const&) {
+        if (op.GetResults() != ContentDialogResult::Primary) return;
+        if (auto strong = weakSelf.get()) {
+            const auto side = strong->workspace_.activeSide();
+            auto matched = blitter::model::CompareAndSelect::matchByPattern(strong->workspace_.state(side).visibleEntries, patBox.Text().c_str());
+            strong->workspace_.setSelection(side, std::move(matched));
+        }
+    });
+}
+
+void MainWindow::OnSelectDifferencesClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    auto [leftDiff, rightDiff] = blitter::model::CompareAndSelect::selectDifferences(
+        workspace_.state(blitter::model::Side::Left), workspace_.state(blitter::model::Side::Right));
+    workspace_.setSelection(blitter::model::Side::Left, std::move(leftDiff));
+    workspace_.setSelection(blitter::model::Side::Right, std::move(rightDiff));
+}
+
+void MainWindow::OnToggleFindClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const bool show = (FindPanel().Visibility() == Visibility::Collapsed);
+    FindPanel().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+    if (show) FindNameBox().Focus(FocusState::Programmatic);
+    else if (searchCancel_) searchCancel_->cancel();
+}
+
+void MainWindow::OnRunSearchClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (searchCancel_) searchCancel_->cancel();
+    searchCancel_ = std::make_shared<blitter::core::CancellationFlag>();
+
+    const auto side = workspace_.activeSide();
+    searchRootFolder_ = workspace_.state(side).entriesLocation;
+
+    blitter::core::SearchQuery q;
+    q.rootFolder = searchRootFolder_;
+    q.namePattern = FindNameBox().Text().c_str();
+    q.contentText = FindContentBox().Text().c_str();
+    q.includeHidden = workspace_.showsHiddenFiles();
+
+    FindResultsList().Items().Clear();
+    FindStatusText().Text(L"Searching\u2026");
+
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    auto cancel = searchCancel_;
+
+    std::thread([weakSelf, dispatcher, q, cancel]() {
+        auto result = blitter::core::runSearch(q, cancel.get());
+        if (cancel->isCancelled()) return;
+        dispatcher.TryEnqueue([weakSelf, result = std::move(result)]() {
+            if (auto strong = weakSelf.get()) {
+                strong->FindResultsList().Items().Clear();
+                for (const auto& hit : result.hits) strong->FindResultsList().Items().Append(box_value(hstring(hit.relativePath)));
+                strong->FindStatusText().Text(hstring(std::to_wstring(result.hits.size()) + L" match(es)"));
+            }
+        });
+    }).detach();
+}
+
+void MainWindow::OnFindResultDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {
+    if (auto selected = FindResultsList().SelectedItem()) {
+        const std::wstring rel = unbox_value_or<hstring>(selected, L"").c_str();
+        if (rel.empty()) return;
+        const auto folder = blitter::core::Paths::parent(blitter::core::Paths::join(searchRootFolder_, rel));
+        const auto side = workspace_.activeSide();
+        const auto dest = workspace_.navigate(side, folder);
+        loadSideAsync(side, dest);
+    }
+}
+
+void MainWindow::OnShowJobsClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    std::wostringstream ss;
+    const auto snaps = jobQueue_.snapshots();
+    if (snaps.empty()) ss << L"No jobs recorded.";
+    else {
+        for (const auto& j : snaps) {
+            const wchar_t* stStr =
+                j.state == blitter::core::JobState::Running ? L"Running" :
+                j.state == blitter::core::JobState::Waiting ? L"Waiting" :
+                j.state == blitter::core::JobState::Finished ? L"Finished" :
+                j.state == blitter::core::JobState::Cancelled ? L"Cancelled" : L"Failed";
+            ss << L"#" << j.id << L" [" << stStr << L"] " << j.title << L" (" << j.completedItems << L"/" << j.totalItems << L")\n";
+        }
+    }
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Jobs"));
+    dlg.Content(box_value(hstring(ss.str())));
+    dlg.PrimaryButtonText(L"Clear Finished");
+    dlg.CloseButtonText(L"Close");
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf](auto const& op, auto const&) {
+        if (op.GetResults() == ContentDialogResult::Primary) {
+            if (auto strong = weakSelf.get()) strong->jobQueue_.clearCompleted();
+        }
+    });
+}
+
+void MainWindow::OnCancelJobsClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { jobQueue_.cancelAll(); }
+
+// ---------------------------------------------------------------------------
+// TortoiseGit-Grade Git Dialogs
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnGitLogClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { openGitLogForPath(activeGitTargetPath()); }
+void MainWindow::OnGitCommitClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { openGitCommitForPath(activeGitTargetPath()); }
+void MainWindow::OnGitSyncClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { openGitSyncForPath(activeGitTargetPath()); }
+void MainWindow::OnGitCloneClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { openGitCloneInPath(workspace_.state(workspace_.activeSide()).entriesLocation); }
+void MainWindow::OnGitCleanClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { openGitCleanForPath(activeGitTargetPath()); }
+
+void MainWindow::openGitLogForPath(const std::wstring& folder) {
+    const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
+    if (!rootOpt.has_value()) {
+        showInfoDialog(L"Git Log", folder + L"\n\nis not inside a Git working copy. Select a repository folder or use Git Clone\u2026.");
+        return;
+    }
+    const auto repoRoot = *rootOpt;
+    const auto commits = blitter::git::GitRepository::loadLog(repoRoot, {}, 150);
+
+    StackPanel panel; panel.Spacing(8); panel.MinWidth(700);
+    TextBox filterBox; filterBox.PlaceholderText(L"Filter commits by message, author, or hash...");
+    ListView commitList; commitList.Height(220);
+    TextBlock msgText; msgText.FontFamily(FontFamily(L"Consolas")); msgText.TextWrapping(TextWrapping::Wrap);
+    ListView filesList; filesList.Height(130);
+    Button diffBtn; diffBtn.Content(box_value(L"Compare Selected File in Diff Tool")); diffBtn.IsEnabled(false);
+
+    auto filteredIndices = std::make_shared<std::vector<std::size_t>>();
+    auto currentFiles = std::make_shared<std::vector<blitter::git::GitChangedFile>>();
+    auto currentHash = std::make_shared<std::wstring>();
+
+    auto populate = [commits, commitList, filteredIndices](const std::wstring& query) {
+        commitList.Items().Clear(); filteredIndices->clear();
+        const auto q = lowerStr(query);
+        for (std::size_t i = 0; i < commits.size(); ++i) {
+            const auto& c = commits[i];
+            const auto line = c.shortHash + L"  " + c.date + L"  " + c.author + L"  " + c.subject;
+            if (q.empty() || lowerStr(line).find(q) != std::wstring::npos) {
+                filteredIndices->push_back(i);
+                commitList.Items().Append(box_value(hstring(line)));
+            }
+        }
+    };
+    auto diffSelected = [repoRoot, currentHash, currentFiles, filesList]() {
+        const auto idx = filesList.SelectedIndex();
+        if (idx < 0 || static_cast<std::size_t>(idx) >= currentFiles->size()) return;
+        const auto& rel = (*currentFiles)[static_cast<std::size_t>(idx)].relativePath;
+        const auto after = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, *currentHash, rel);
+        const auto before = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, *currentHash + L"~1", rel);
+        if (before.has_value() && after.has_value()) blitter::core::DiffTools::launchCompare(*before, *after);
+    };
+
+    filterBox.TextChanged([populate, filterBox](auto&&, auto&&) { populate(filterBox.Text().c_str()); });
+    commitList.SelectionChanged([commits, commitList, filteredIndices, msgText, filesList, currentFiles, currentHash, diffBtn, repoRoot](auto&&, auto&&) {
+        const auto idx = commitList.SelectedIndex();
+        filesList.Items().Clear(); currentFiles->clear(); diffBtn.IsEnabled(false);
+        if (idx >= 0 && static_cast<std::size_t>(idx) < filteredIndices->size()) {
+            const auto& c = commits[(*filteredIndices)[static_cast<std::size_t>(idx)]];
+            *currentHash = c.hash;
+            msgText.Text(hstring(c.hash + L"  (" + c.author + L", " + c.date + L")\n" + c.subject + (c.body.empty() ? L"" : L"\n" + c.body)));
+            *currentFiles = blitter::git::GitRepository::loadCommitFiles(repoRoot, c.hash);
+            for (const auto& f : *currentFiles) filesList.Items().Append(box_value(hstring(f.statusCode + L"  " + f.relativePath)));
+        }
+    });
+    filesList.SelectionChanged([filesList, diffBtn](auto&&, auto&&) { diffBtn.IsEnabled(filesList.SelectedIndex() >= 0); });
+    filesList.DoubleTapped([diffSelected](auto&&, auto&&) { diffSelected(); });
+    diffBtn.Click([diffSelected](auto&&, auto&&) { diffSelected(); });
+    populate(L"");
+
+    panel.Children().Append(filterBox); panel.Children().Append(commitList);
+    panel.Children().Append(msgText); panel.Children().Append(filesList); panel.Children().Append(diffBtn);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(hstring(L"Git Log \u2014 " + repoRoot)));
+    dlg.Content(panel);
+    dlg.CloseButtonText(L"Close");
+    dlg.ShowAsync();
+}
+
+void MainWindow::openGitCommitForPath(const std::wstring& folder) {
+    const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
+    if (!rootOpt.has_value()) { showInfoDialog(L"Git Commit", folder + L"\n\nis not inside a Git working copy."); return; }
+    const auto repoRoot = *rootOpt;
+    const auto changes = blitter::git::GitRepository::loadWorkingChanges(repoRoot);
+    if (changes.empty()) { showInfoDialog(L"Git Commit", L"Working tree is clean \u2014 no modified or untracked files in:\n" + repoRoot); return; }
+
+    StackPanel panel; panel.Spacing(8); panel.MinWidth(600);
+    TextBox msgBox; msgBox.Header(box_value(L"Commit message")); msgBox.AcceptsReturn(true); msgBox.Height(84);
+    panel.Children().Append(msgBox);
+
+    auto checkboxes = std::make_shared<std::vector<std::pair<std::wstring, CheckBox>>>();
+    StackPanel optRow; optRow.Orientation(Orientation::Horizontal); optRow.Spacing(8);
+    Button allBtn; allBtn.Content(box_value(L"Check All")); allBtn.Click([checkboxes](auto&&, auto&&) { for (auto& [p, cb] : *checkboxes) cb.IsChecked(true); });
+    Button noneBtn; noneBtn.Content(box_value(L"Uncheck All")); noneBtn.Click([checkboxes](auto&&, auto&&) { for (auto& [p, cb] : *checkboxes) cb.IsChecked(false); });
+    CheckBox amendCheck; amendCheck.Content(box_value(L"Amend last commit"));
+    optRow.Children().Append(allBtn); optRow.Children().Append(noneBtn); optRow.Children().Append(amendCheck);
+    panel.Children().Append(optRow);
+
+    StackPanel filesPanel;
+    for (const auto& ch : changes) {
+        StackPanel row; row.Orientation(Orientation::Horizontal); row.Spacing(8);
+        CheckBox cb; cb.Content(box_value(hstring(ch.statusCode + L"  " + ch.relativePath))); cb.IsChecked(ch.checked);
+        Button diffItemBtn; diffItemBtn.Content(box_value(L"Diff"));
+        diffItemBtn.Click([repoRoot, rel = ch.relativePath](auto&&, auto&&) {
+            const auto headFile = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, L"HEAD", rel);
+            if (headFile.has_value()) blitter::core::DiffTools::launchCompare(*headFile, blitter::core::Paths::join(repoRoot, rel));
+        });
+        checkboxes->emplace_back(ch.relativePath, cb);
+        row.Children().Append(cb); row.Children().Append(diffItemBtn);
+        filesPanel.Children().Append(row);
+    }
+    ScrollViewer scroll; scroll.MaxHeight(240); scroll.Content(filesPanel);
+    panel.Children().Append(scroll);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(hstring(L"Git Commit \u2014 " + repoRoot)));
+    dlg.Content(panel);
+    dlg.PrimaryButtonText(L"Commit");
+    dlg.SecondaryButtonText(L"Commit & Push");
+    dlg.CloseButtonText(L"Cancel");
+
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf, repoRoot, msgBox, amendCheck, checkboxes](auto const& op, auto const&) {
+        const auto res = op.GetResults();
+        if (res != ContentDialogResult::Primary && res != ContentDialogResult::Secondary) return;
+        const bool pushAfter = (res == ContentDialogResult::Secondary);
+        const bool amend = amendCheck.IsChecked().Value();
+        std::vector<std::wstring> selected;
+        for (const auto& [path, cb] : *checkboxes) { if (cb.IsChecked().Value()) selected.push_back(path); }
+        const std::wstring message = msgBox.Text().c_str();
+        if (message.empty() || (selected.empty() && !amend)) return;
+
+        const auto gitRes = blitter::git::GitRepository::commitSelected(repoRoot, selected, message, pushAfter, amend);
+        if (auto strong = weakSelf.get()) {
+            strong->reloadBothSides();
+            if (!gitRes.ok()) strong->showInfoDialog(L"Git Commit Failed", utf8ToWide(gitRes.stderrUtf8 + "\n" + gitRes.stdoutUtf8));
+        }
+    });
+}
+
+void MainWindow::openGitSyncForPath(const std::wstring& folder) {
+    const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
+    if (!rootOpt.has_value()) { showInfoDialog(L"Git Sync", folder + L"\n\nis not inside a Git working copy."); return; }
+    const auto details = blitter::git::GitRepository::loadSyncDetails(*rootOpt);
+
+    StackPanel panel; panel.Spacing(10); panel.MinWidth(680);
+
+    Border headerCard;
+    headerCard.Padding(ThicknessHelper::FromUniformLength(10));
+    headerCard.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
+    headerCard.BorderThickness(ThicknessHelper::FromUniformLength(1));
+    headerCard.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+
+    TextBlock info; info.TextWrapping(TextWrapping::Wrap); info.FontFamily(FontFamily(L"Consolas"));
+    info.Text(hstring(
+        L"Repository: " + details.repoRoot +
+        L"\nBranch:     " + details.branch +
+        L"\nUpstream:   " + (details.upstream.empty() ? L"(none)" : details.upstream) +
+        L"\nRemote:     " + (details.remoteUrl.empty() ? L"(none)" : details.remoteUrl) +
+        L"\nStatus:     \u2191 " + std::to_wstring(details.ahead) + L" outgoing (ahead)   \u2193 " + std::to_wstring(details.behind) + L" incoming (behind)" +
+        (details.rebaseInProgress ? L"   [REBASE IN PROGRESS]" : L"")));
+    headerCard.Child(info);
+    panel.Children().Append(headerCard);
+
+    StackPanel buttons; buttons.Orientation(Orientation::Horizontal); buttons.Spacing(6);
+
+    Grid previewGrid; previewGrid.ColumnSpacing(10);
+    ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition c2; c2.Width(GridLength{1, GridUnitType::Star});
+    previewGrid.ColumnDefinitions().Append(c1); previewGrid.ColumnDefinitions().Append(c2);
+
+    StackPanel outBox;
+    TextBlock outTitle; outTitle.Text(hstring(L"Outgoing Commits (\u2191" + std::to_wstring(details.outgoingCommits.size()) + L")")); outTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    ListView outList; outList.Height(110);
+    for (const auto& line : details.outgoingCommits) outList.Items().Append(box_value(hstring(line)));
+    if (details.outgoingCommits.empty()) outList.Items().Append(box_value(L"(none)"));
+    outBox.Children().Append(outTitle); outBox.Children().Append(outList); Grid::SetColumn(outBox, 0);
+
+    StackPanel inBox;
+    TextBlock inTitle; inTitle.Text(hstring(L"Incoming Commits (\u2193" + std::to_wstring(details.incomingCommits.size()) + L")")); inTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    ListView inList; inList.Height(110);
+    for (const auto& line : details.incomingCommits) inList.Items().Append(box_value(hstring(line)));
+    if (details.incomingCommits.empty()) inList.Items().Append(box_value(L"(none)"));
+    inBox.Children().Append(inTitle); inBox.Children().Append(inList); Grid::SetColumn(inBox, 1);
+
+    previewGrid.Children().Append(outBox); previewGrid.Children().Append(inBox);
+
+    TextBox consoleBox; consoleBox.Header(box_value(L"Git Output")); consoleBox.IsReadOnly(true);
+    consoleBox.AcceptsReturn(true); consoleBox.TextWrapping(TextWrapping::Wrap);
+    consoleBox.FontFamily(FontFamily(L"Consolas")); consoleBox.Height(130);
+
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    auto runAction = [repoRoot = details.repoRoot, consoleBox, info, outList, inList, outTitle, inTitle, dispatcher, weakSelf](blitter::git::GitSyncAction act, const wchar_t* label) {
+        consoleBox.Text(hstring(std::wstring(L"> git ") + label + L"\u2026\n"));
+        std::thread([repoRoot, act, label, consoleBox, info, outList, inList, outTitle, inTitle, dispatcher, weakSelf]() {
+            const auto res = blitter::git::GitRepository::runSync(repoRoot, act);
+            const auto updated = blitter::git::GitRepository::loadSyncDetails(repoRoot);
+            const auto text = utf8ToWide(res.stdoutUtf8 + (res.stderrUtf8.empty() ? "" : "\n" + res.stderrUtf8));
+            dispatcher.TryEnqueue([label, consoleBox, info, outList, inList, outTitle, inTitle, text, ok = res.ok(), updated, weakSelf]() {
+                consoleBox.Text(hstring(std::wstring(L"> ") + label + (ok ? L" [OK]\n" : L" [FAILED]\n") + text));
+                info.Text(hstring(
+                    L"Repository: " + updated.repoRoot +
+                    L"\nBranch:     " + updated.branch +
+                    L"\nUpstream:   " + (updated.upstream.empty() ? L"(none)" : updated.upstream) +
+                    L"\nRemote:     " + (updated.remoteUrl.empty() ? L"(none)" : updated.remoteUrl) +
+                    L"\nStatus:     \u2191 " + std::to_wstring(updated.ahead) + L" outgoing (ahead)   \u2193 " + std::to_wstring(updated.behind) + L" incoming (behind)" +
+                    (updated.rebaseInProgress ? L"   [REBASE IN PROGRESS]" : L"")));
+                outTitle.Text(hstring(L"Outgoing Commits (\u2191" + std::to_wstring(updated.outgoingCommits.size()) + L")"));
+                outList.Items().Clear();
+                for (const auto& l : updated.outgoingCommits) outList.Items().Append(box_value(hstring(l)));
+                if (updated.outgoingCommits.empty()) outList.Items().Append(box_value(L"(none)"));
+                inTitle.Text(hstring(L"Incoming Commits (\u2193" + std::to_wstring(updated.incomingCommits.size()) + L")"));
+                inList.Items().Clear();
+                for (const auto& l : updated.incomingCommits) inList.Items().Append(box_value(hstring(l)));
+                if (updated.incomingCommits.empty()) inList.Items().Append(box_value(L"(none)"));
+                if (auto strong = weakSelf.get()) strong->reloadBothSides();
+            });
+        }).detach();
+    };
+
+    Button fetchBtn; fetchBtn.Content(box_value(L"Fetch")); fetchBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::Fetch, L"fetch --prune"); });
+    Button pullRebaseBtn; pullRebaseBtn.Content(box_value(L"Pull (rebase)")); pullRebaseBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::PullRebase, L"pull --rebase"); });
+    Button pullMergeBtn; pullMergeBtn.Content(box_value(L"Pull (merge)")); pullMergeBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::PullMerge, L"pull"); });
+    Button fetchRebaseBtn; fetchRebaseBtn.Content(box_value(L"Fetch & Rebase")); fetchRebaseBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::FetchAndRebase, L"fetch + rebase"); });
+    Button pushBtn; pushBtn.Content(box_value(L"Push")); pushBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::Push, L"push"); });
+    Button termBtn; termBtn.Content(box_value(L"Terminal"));
+    termBtn.Click([repoRoot = details.repoRoot](auto&&, auto&&) {
+        const auto a = L"-d \"" + repoRoot + L"\"";
+        ShellExecuteW(nullptr, L"open", L"wt.exe", a.c_str(), repoRoot.c_str(), SW_SHOWNORMAL);
+    });
+
+    buttons.Children().Append(fetchBtn); buttons.Children().Append(pullRebaseBtn); buttons.Children().Append(pullMergeBtn);
+    buttons.Children().Append(fetchRebaseBtn); buttons.Children().Append(pushBtn); buttons.Children().Append(termBtn);
+    if (details.rebaseInProgress) {
+        Button abortBtn; abortBtn.Content(box_value(L"Abort Rebase"));
+        abortBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::AbortRebase, L"rebase --abort"); });
+        buttons.Children().Append(abortBtn);
+    }
+
+    panel.Children().Append(buttons); panel.Children().Append(previewGrid); panel.Children().Append(consoleBox);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Git Sync"));
+    dlg.Content(panel);
+    dlg.CloseButtonText(L"Close");
+    dlg.ShowAsync();
+}
+
+void MainWindow::openGitCloneInPath(const std::wstring& parentDir) {
+    StackPanel panel; panel.Spacing(8); panel.MinWidth(480);
+    TextBox urlBox; urlBox.Header(box_value(L"Repository URL or local path"));
+    TextBox nameBox; nameBox.Header(box_value(L"Folder name"));
+    urlBox.TextChanged([urlBox, nameBox](auto&&, auto&&) { nameBox.Text(hstring(blitter::git::GitRepository::deriveFolderName(urlBox.Text().c_str()))); });
+    panel.Children().Append(urlBox); panel.Children().Append(nameBox);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(hstring(L"Git Clone into " + parentDir)));
+    dlg.Content(panel);
+    dlg.PrimaryButtonText(L"Clone");
+    dlg.CloseButtonText(L"Cancel");
+
+    auto weakSelf = get_weak();
+    auto dispatcher = DispatcherQueue();
+    dlg.ShowAsync().Completed([weakSelf, dispatcher, parentDir, urlBox, nameBox](auto const& op, auto const&) {
+        if (op.GetResults() != ContentDialogResult::Primary) return;
+        const std::wstring url = urlBox.Text().c_str();
+        const std::wstring name = nameBox.Text().c_str();
+        if (url.empty()) return;
+        if (auto strong = weakSelf.get()) {
+            strong->jobQueue_.enqueue(
+                L"Git Clone " + name,
+                [url, parentDir, name](const blitter::core::ProgressCallback&, const blitter::core::CancellationFlag& cancel) {
+                    const auto res = blitter::git::GitRepository::cloneRepository(url, parentDir, name, &cancel);
+                    blitter::core::FileOpResult out; out.cancelled = res.cancelled;
+                    if (!res.ok() && !res.cancelled) out.errors.push_back({url, utf8ToWide(res.stderrUtf8)});
+                    return out;
+                },
+                [weakSelf, dispatcher](const blitter::core::JobSnapshot&) {
+                    dispatcher.TryEnqueue([weakSelf]() { if (auto strong = weakSelf.get()) strong->reloadBothSides(); });
+                });
+        }
+    });
+}
+
+void MainWindow::openGitCleanForPath(const std::wstring& folder) {
+    const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
+    if (!rootOpt.has_value()) { showInfoDialog(L"Git Clean", folder + L"\n\nis not inside a Git working copy."); return; }
+    const auto repoRoot = *rootOpt;
+
+    StackPanel panel; panel.Spacing(8); panel.MinWidth(520);
+    CheckBox dirsCheck; dirsCheck.Content(box_value(L"Untracked folders too (-d)")); dirsCheck.IsChecked(true);
+    CheckBox ignoredCheck; ignoredCheck.Content(box_value(L"Ignored files too (-x)")); ignoredCheck.IsChecked(false);
+    TextBlock listText; listText.FontFamily(FontFamily(L"Consolas")); listText.TextWrapping(TextWrapping::Wrap);
+
+    auto itemsPtr = std::make_shared<std::vector<std::wstring>>();
+    auto refreshPreview = [repoRoot, folder, dirsCheck, ignoredCheck, listText, itemsPtr]() {
+        *itemsPtr = blitter::git::GitRepository::previewClean(repoRoot, folder, dirsCheck.IsChecked().Value(), ignoredCheck.IsChecked().Value());
+        std::wostringstream ss;
+        ss << itemsPtr->size() << L" item(s) would be removed:\n";
+        for (std::size_t i = 0; i < std::min<std::size_t>(itemsPtr->size(), 15); ++i) ss << L"  " << (*itemsPtr)[i] << L"\n";
+        listText.Text(hstring(ss.str()));
+    };
+    dirsCheck.Click([refreshPreview](auto&&, auto&&) { refreshPreview(); });
+    ignoredCheck.Click([refreshPreview](auto&&, auto&&) { refreshPreview(); });
+    refreshPreview();
+
+    panel.Children().Append(dirsCheck); panel.Children().Append(ignoredCheck); panel.Children().Append(listText);
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Git Clean"));
+    dlg.Content(panel);
+    dlg.PrimaryButtonText(L"Move to Recycle Bin");
+    dlg.SecondaryButtonText(L"Delete for Good");
+    dlg.CloseButtonText(L"Cancel");
+
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf, itemsPtr](auto const& op, auto const&) {
+        const auto res = op.GetResults();
+        if (res != ContentDialogResult::Primary && res != ContentDialogResult::Secondary) return;
+        blitter::git::GitRepository::executeClean(*itemsPtr, res == ContentDialogResult::Primary);
+        if (auto strong = weakSelf.get()) strong->reloadBothSides();
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Multiple Windows, Eject, External Tools, Settings Reload & Automation Server
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnNewWindowClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    saveWindowState();
+    App::OpenNewWindow();
+}
+
+void MainWindow::OnEjectClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto folder = workspace_.state(workspace_.activeSide()).entriesLocation;
+    std::wstring err;
+    if (blitter::core::ejectVolume(folder, err)) {
+        const auto home = blitter::core::Paths::userHomeDir();
+        const auto side = workspace_.activeSide();
+        const auto dest = workspace_.navigate(side, home);
+        loadSideAsync(side, dest);
+        populateTreeRoots(LeftTreeView());
+        populateTreeRoots(RightTreeView());
+        showInfoDialog(L"Eject Volume", L"Volume safely ejected.");
+    } else {
+        showInfoDialog(L"Eject Volume", err);
+    }
+}
+
+void MainWindow::OnToggleDragCopiesClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    dragCopies_ = !dragCopies_;
+    DragCopiesMenuItem().IsChecked(dragCopies_);
+}
+
+void MainWindow::rebuildToolsMenu() {
+    auto menu = ToolsMenu();
+    if (!menu) return;
+    menu.Items().Clear();
+
+    menu.Items().Append(makeFlyoutItem(L"Open in Windows Terminal", L"\uE756", [this]() { OnOpenTerminalClick(nullptr, nullptr); }));
+    menu.Items().Append(makeFlyoutItem(L"Open in VS Code", L"\uE943", [this]() { OnOpenCodeClick(nullptr, nullptr); }));
+
+    const auto& tools = workspace_.settings().tools;
+    if (!tools.empty()) {
+        menu.Items().Append(MenuFlyoutSeparator{});
+        for (const auto& tool : tools) {
+            menu.Items().Append(makeFlyoutItem(tool.title.c_str(), L"\uE756", [this, tool]() { runExternalTool(tool); }));
+        }
+    }
+
+    menu.Items().Append(MenuFlyoutSeparator{});
+    auto settingsItem = makeFlyoutItem(L"Settings\u2026", L"\uE713", [this]() { OnSettingsClick(nullptr, nullptr); });
+    settingsItem.KeyboardAcceleratorTextOverride(L"Ctrl+,");
+    menu.Items().Append(settingsItem);
+    menu.Items().Append(makeFlyoutItem(L"Open settings.toml", L"\uE8A5", [this]() { OnOpenSettingsFileClick(nullptr, nullptr); }));
+}
+
+void MainWindow::startSettingsWatcher() {
+    const auto settingsDir = blitter::core::Paths::parent(blitter::core::Paths::defaultSettingsPath());
+    std::error_code ec;
+    std::filesystem::create_directories(settingsDir, ec);
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    settingsWatcher_.watch(settingsDir, [weakSelf, dispatcher](const std::wstring&) {
+        dispatcher.TryEnqueue([weakSelf]() {
+            if (auto strong = weakSelf.get()) {
+                auto loaded = blitter::model::Settings::loadFromFile(blitter::core::Paths::defaultSettingsPath());
+                strong->dragCopies_ = (lowerStr(loaded.files.dragDrop) == L"copy");
+                strong->DragCopiesMenuItem().IsChecked(strong->dragCopies_);
+                strong->workspace_.setSettings(std::move(loaded));
+                strong->rebuildToolsMenu();
+                strong->applyTheme();
+            }
+        });
+    });
+}
+
+void MainWindow::runExternalTool(const blitter::model::ExternalToolConfig& tool) {
+    const auto side = workspace_.activeSide();
+    const auto folder = workspace_.state(side).entriesLocation;
+    const auto sel = selectedFullPaths(side);
+
+    if (!tool.app.empty()) {
+        std::wstring args;
+        if (tool.on == L"folder" || sel.empty()) {
+            args = L"\"" + folder + L"\"";
+        } else {
+            for (const auto& p : sel) {
+                if (!args.empty()) args += L" ";
+                args += L"\"" + p + L"\"";
+            }
+        }
+        ShellExecuteW(nullptr, L"open", tool.app.c_str(), args.c_str(), folder.c_str(), SW_SHOWNORMAL);
+        return;
+    }
+
+    if (!tool.command.empty()) {
+        const auto exe = tool.command.front();
+        std::wstring args;
+        for (std::size_t i = 1; i < tool.command.size(); ++i) {
+            std::wstring tok = tool.command[i];
+            if (tok == L"{folder}") {
+                tok = L"\"" + folder + L"\"";
+            } else if (tok == L"{paths}") {
+                tok.clear();
+                const auto& list = sel.empty() ? std::vector<std::wstring>{folder} : sel;
+                for (const auto& p : list) {
+                    if (!tok.empty()) tok += L" ";
+                    tok += L"\"" + p + L"\"";
+                }
+            }
+            if (!args.empty()) args += L" ";
+            args += tok;
+        }
+        ShellExecuteW(nullptr, L"open", exe.c_str(), args.c_str(), folder.c_str(), SW_SHOWNORMAL);
+    }
+}
+
+void MainWindow::OnOpenTerminalClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto folder = workspace_.state(workspace_.activeSide()).entriesLocation;
+    const auto args = L"-d \"" + folder + L"\"";
+    const auto rc = reinterpret_cast<std::intptr_t>(ShellExecuteW(nullptr, L"open", L"wt.exe", args.c_str(), folder.c_str(), SW_SHOWNORMAL));
+    if (rc <= 32) ShellExecuteW(nullptr, L"open", L"pwsh.exe", nullptr, folder.c_str(), SW_SHOWNORMAL);
+}
+
+void MainWindow::OnOpenCodeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto sel = selectedFullPaths(side);
+    const auto target = sel.empty() ? workspace_.state(side).entriesLocation : sel.front();
+    const auto args = L"\"" + target + L"\"";
+    ShellExecuteW(nullptr, L"open", L"code.cmd", args.c_str(), workspace_.state(side).entriesLocation.c_str(), SW_HIDE);
+}
+
+void MainWindow::OnOpenSettingsFileClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto path = blitter::core::Paths::defaultSettingsPath();
+    std::filesystem::create_directories(blitter::core::Paths::parent(path));
+    if (!std::filesystem::exists(path)) {
+        std::ofstream out(path);
+        out << "# Blitter settings\n[files]\ngit_colors = true\ndrag_drop = \"move\"\n\n[theme]\nlight = \"system\"\ndark = \"system\"\n";
+    }
+    ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void MainWindow::startAutomationServer() {
+    automationServer_.start([this](const std::string& line) { return handleAutomationRequest(line); });
+}
+
+bool MainWindow::askAutomationAllow(const std::wstring& title, const std::wstring& details) {
+    bool allowed = false;
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    dispatcher.TryEnqueue([weakSelf, title, details, &allowed, done]() {
+        if (auto strong = weakSelf.get()) {
+            ContentDialog dlg;
+            dlg.XamlRoot(strong->RootGrid().XamlRoot());
+            dlg.Title(box_value(hstring(L"Automation Request: " + title)));
+            dlg.Content(box_value(hstring(details + L"\n\nAllow this external automation command to modify files?")));
+            dlg.PrimaryButtonText(L"Allow");
+            dlg.CloseButtonText(L"Deny");
+            dlg.DefaultButton(ContentDialogButton::Close);
+            dlg.ShowAsync().Completed([&allowed, done](auto const& op, auto const& status) {
+                allowed = (status == Windows::Foundation::AsyncStatus::Completed && op.GetResults() == ContentDialogResult::Primary);
+                SetEvent(done);
+            });
+        } else {
+            SetEvent(done);
+        }
+    });
+    WaitForSingleObject(done, 60000);
+    CloseHandle(done);
+    return allowed;
+}
+
+std::string MainWindow::handleAutomationRequest(const std::string& requestLine) {
+    const auto method = extractJsonStringField(requestLine, "method");
+    if (method == "hello") {
+        return R"({"jsonrpc":"2.0","id":1,"result":{"app":"Blitter","protocol":1,"platform":"windows","version":")" BLITTER_VERSION_STR R"("}})";
+    }
+
+    auto dispatcher = DispatcherQueue();
+    if (method == "state") {
+        std::string resultJson;
+        HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        dispatcher.TryEnqueue([this, &resultJson, done]() {
+            const std::string active = (workspace_.activeSide() == blitter::model::Side::Left) ? "left" : "right";
+            const auto& l = workspace_.state(blitter::model::Side::Left);
+            const auto& r = workspace_.state(blitter::model::Side::Right);
+            std::ostringstream ss;
+            ss << R"({"jsonrpc":"2.0","id":1,"result":{"activeSide":")" << active
+               << R"(","showsHiddenFiles":)" << (workspace_.showsHiddenFiles() ? "true" : "false")
+               << R"(,"sides":{"left":{"location":")" << jsonEscape(wideToUtf8(l.location))
+               << R"(","items":)" << l.visibleEntries.size()
+               << R"(,"selected":)" << l.selection.size()
+               << R"(},"right":{"location":")" << jsonEscape(wideToUtf8(r.location))
+               << R"(","items":)" << r.visibleEntries.size()
+               << R"(,"selected":)" << r.selection.size() << R"(}}}})";
+            resultJson = ss.str();
+            SetEvent(done);
+        });
+        WaitForSingleObject(done, 3000);
+        CloseHandle(done);
+        return resultJson;
+    }
+
+    if (method == "listing") {
+        const auto sideStr = extractJsonStringField(requestLine, "side");
+        std::string resultJson;
+        HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        dispatcher.TryEnqueue([this, sideStr, &resultJson, done]() {
+            auto side = workspace_.activeSide();
+            if (sideStr == "left") side = blitter::model::Side::Left;
+            else if (sideStr == "right") side = blitter::model::Side::Right;
+            const auto& st = workspace_.state(side);
+            std::ostringstream ss;
+            ss << R"({"jsonrpc":"2.0","id":1,"result":{"location":")" << jsonEscape(wideToUtf8(st.entriesLocation)) << R"(","entries":[)";
+            for (std::size_t i = 0; i < st.visibleEntries.size(); ++i) {
+                const auto& e = st.visibleEntries[i].entry;
+                if (i > 0) ss << ",";
+                ss << R"({"name":")" << jsonEscape(wideToUtf8(e.name))
+                   << R"(","isFolder":)" << (e.kind == blitter::core::EntryKind::Directory ? "true" : "false")
+                   << R"(,"size":)" << e.size
+                   << R"(,"selected":)" << (st.selection.contains(e.name) ? "true" : "false") << "}";
+            }
+            ss << "]}}";
+            resultJson = ss.str();
+            SetEvent(done);
+        });
+        WaitForSingleObject(done, 3000);
+        CloseHandle(done);
+        return resultJson;
+    }
+
+    if (method == "actions") {
+        return R"({"jsonrpc":"2.0","id":1,"result":{"actions":["toggle-hidden-files","refresh","switch-side","select-differences","copy-to-other-side","move-to-other-side","move-to-trash","undo"]}})";
+    }
+
+    if (method == "navigate") {
+        const auto sideStr = extractJsonStringField(requestLine, "side");
+        const auto pathStr = extractJsonStringField(requestLine, "path");
+        dispatcher.TryEnqueue([this, sideStr, pathStr]() {
+            auto side = workspace_.activeSide();
+            if (sideStr == "left") side = blitter::model::Side::Left;
+            else if (sideStr == "right") side = blitter::model::Side::Right;
+            const auto dest = workspace_.navigate(side, utf8ToWide(pathStr));
+            loadSideAsync(side, dest);
+        });
+        return R"({"jsonrpc":"2.0","id":1,"result":{"ok":true}})";
+    }
+
+    if (method == "activate") {
+        const auto sideStr = extractJsonStringField(requestLine, "side");
+        dispatcher.TryEnqueue([this, sideStr]() {
+            if (sideStr == "left") workspace_.activate(blitter::model::Side::Left);
+            else if (sideStr == "right") workspace_.activate(blitter::model::Side::Right);
+        });
+        return R"({"jsonrpc":"2.0","id":1,"result":{"activeSide":")" + jsonEscape(sideStr) + R"("}})";
+    }
+
+    if (method == "select") {
+        const auto sideStr = extractJsonStringField(requestLine, "side");
+        const auto nameStr = extractJsonStringField(requestLine, "name");
+        dispatcher.TryEnqueue([this, sideStr, nameStr]() {
+            auto side = workspace_.activeSide();
+            if (sideStr == "left") side = blitter::model::Side::Left;
+            else if (sideStr == "right") side = blitter::model::Side::Right;
+            if (nameStr.empty()) workspace_.setSelection(side, {});
+            else workspace_.setSelection(side, {utf8ToWide(nameStr)});
+        });
+        return R"({"jsonrpc":"2.0","id":1,"result":{"ok":true}})";
+    }
+
+    if (method == "preview" || method == "run") {
+        const auto actionId = extractJsonStringField(requestLine, "action");
+        const bool isMutating = (actionId == "copy-to-other-side" || actionId == "move-to-other-side" ||
+                                 actionId == "move-to-trash" || actionId == "undo");
+        if (method == "preview") {
+            return R"({"jsonrpc":"2.0","id":1,"result":{"action":")" + jsonEscape(actionId) +
+                   R"(","mutating":)" + (isMutating ? "true" : "false") + R"(,"requiresConfirmation":)" + (isMutating ? "true" : "false") + "}}";
+        }
+        if (isMutating) {
+            if (!askAutomationAllow(utf8ToWide(actionId), L"Action: " + utf8ToWide(actionId))) {
+                return R"({"jsonrpc":"2.0","id":1,"error":{"code":3,"message":"User denied automation request"}})";
+            }
+        }
+        dispatcher.TryEnqueue([this, actionId]() {
+            if (actionId == "toggle-hidden-files") workspace_.toggleHiddenFiles();
+            else if (actionId == "refresh") reloadBothSides();
+            else if (actionId == "switch-side") workspace_.toggleActiveSide();
+            else if (actionId == "select-differences") OnSelectDifferencesClick(nullptr, nullptr);
+            else if (actionId == "copy-to-other-side") OnCopyToOtherSideClick(nullptr, nullptr);
+            else if (actionId == "move-to-other-side") OnMoveToOtherSideClick(nullptr, nullptr);
+            else if (actionId == "move-to-trash") OnTrashClick(nullptr, nullptr);
+            else if (actionId == "undo") OnUndoClick(nullptr, nullptr);
+        });
+        return R"({"jsonrpc":"2.0","id":1,"result":{"ok":true,"action":")" + jsonEscape(actionId) + R"("}})";
+    }
+
+    return R"({"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}})";
+}
+
+// ---------------------------------------------------------------------------
+// Standard Navigation, Keyboard, & Side Handlers
+// ---------------------------------------------------------------------------
+
+void MainWindow::OnToggleHiddenClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.toggleHiddenFiles(); }
+void MainWindow::OnRefreshClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { reloadBothSides(); }
+void MainWindow::OnSwitchSideClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.toggleActiveSide(); }
+
+void MainWindow::OnRevealInExplorerClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    const auto& st = workspace_.state(side);
+    const auto target = st.selection.empty() ? st.entriesLocation : blitter::core::Paths::join(st.entriesLocation, *st.selection.begin());
+    const auto args = L"/select,\"" + target + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+void MainWindow::OnActiveBackClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    if (auto dest = workspace_.goBack(side)) loadSideAsync(side, *dest);
+}
+void MainWindow::OnActiveForwardClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    if (auto dest = workspace_.goForward(side)) loadSideAsync(side, *dest);
+}
+void MainWindow::OnActiveUpClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    if (auto dest = workspace_.goUp(side)) loadSideAsync(side, *dest);
+}
+void MainWindow::OnOpenRecentClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    auto box = (workspace_.activeSide() == blitter::model::Side::Left) ? LeftPathBox() : RightPathBox();
+    box.Focus(FocusState::Programmatic);
+    box.IsDropDownOpen(true);
+}
+
+void MainWindow::OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, KeyRoutedEventArgs const& e) {
+    if (editingVm_) return; // Let inline rename TextBox handle keys
+
+    const bool ctrl = isKeyDown(Windows::System::VirtualKey::Control);
+    const bool alt = isKeyDown(Windows::System::VirtualKey::Menu);
+    const bool shift = isKeyDown(Windows::System::VirtualKey::Shift);
+    const auto side = workspace_.activeSide();
+    const bool inTextInput = isTextInputFocused(RootGrid().XamlRoot());
+
+    if (!inTextInput && workspace_.state(side).quickFilter.has_value()) {
+        const auto& qf = *workspace_.state(side).quickFilter;
+        if (e.Key() == Windows::System::VirtualKey::Escape) {
+            workspace_.clearQuickFilter(side); e.Handled(true); return;
+        }
+        if (e.Key() == Windows::System::VirtualKey::Back) {
+            if (qf.pattern.empty()) {
+                workspace_.clearQuickFilter(side);
+            } else {
+                auto next = qf.pattern;
+                next.pop_back();
+                workspace_.setQuickFilter(side, next, qf.filterMode);
+            }
+            e.Handled(true); return;
+        }
+        if (!qf.filterMode && e.Key() == Windows::System::VirtualKey::Down) {
+            jumpQuickFilterMatch(side, true); e.Handled(true); return;
+        }
+        if (!qf.filterMode && e.Key() == Windows::System::VirtualKey::Up) {
+            jumpQuickFilterMatch(side, false); e.Handled(true); return;
+        }
+    }
+
+    if (e.Key() == Windows::System::VirtualKey::Tab && !ctrl && !alt && !inTextInput) {
+        workspace_.toggleActiveSide(); e.Handled(true);
+    } else if (e.Key() == Windows::System::VirtualKey::Enter && !ctrl && !alt && !inTextInput) {
+        openSelectedOnSide(side); e.Handled(true);
+    } else if (e.Key() == Windows::System::VirtualKey::F2 && !ctrl && !alt) {
+        if (shift) OnBatchRenameClick(nullptr, nullptr); else OnRenameClick(nullptr, nullptr);
+        e.Handled(true);
+    } else if (e.Key() == Windows::System::VirtualKey::F5 && !ctrl && !alt) {
+        OnCopyToOtherSideClick(nullptr, nullptr); e.Handled(true);
+    } else if (e.Key() == Windows::System::VirtualKey::F6 && !ctrl && !alt) {
+        OnMoveToOtherSideClick(nullptr, nullptr); e.Handled(true);
+    } else if (e.Key() == Windows::System::VirtualKey::Delete && !ctrl && !alt && !inTextInput) {
+        if (shift) OnDeleteImmediatelyClick(nullptr, nullptr); else OnTrashClick(nullptr, nullptr);
+        e.Handled(true);
+    } else if (ctrl && shift && e.Key() == Windows::System::VirtualKey::N) {
+        OnNewFolderClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && !shift && e.Key() == Windows::System::VirtualKey::N) {
+        OnNewWindowClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && shift && e.Key() == Windows::System::VirtualKey::M) {
+        OnToggleDragCopiesClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && e.Key() == Windows::System::VirtualKey::E) {
+        OnEjectClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && e.Key() == Windows::System::VirtualKey::A && !inTextInput) {
+        OnSelectAllClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && e.Key() == Windows::System::VirtualKey::Z && !inTextInput) {
+        OnUndoClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && e.Key() == Windows::System::VirtualKey::F) {
+        OnToggleFindClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && e.Key() == Windows::System::VirtualKey::H) {
+        workspace_.toggleHiddenFiles(); e.Handled(true);
+    } else if (ctrl && e.Key() == Windows::System::VirtualKey::R) {
+        reloadBothSides(); e.Handled(true);
+    } else if (ctrl && e.Key() == Windows::System::VirtualKey::Y) {
+        OnOpenRecentClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && e.Key() == static_cast<Windows::System::VirtualKey>(188)) {
+        OnSettingsClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && (e.Key() == Windows::System::VirtualKey::Add || e.Key() == static_cast<Windows::System::VirtualKey>(187))) {
+        adjustFontSize(1.0); e.Handled(true);
+    } else if (ctrl && (e.Key() == Windows::System::VirtualKey::Subtract || e.Key() == static_cast<Windows::System::VirtualKey>(189))) {
+        adjustFontSize(-1.0); e.Handled(true);
+    } else if (ctrl && (e.Key() == Windows::System::VirtualKey::Number0 || e.Key() == Windows::System::VirtualKey::NumberPad0)) {
+        setFontSize(13.0); e.Handled(true);
+    } else if (alt && e.Key() == Windows::System::VirtualKey::Left) {
+        if (auto dest = workspace_.goBack(side)) loadSideAsync(side, *dest); e.Handled(true);
+    } else if (alt && e.Key() == Windows::System::VirtualKey::Right) {
+        if (auto dest = workspace_.goForward(side)) loadSideAsync(side, *dest); e.Handled(true);
+    } else if (alt && e.Key() == Windows::System::VirtualKey::Up) {
+        if (auto dest = workspace_.goUp(side)) loadSideAsync(side, *dest); e.Handled(true);
+    }
+}
+
+void MainWindow::OnLeftPanePointerPressed(Windows::Foundation::IInspectable const&, PointerRoutedEventArgs const&) { workspace_.activate(blitter::model::Side::Left); }
+void MainWindow::OnRightPanePointerPressed(Windows::Foundation::IInspectable const&, PointerRoutedEventArgs const&) { workspace_.activate(blitter::model::Side::Right); }
+
+void MainWindow::OnLeftBackClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Left);
+    if (auto dest = workspace_.goBack(blitter::model::Side::Left)) loadSideAsync(blitter::model::Side::Left, *dest);
+}
+void MainWindow::OnLeftForwardClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Left);
+    if (auto dest = workspace_.goForward(blitter::model::Side::Left)) loadSideAsync(blitter::model::Side::Left, *dest);
+}
+void MainWindow::OnLeftUpClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Left);
+    if (auto dest = workspace_.goUp(blitter::model::Side::Left)) loadSideAsync(blitter::model::Side::Left, *dest);
+}
+void MainWindow::OnLeftPathSubmitted(ComboBox const&, ComboBoxTextSubmittedEventArgs const& args) {
+    workspace_.activate(blitter::model::Side::Left);
+    const auto dest = workspace_.navigate(blitter::model::Side::Left, args.Text().c_str());
+    loadSideAsync(blitter::model::Side::Left, dest);
+    args.Handled(true);
+}
+void MainWindow::OnLeftPathSelectionChanged(Windows::Foundation::IInspectable const&, SelectionChangedEventArgs const&) {
+    if (updatingPathBox_) return;
+    if (auto sel = LeftPathBox().SelectedItem()) {
+        const std::wstring path = unbox_value_or<hstring>(sel, L"").c_str();
+        if (!path.empty() && path != workspace_.state(blitter::model::Side::Left).location) {
+            workspace_.activate(blitter::model::Side::Left);
+            const auto dest = workspace_.navigate(blitter::model::Side::Left, path);
+            loadSideAsync(blitter::model::Side::Left, dest);
+        }
+    }
+}
+void MainWindow::OnLeftTreeItemInvoked(TreeView const&, TreeViewItemInvokedEventArgs const& args) {
+    workspace_.activate(blitter::model::Side::Left);
+    if (auto vm = args.InvokedItem().try_as<BlitterApp::FolderNodeViewModel>()) {
+        const std::wstring path = vm.FullPath().c_str();
+        if (!path.empty()) {
+            const auto dest = workspace_.navigate(blitter::model::Side::Left, path);
+            loadSideAsync(blitter::model::Side::Left, dest);
+        }
+    }
+}
+void MainWindow::OnLeftListDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {
+    if (editingVm_) return;
+    workspace_.activate(blitter::model::Side::Left);
+    openSelectedOnSide(blitter::model::Side::Left);
+}
+void MainWindow::OnLeftSelectionChanged(Windows::Foundation::IInspectable const&, SelectionChangedEventArgs const&) {
+    if (updatingSelection_) return;
+    workspace_.activate(blitter::model::Side::Left);
+    std::set<std::wstring> names;
+    for (auto const& item : LeftListView().SelectedItems()) {
+        if (auto vm = item.try_as<BlitterApp::FileEntryViewModel>()) names.insert(vm.Name().c_str());
+    }
+    workspace_.setSelection(blitter::model::Side::Left, std::move(names));
+}
+void MainWindow::OnLeftSortName(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Left, blitter::model::SortColumn::Name); }
+void MainWindow::OnLeftSortSize(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Left, blitter::model::SortColumn::Size); }
+void MainWindow::OnLeftSortModified(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Left, blitter::model::SortColumn::Modified); }
+void MainWindow::OnLeftSortKind(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Left, blitter::model::SortColumn::Kind); }
+
+void MainWindow::OnRightBackClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Right);
+    if (auto dest = workspace_.goBack(blitter::model::Side::Right)) loadSideAsync(blitter::model::Side::Right, *dest);
+}
+void MainWindow::OnRightForwardClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Right);
+    if (auto dest = workspace_.goForward(blitter::model::Side::Right)) loadSideAsync(blitter::model::Side::Right, *dest);
+}
+void MainWindow::OnRightUpClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Right);
+    if (auto dest = workspace_.goUp(blitter::model::Side::Right)) loadSideAsync(blitter::model::Side::Right, *dest);
+}
+void MainWindow::OnRightPathSubmitted(ComboBox const&, ComboBoxTextSubmittedEventArgs const& args) {
+    workspace_.activate(blitter::model::Side::Right);
+    const auto dest = workspace_.navigate(blitter::model::Side::Right, args.Text().c_str());
+    loadSideAsync(blitter::model::Side::Right, dest);
+    args.Handled(true);
+}
+void MainWindow::OnRightPathSelectionChanged(Windows::Foundation::IInspectable const&, SelectionChangedEventArgs const&) {
+    if (updatingPathBox_) return;
+    if (auto sel = RightPathBox().SelectedItem()) {
+        const std::wstring path = unbox_value_or<hstring>(sel, L"").c_str();
+        if (!path.empty() && path != workspace_.state(blitter::model::Side::Right).location) {
+            workspace_.activate(blitter::model::Side::Right);
+            const auto dest = workspace_.navigate(blitter::model::Side::Right, path);
+            loadSideAsync(blitter::model::Side::Right, dest);
+        }
+    }
+}
+void MainWindow::OnRightTreeItemInvoked(TreeView const&, TreeViewItemInvokedEventArgs const& args) {
+    workspace_.activate(blitter::model::Side::Right);
+    if (auto vm = args.InvokedItem().try_as<BlitterApp::FolderNodeViewModel>()) {
+        const std::wstring path = vm.FullPath().c_str();
+        if (!path.empty()) {
+            const auto dest = workspace_.navigate(blitter::model::Side::Right, path);
+            loadSideAsync(blitter::model::Side::Right, dest);
+        }
+    }
+}
+void MainWindow::OnRightListDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {
+    if (editingVm_) return;
+    workspace_.activate(blitter::model::Side::Right);
+    openSelectedOnSide(blitter::model::Side::Right);
+}
+void MainWindow::OnRightSelectionChanged(Windows::Foundation::IInspectable const&, SelectionChangedEventArgs const&) {
+    if (updatingSelection_) return;
+    workspace_.activate(blitter::model::Side::Right);
+    std::set<std::wstring> names;
+    for (auto const& item : RightListView().SelectedItems()) {
+        if (auto vm = item.try_as<BlitterApp::FileEntryViewModel>()) names.insert(vm.Name().c_str());
+    }
+    workspace_.setSelection(blitter::model::Side::Right, std::move(names));
+}
+void MainWindow::OnRightSortName(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Right, blitter::model::SortColumn::Name); }
+void MainWindow::OnRightSortSize(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Right, blitter::model::SortColumn::Size); }
+void MainWindow::OnRightSortModified(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Right, blitter::model::SortColumn::Modified); }
+void MainWindow::OnRightSortKind(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Right, blitter::model::SortColumn::Kind); }
+
+void MainWindow::OnTreeExpanding(TreeView const&, TreeViewExpandingEventArgs const& args) {
+    auto vm = args.Item().try_as<BlitterApp::FolderNodeViewModel>();
+    if (!vm || !vm.HasUnrealizedChildren()) return;
+    vm.HasUnrealizedChildren(false);
+    const std::wstring folderPath = vm.FullPath().c_str();
+    if (folderPath.empty()) return;
+
+    auto dispatcher = DispatcherQueue();
+    const double sz = fontSize_;
+    const std::wstring ffName = fontFamilyName_;
+    std::thread([dispatcher, vm, folderPath, showHidden = workspace_.showsHiddenFiles(), sz, ffName]() {
+        auto outcome = blitter::core::listDirectory(folderPath);
+        std::vector<std::wstring> subfolders;
+        for (const auto& entry : outcome.entries) {
+            if (entry.kind == blitter::core::EntryKind::Directory && (showHidden || !entry.isHidden)) subfolders.push_back(entry.name);
+        }
+        std::sort(subfolders.begin(), subfolders.end(), [](const auto& a, const auto& b) { return blitter::model::Listing::naturalCompare(a, b) < 0; });
+        dispatcher.TryEnqueue([vm, folderPath, subfolders = std::move(subfolders), sz, ffName]() {
+            vm.Children().Clear();
+            FontFamily ff{hstring(ffName)};
+            for (const auto& name : subfolders) {
+                vm.Children().Append(make<FolderNodeViewModel>(hstring(name), hstring(blitter::core::Paths::join(folderPath, name)), L"\uE8B7", true, sz, ff));
+            }
+        });
+    }).detach();
+}
+
+} // namespace winrt::BlitterApp::implementation

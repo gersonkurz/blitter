@@ -1,0 +1,52 @@
+namespace BlitterApp
+{
+    [bindable]
+    [default_interface]
+    runtimeclass FileEntryViewModel : Microsoft.UI.Xaml.Data.INotifyPropertyChanged
+    {
+        FileEntryViewModel(
+            String name,
+            String glyph,
+            String sizeText,
+            String modifiedText,
+            String kindText,
+            String attrText,
+            String gitText,
+            Microsoft.UI.Xaml.Media.Brush nameBrush,
+            Boolean isFolder,
+            Boolean isHighlighted,
+            Boolean isHidden,
+            Double fontSize,
+            Microsoft.UI.Xaml.Media.FontFamily fontFamily,
+            Microsoft.UI.Xaml.GridLength sizeColWidth,
+            Microsoft.UI.Xaml.GridLength modColWidth,
+            Microsoft.UI.Xaml.GridLength kindColWidth,
+            Microsoft.UI.Xaml.GridLength attrColWidth,
+            Microsoft.UI.Xaml.GridLength gitColWidth);
+
+        String Name { get; };
+        String Glyph { get; };
+        String SizeText { get; };
+        String ModifiedText { get; };
+        String KindText { get; };
+        String AttrText { get; };
+        String GitText { get; };
+        Microsoft.UI.Xaml.Media.Brush NameBrush { get; };
+        Boolean IsFolder { get; };
+        Boolean IsHighlighted { get; };
+        Boolean IsHidden { get; };
+        Double ItemOpacity { get; };
+        Double FontSize { get; };
+        Microsoft.UI.Xaml.Media.FontFamily FontFamily { get; };
+        Windows.UI.Text.FontWeight NameFontWeight { get; };
+        Boolean IsEditing { get; set; };
+        String EditText { get; set; };
+        Microsoft.UI.Xaml.Visibility DisplayVisibility { get; };
+        Microsoft.UI.Xaml.Visibility EditVisibility { get; };
+        Microsoft.UI.Xaml.GridLength SizeColWidth { get; set; };
+        Microsoft.UI.Xaml.GridLength ModColWidth { get; set; };
+        Microsoft.UI.Xaml.GridLength KindColWidth { get; set; };
+        Microsoft.UI.Xaml.GridLength AttrColWidth { get; set; };
+        Microsoft.UI.Xaml.GridLength GitColWidth { get; set; };
+    }
+}
