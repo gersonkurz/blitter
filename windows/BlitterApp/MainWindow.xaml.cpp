@@ -3266,111 +3266,393 @@ void MainWindow::openGitCommitForPath(const std::wstring& folder) {
 void MainWindow::openGitSyncForPath(const std::wstring& folder) {
     const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
     if (!rootOpt.has_value()) { showInfoDialog(L"Git Sync", folder + L"\n\nis not inside a Git working copy."); return; }
-    const auto details = blitter::git::GitRepository::loadSyncDetails(*rootOpt);
+    const auto repoRoot = *rootOpt;
 
-    StackPanel panel; panel.Spacing(10); panel.MinWidth(680);
+    Microsoft::UI::Xaml::Window syncWin;
+    syncWin.Title(hstring(L"Git Sync \u2014 " + repoRoot));
+    syncWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+    syncWin.ExtendsContentIntoTitleBar(true);
 
+    // Center inside parent MainWindow, clamped to current monitor work area
+    if (auto aw = syncWin.AppWindow()) {
+        int32_t w = 1080;
+        int32_t h = 720;
+        int32_t x = 140;
+        int32_t y = 90;
+        if (auto parentAw = AppWindow()) {
+            const auto pPos = parentAw.Position();
+            const auto pSz = parentAw.Size();
+            w = std::min<int32_t>(w, std::max<int32_t>(760, pSz.Width - 60));
+            h = std::min<int32_t>(h, std::max<int32_t>(520, pSz.Height - 60));
+            x = pPos.X + (pSz.Width - w) / 2;
+            y = pPos.Y + (pSz.Height - h) / 2;
+        }
+        if (hwnd_) {
+            if (HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)) {
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoW(mon, &mi)) {
+                    const auto& wr = mi.rcWork;
+                    x = std::clamp<int32_t>(x, wr.left + 16, std::max<int32_t>(wr.left + 16, wr.right - w - 16));
+                    y = std::clamp<int32_t>(y, wr.top + 16, std::max<int32_t>(wr.top + 16, wr.bottom - h - 16));
+                }
+            }
+        }
+        aw.MoveAndResize({x, y, w, h});
+
+        const bool isDark = (RootGrid().ActualTheme() == ElementTheme::Dark);
+        Windows::UI::Color textCol = isDark
+            ? Windows::UI::ColorHelper::FromArgb(255, 240, 240, 240)
+            : Windows::UI::ColorHelper::FromArgb(255, 28, 28, 28);
+        Windows::UI::Color pageCol = isDark
+            ? Windows::UI::ColorHelper::FromArgb(255, 32, 32, 32)
+            : Windows::UI::ColorHelper::FromArgb(255, 243, 243, 243);
+        if (!resolvedTheme_.isSystem) {
+            textCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.text.r, resolvedTheme_.text.g, resolvedTheme_.text.b);
+            pageCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.background.r, resolvedTheme_.background.g, resolvedTheme_.background.b);
+        }
+        auto mix = [&](int pct) {
+            auto ch = [pct](uint8_t a, uint8_t b) { return static_cast<uint8_t>((a * (100 - pct) + b * pct) / 100); };
+            return Windows::UI::ColorHelper::FromArgb(255, ch(pageCol.R, textCol.R), ch(pageCol.G, textCol.G), ch(pageCol.B, textCol.B));
+        };
+        auto tb = aw.TitleBar();
+        tb.ButtonBackgroundColor(Windows::UI::Colors::Transparent());
+        tb.ButtonInactiveBackgroundColor(Windows::UI::Colors::Transparent());
+        tb.ButtonForegroundColor(textCol);
+        tb.ButtonInactiveForegroundColor(mix(50));
+        tb.ButtonHoverForegroundColor(textCol);
+        tb.ButtonHoverBackgroundColor(mix(12));
+        tb.ButtonPressedForegroundColor(textCol);
+        tb.ButtonPressedBackgroundColor(mix(20));
+    }
+    if (auto native = syncWin.try_as<IWindowNative>()) {
+        HWND syncHwnd = nullptr;
+        native->get_WindowHandle(&syncHwnd);
+        const BOOL darkFlag = (RootGrid().ActualTheme() == ElementTheme::Dark) ? TRUE : FALSE;
+        DwmSetWindowAttribute(syncHwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
+    }
+
+    Grid outerRoot;
+    outerRoot.RequestedTheme(RootGrid().ActualTheme());
+    if (!resolvedTheme_.isSystem) {
+        outerRoot.Background(makeBrush(resolvedTheme_.background));
+    }
+    RowDefinition or0; or0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition or1; or1.Height(GridLength{1, GridUnitType::Star});
+    outerRoot.RowDefinitions().Append(or0);
+    outerRoot.RowDefinitions().Append(or1);
+
+    // Modern integrated title bar
+    Grid titleBarRow;
+    titleBarRow.Height(40);
+    titleBarRow.Padding(ThicknessHelper::FromLengths(14, 0, 140, 0));
+    titleBarRow.BorderThickness(ThicknessHelper::FromLengths(0, 0, 0, 1));
+    titleBarRow.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+    StackPanel titleStack;
+    titleStack.Orientation(Orientation::Horizontal);
+    titleStack.Spacing(8);
+    titleStack.VerticalAlignment(VerticalAlignment::Center);
+    FontIcon titleIcon; titleIcon.Glyph(L"\uE895"); titleIcon.FontSize(14);
+    TextBlock titleMain;
+    titleMain.Text(hstring(L"Git Sync \u2014 " + blitter::core::Paths::fileName(repoRoot)));
+    titleMain.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    titleMain.FontSize(13);
+    titleMain.VerticalAlignment(VerticalAlignment::Center);
+    TextBlock titleSub;
+    titleSub.Text(hstring(repoRoot));
+    titleSub.FontSize(12);
+    titleSub.Opacity(0.65);
+    titleSub.VerticalAlignment(VerticalAlignment::Center);
+    titleStack.Children().Append(titleIcon);
+    titleStack.Children().Append(titleMain);
+    titleStack.Children().Append(titleSub);
+    titleBarRow.Children().Append(titleStack);
+    Grid::SetRow(titleBarRow, 0);
+    outerRoot.Children().Append(titleBarRow);
+    syncWin.SetTitleBar(titleBarRow);
+
+    Grid root;
+    root.Padding(ThicknessHelper::FromUniformLength(12));
+    root.RowSpacing(10);
+    Grid::SetRow(root, 1);
+    outerRoot.Children().Append(root);
+
+    RowDefinition r0; r0.Height(GridLength{1, GridUnitType::Auto}); // Branch + Repo info card
+    RowDefinition r1; r1.Height(GridLength{1, GridUnitType::Auto}); // Action toolbar (with icons)
+    RowDefinition r2; r2.Height(GridLength{2, GridUnitType::Star}); // Outgoing (Unpushed) & Incoming commit lists
+    RowDefinition r3; r3.Height(GridLength{1, GridUnitType::Star}); // Git Output console
+    root.RowDefinitions().Append(r0);
+    root.RowDefinitions().Append(r1);
+    root.RowDefinitions().Append(r2);
+    root.RowDefinitions().Append(r3);
+
+    auto makeIconButton = [](const wchar_t* glyph, const wchar_t* label) {
+        Button btn;
+        StackPanel sp;
+        sp.Orientation(Orientation::Horizontal);
+        sp.Spacing(6);
+        FontIcon ic; ic.Glyph(glyph); ic.FontSize(13);
+        TextBlock tb; tb.Text(label);
+        sp.Children().Append(ic);
+        sp.Children().Append(tb);
+        btn.Content(sp);
+        return btn;
+    };
+
+    // Row 0: Branch switcher + Remote / Upstream / Status summary card
     Border headerCard;
     headerCard.Padding(ThicknessHelper::FromUniformLength(10));
     headerCard.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
     headerCard.BorderThickness(ThicknessHelper::FromUniformLength(1));
     headerCard.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
 
-    TextBlock info; info.TextWrapping(TextWrapping::Wrap); info.FontFamily(FontFamily(L"Consolas"));
-    info.Text(hstring(
-        L"Repository: " + details.repoRoot +
-        L"\nBranch:     " + details.branch +
-        L"\nUpstream:   " + (details.upstream.empty() ? L"(none)" : details.upstream) +
-        L"\nRemote:     " + (details.remoteUrl.empty() ? L"(none)" : details.remoteUrl) +
-        L"\nStatus:     \u2191 " + std::to_wstring(details.ahead) + L" outgoing (ahead)   \u2193 " + std::to_wstring(details.behind) + L" incoming (behind)" +
-        (details.rebaseInProgress ? L"   [REBASE IN PROGRESS]" : L"")));
-    headerCard.Child(info);
-    panel.Children().Append(headerCard);
+    StackPanel cardStack;
+    cardStack.Spacing(8);
 
-    StackPanel buttons; buttons.Orientation(Orientation::Horizontal); buttons.Spacing(6);
+    StackPanel branchRow;
+    branchRow.Orientation(Orientation::Horizontal);
+    branchRow.Spacing(8);
+    TextBlock branchLbl; branchLbl.Text(L"Local Branch:"); branchLbl.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); branchLbl.VerticalAlignment(VerticalAlignment::Center);
+    ComboBox branchCombo; branchCombo.MinWidth(220);
+    Button switchBranchBtn = makeIconButton(L"\uE8AB", L"Switch Branch");
+    Button refreshBtn = makeIconButton(L"\uE72C", L"Refresh");
+    branchRow.Children().Append(branchLbl);
+    branchRow.Children().Append(branchCombo);
+    branchRow.Children().Append(switchBranchBtn);
+    branchRow.Children().Append(refreshBtn);
 
-    Grid previewGrid; previewGrid.ColumnSpacing(10);
-    ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Star});
-    ColumnDefinition c2; c2.Width(GridLength{1, GridUnitType::Star});
-    previewGrid.ColumnDefinitions().Append(c1); previewGrid.ColumnDefinitions().Append(c2);
+    TextBlock infoText;
+    infoText.TextWrapping(TextWrapping::Wrap);
+    infoText.FontFamily(FontFamily(L"Consolas"));
+    infoText.Opacity(0.9);
 
-    StackPanel outBox;
-    TextBlock outTitle; outTitle.Text(hstring(L"Outgoing Commits (\u2191" + std::to_wstring(details.outgoingCommits.size()) + L")")); outTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
-    ListView outList; outList.Height(110);
-    for (const auto& line : details.outgoingCommits) outList.Items().Append(box_value(hstring(line)));
-    if (details.outgoingCommits.empty()) outList.Items().Append(box_value(L"(none)"));
-    outBox.Children().Append(outTitle); outBox.Children().Append(outList); Grid::SetColumn(outBox, 0);
+    cardStack.Children().Append(branchRow);
+    cardStack.Children().Append(infoText);
+    headerCard.Child(cardStack);
+    Grid::SetRow(headerCard, 0);
+    root.Children().Append(headerCard);
 
-    StackPanel inBox;
-    TextBlock inTitle; inTitle.Text(hstring(L"Incoming Commits (\u2193" + std::to_wstring(details.incomingCommits.size()) + L")")); inTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
-    ListView inList; inList.Height(110);
-    for (const auto& line : details.incomingCommits) inList.Items().Append(box_value(hstring(line)));
-    if (details.incomingCommits.empty()) inList.Items().Append(box_value(L"(none)"));
-    inBox.Children().Append(inTitle); inBox.Children().Append(inList); Grid::SetColumn(inBox, 1);
+    // Row 1: Action buttons with icons inside a horizontal ScrollViewer so nothing ever clips
+    ScrollViewer toolbarScroll;
+    toolbarScroll.HorizontalScrollBarVisibility(ScrollBarVisibility::Auto);
+    toolbarScroll.VerticalScrollBarVisibility(ScrollBarVisibility::Disabled);
+    StackPanel buttons;
+    buttons.Orientation(Orientation::Horizontal);
+    buttons.Spacing(6);
 
-    previewGrid.Children().Append(outBox); previewGrid.Children().Append(inBox);
+    Button fetchBtn = makeIconButton(L"\uE896", L"Fetch");
+    Button pullRebaseBtn = makeIconButton(L"\uE74B", L"Pull (Rebase)");
+    Button pullMergeBtn = makeIconButton(L"\uE896", L"Pull (Merge)");
+    Button fetchRebaseBtn = makeIconButton(L"\uE895", L"Fetch & Rebase");
+    Button pushBtn = makeIconButton(L"\uE74A", L"Push");
+    Button logBtn = makeIconButton(L"\uE823", L"Git Log\u2026");
+    Button termBtn = makeIconButton(L"\uE756", L"Terminal");
+    Button abortBtn = makeIconButton(L"\uE711", L"Abort Rebase");
+    abortBtn.Visibility(Visibility::Collapsed);
 
-    TextBox consoleBox; consoleBox.Header(box_value(L"Git Output")); consoleBox.IsReadOnly(true);
-    consoleBox.AcceptsReturn(true); consoleBox.TextWrapping(TextWrapping::Wrap);
-    consoleBox.FontFamily(FontFamily(L"Consolas")); consoleBox.Height(130);
+    buttons.Children().Append(fetchBtn);
+    buttons.Children().Append(pullRebaseBtn);
+    buttons.Children().Append(pullMergeBtn);
+    buttons.Children().Append(fetchRebaseBtn);
+    buttons.Children().Append(pushBtn);
+    buttons.Children().Append(logBtn);
+    buttons.Children().Append(termBtn);
+    buttons.Children().Append(abortBtn);
+    toolbarScroll.Content(buttons);
+    Grid::SetRow(toolbarScroll, 1);
+    root.Children().Append(toolbarScroll);
+
+    // Row 2: Resizable Outgoing (Unpushed) & Incoming Commits lists
+    Grid previewGrid;
+    previewGrid.ColumnSpacing(10);
+    ColumnDefinition pc0; pc0.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition pc1; pc1.Width(GridLength{1, GridUnitType::Star});
+    previewGrid.ColumnDefinitions().Append(pc0);
+    previewGrid.ColumnDefinitions().Append(pc1);
+
+    Grid outPane; outPane.RowSpacing(4);
+    RowDefinition orp0; orp0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition orp1; orp1.Height(GridLength{1, GridUnitType::Star});
+    outPane.RowDefinitions().Append(orp0); outPane.RowDefinitions().Append(orp1);
+    TextBlock outTitle; outTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); Grid::SetRow(outTitle, 0);
+    ListView outList; Grid::SetRow(outList, 1);
+    outPane.Children().Append(outTitle); outPane.Children().Append(outList);
+    Grid::SetColumn(outPane, 0);
+
+    Grid inPane; inPane.RowSpacing(4);
+    RowDefinition irp0; irp0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition irp1; irp1.Height(GridLength{1, GridUnitType::Star});
+    inPane.RowDefinitions().Append(irp0); inPane.RowDefinitions().Append(irp1);
+    TextBlock inTitle; inTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); Grid::SetRow(inTitle, 0);
+    ListView inList; Grid::SetRow(inList, 1);
+    inPane.Children().Append(inTitle); inPane.Children().Append(inList);
+    Grid::SetColumn(inPane, 1);
+
+    previewGrid.Children().Append(outPane);
+    previewGrid.Children().Append(inPane);
+    Grid::SetRow(previewGrid, 2);
+    root.Children().Append(previewGrid);
+
+    // Row 3: Git Output console
+    TextBox consoleBox;
+    consoleBox.Header(box_value(L"Git Output"));
+    consoleBox.IsReadOnly(true);
+    consoleBox.AcceptsReturn(true);
+    consoleBox.TextWrapping(TextWrapping::Wrap);
+    consoleBox.FontFamily(FontFamily(L"Consolas"));
+    Grid::SetRow(consoleBox, 3);
+    root.Children().Append(consoleBox);
+
+    struct SyncState {
+        blitter::git::GitSyncDetails details;
+        double syncFontSize = 13.0;
+        std::wstring syncFontFamily = L"Segoe UI";
+    };
+    auto state = std::make_shared<SyncState>();
+    state->syncFontSize = fontSize_;
+    state->syncFontFamily = fontFamilyName_;
+    state->details = blitter::git::GitRepository::loadSyncDetails(repoRoot);
+
+    auto populateCommitList = [state](ListView const& lv, const std::vector<blitter::git::GitCommitEntry>& list, const wchar_t* emptyMsg) {
+        lv.Items().Clear();
+        FontFamily ff{hstring(state->syncFontFamily)};
+        FontFamily mono{L"Consolas"};
+        if (list.empty()) {
+            TextBlock tb; tb.Text(emptyMsg); tb.Opacity(0.6); tb.FontSize(state->syncFontSize);
+            lv.Items().Append(tb);
+            return;
+        }
+        for (const auto& c : list) {
+            Grid row;
+            row.ColumnSpacing(8);
+            row.Tag(box_value(hstring(c.hash)));
+            ColumnDefinition c0; c0.Width(GridLength{72, GridUnitType::Pixel});
+            ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Star});
+            ColumnDefinition c2; c2.Width(GridLength{115, GridUnitType::Pixel});
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+            row.ColumnDefinitions().Append(c2);
+
+            TextBlock hTb; hTb.Text(hstring(c.shortHash)); hTb.FontFamily(mono); hTb.FontSize(state->syncFontSize); hTb.Opacity(0.85); Grid::SetColumn(hTb, 0);
+            TextBlock sTb; sTb.Text(hstring(c.subject)); sTb.FontFamily(ff); sTb.FontSize(state->syncFontSize); sTb.TextTrimming(TextTrimming::CharacterEllipsis); Grid::SetColumn(sTb, 1);
+            TextBlock dTb; dTb.Text(hstring(c.date)); dTb.FontFamily(mono); dTb.FontSize(state->syncFontSize); dTb.Opacity(0.75); Grid::SetColumn(dTb, 2);
+
+            row.Children().Append(hTb);
+            row.Children().Append(sTb);
+            row.Children().Append(dTb);
+            lv.Items().Append(row);
+        }
+    };
+
+    auto renderDetails = [state, branchCombo, infoText, outTitle, outList, inTitle, inList, abortBtn, consoleBox, populateCommitList]() {
+        const auto& d = state->details;
+        branchCombo.Items().Clear();
+        int activeIdx = -1;
+        for (std::size_t i = 0; i < d.localBranches.size(); ++i) {
+            branchCombo.Items().Append(box_value(hstring(d.localBranches[i])));
+            if (d.localBranches[i] == d.branch) activeIdx = static_cast<int>(i);
+        }
+        if (activeIdx >= 0) branchCombo.SelectedIndex(activeIdx);
+
+        infoText.FontSize(state->syncFontSize);
+        consoleBox.FontSize(state->syncFontSize);
+        infoText.Text(hstring(
+            L"Upstream: " + (d.upstream.empty() ? L"(none \u2014 local branch)" : d.upstream) +
+            L"   |   Remote: " + (d.remoteUrl.empty() ? L"(none)" : d.remoteUrl) +
+            L"\nStatus:   \u2191 " + std::to_wstring(d.ahead) + L" unpushed outgoing   \u2193 " + std::to_wstring(d.behind) + L" incoming" +
+            (d.rebaseInProgress ? L"   [REBASE IN PROGRESS]" : L"")));
+
+        outTitle.Text(hstring(L"Outgoing / Unpushed Commits (\u2191" + std::to_wstring(d.outgoingCommits.size()) + L")"));
+        inTitle.Text(hstring(L"Incoming Commits (\u2193" + std::to_wstring(d.incomingCommits.size()) + L")"));
+        populateCommitList(outList, d.outgoingCommits, L"(no unpushed local commits)");
+        populateCommitList(inList, d.incomingCommits, L"(no incoming commits)");
+        abortBtn.Visibility(d.rebaseInProgress ? Visibility::Visible : Visibility::Collapsed);
+    };
 
     auto dispatcher = DispatcherQueue();
     auto weakSelf = get_weak();
-    auto runAction = [repoRoot = details.repoRoot, consoleBox, info, outList, inList, outTitle, inTitle, dispatcher, weakSelf](blitter::git::GitSyncAction act, const wchar_t* label) {
-        consoleBox.Text(hstring(std::wstring(L"> git ") + label + L"\u2026\n"));
-        std::thread([repoRoot, act, label, consoleBox, info, outList, inList, outTitle, inTitle, dispatcher, weakSelf]() {
+
+    auto runAction = [repoRoot, state, consoleBox, renderDetails, dispatcher, weakSelf](blitter::git::GitSyncAction act, const wchar_t* label) {
+        consoleBox.Text(hstring(std::wstring(L"> git ") + label + L"\u2026\r\n"));
+        std::thread([repoRoot, act, label, state, consoleBox, renderDetails, dispatcher, weakSelf]() {
             const auto res = blitter::git::GitRepository::runSync(repoRoot, act);
             const auto updated = blitter::git::GitRepository::loadSyncDetails(repoRoot);
             const auto text = utf8ToWide(res.stdoutUtf8 + (res.stderrUtf8.empty() ? "" : "\n" + res.stderrUtf8));
-            dispatcher.TryEnqueue([label, consoleBox, info, outList, inList, outTitle, inTitle, text, ok = res.ok(), updated, weakSelf]() {
-                consoleBox.Text(hstring(std::wstring(L"> ") + label + (ok ? L" [OK]\n" : L" [FAILED]\n") + text));
-                info.Text(hstring(
-                    L"Repository: " + updated.repoRoot +
-                    L"\nBranch:     " + updated.branch +
-                    L"\nUpstream:   " + (updated.upstream.empty() ? L"(none)" : updated.upstream) +
-                    L"\nRemote:     " + (updated.remoteUrl.empty() ? L"(none)" : updated.remoteUrl) +
-                    L"\nStatus:     \u2191 " + std::to_wstring(updated.ahead) + L" outgoing (ahead)   \u2193 " + std::to_wstring(updated.behind) + L" incoming (behind)" +
-                    (updated.rebaseInProgress ? L"   [REBASE IN PROGRESS]" : L"")));
-                outTitle.Text(hstring(L"Outgoing Commits (\u2191" + std::to_wstring(updated.outgoingCommits.size()) + L")"));
-                outList.Items().Clear();
-                for (const auto& l : updated.outgoingCommits) outList.Items().Append(box_value(hstring(l)));
-                if (updated.outgoingCommits.empty()) outList.Items().Append(box_value(L"(none)"));
-                inTitle.Text(hstring(L"Incoming Commits (\u2193" + std::to_wstring(updated.incomingCommits.size()) + L")"));
-                inList.Items().Clear();
-                for (const auto& l : updated.incomingCommits) inList.Items().Append(box_value(hstring(l)));
-                if (updated.incomingCommits.empty()) inList.Items().Append(box_value(L"(none)"));
+            dispatcher.TryEnqueue([label, state, consoleBox, renderDetails, text, ok = res.ok(), updated, weakSelf]() {
+                state->details = updated;
+                consoleBox.Text(hstring(std::wstring(L"> git ") + label + (ok ? L" [OK]\r\n" : L" [FAILED]\r\n") + text));
+                renderDetails();
                 if (auto strong = weakSelf.get()) strong->reloadBothSides();
             });
         }).detach();
     };
 
-    Button fetchBtn; fetchBtn.Content(box_value(L"Fetch")); fetchBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::Fetch, L"fetch --prune"); });
-    Button pullRebaseBtn; pullRebaseBtn.Content(box_value(L"Pull (rebase)")); pullRebaseBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::PullRebase, L"pull --rebase"); });
-    Button pullMergeBtn; pullMergeBtn.Content(box_value(L"Pull (merge)")); pullMergeBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::PullMerge, L"pull"); });
-    Button fetchRebaseBtn; fetchRebaseBtn.Content(box_value(L"Fetch & Rebase")); fetchRebaseBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::FetchAndRebase, L"fetch + rebase"); });
-    Button pushBtn; pushBtn.Content(box_value(L"Push")); pushBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::Push, L"push"); });
-    Button termBtn; termBtn.Content(box_value(L"Terminal"));
-    termBtn.Click([repoRoot = details.repoRoot](auto&&, auto&&) {
+    switchBranchBtn.Click([repoRoot, branchCombo, state, consoleBox, renderDetails, dispatcher, weakSelf](auto&&, auto&&) {
+        auto sel = branchCombo.SelectedItem();
+        if (!sel) return;
+        const std::wstring target = unbox_value_or<hstring>(sel, L"").c_str();
+        if (target.empty() || target == state->details.branch) return;
+        consoleBox.Text(hstring(L"> git switch " + target + L"\u2026\r\n"));
+        std::thread([repoRoot, target, state, consoleBox, renderDetails, dispatcher, weakSelf]() {
+            const auto res = blitter::git::GitRepository::switchBranch(repoRoot, target);
+            const auto updated = blitter::git::GitRepository::loadSyncDetails(repoRoot);
+            const auto text = utf8ToWide(res.stdoutUtf8 + (res.stderrUtf8.empty() ? "" : "\n" + res.stderrUtf8));
+            dispatcher.TryEnqueue([target, state, consoleBox, renderDetails, text, ok = res.ok(), updated, weakSelf]() {
+                state->details = updated;
+                consoleBox.Text(hstring(L"> git switch " + target + (ok ? L" [OK]\r\n" : L" [FAILED]\r\n") + text));
+                renderDetails();
+                if (auto strong = weakSelf.get()) strong->reloadBothSides();
+            });
+        }).detach();
+    });
+
+    refreshBtn.Click([repoRoot, state, renderDetails, dispatcher](auto&&, auto&&) {
+        std::thread([repoRoot, state, renderDetails, dispatcher]() {
+            const auto updated = blitter::git::GitRepository::loadSyncDetails(repoRoot);
+            dispatcher.TryEnqueue([state, updated, renderDetails]() {
+                state->details = updated;
+                renderDetails();
+            });
+        }).detach();
+    });
+
+    fetchBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::Fetch, L"fetch --prune"); });
+    pullRebaseBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::PullRebase, L"pull --rebase"); });
+    pullMergeBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::PullMerge, L"pull"); });
+    fetchRebaseBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::FetchAndRebase, L"fetch + rebase"); });
+    pushBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::Push, L"push"); });
+    abortBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::AbortRebase, L"rebase --abort"); });
+    logBtn.Click([weakSelf, repoRoot](auto&&, auto&&) {
+        if (auto strong = weakSelf.get()) strong->openGitLogForPath(repoRoot);
+    });
+    termBtn.Click([repoRoot](auto&&, auto&&) {
         const auto a = L"-d \"" + repoRoot + L"\"";
         ShellExecuteW(nullptr, L"open", L"wt.exe", a.c_str(), repoRoot.c_str(), SW_SHOWNORMAL);
     });
 
-    buttons.Children().Append(fetchBtn); buttons.Children().Append(pullRebaseBtn); buttons.Children().Append(pullMergeBtn);
-    buttons.Children().Append(fetchRebaseBtn); buttons.Children().Append(pushBtn); buttons.Children().Append(termBtn);
-    if (details.rebaseInProgress) {
-        Button abortBtn; abortBtn.Content(box_value(L"Abort Rebase"));
-        abortBtn.Click([runAction](auto&&, auto&&) { runAction(blitter::git::GitSyncAction::AbortRebase, L"rebase --abort"); });
-        buttons.Children().Append(abortBtn);
-    }
+    // Ctrl+Mousewheel font scaling
+    root.PointerWheelChanged([state, renderDetails](auto&&, PointerRoutedEventArgs const& e) {
+        if (isKeyDown(Windows::System::VirtualKey::Control)) {
+            const auto delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
+            const double next = std::clamp(state->syncFontSize + (delta > 0 ? 1.0 : -1.0), 8.0, 26.0);
+            if (next != state->syncFontSize) {
+                state->syncFontSize = next;
+                renderDetails();
+            }
+            e.Handled(true);
+        }
+    });
 
-    panel.Children().Append(buttons); panel.Children().Append(previewGrid); panel.Children().Append(consoleBox);
-
-    ContentDialog dlg;
-    dlg.XamlRoot(RootGrid().XamlRoot());
-    dlg.Title(box_value(L"Git Sync"));
-    dlg.Content(panel);
-    dlg.CloseButtonText(L"Close");
-    dlg.ShowAsync();
+    renderDetails();
+    syncWin.Content(outerRoot);
+    childWindows_.push_back(syncWin);
+    syncWin.Closed([weakSelf, syncWin](auto&&, auto&&) {
+        if (auto strong = weakSelf.get()) {
+            auto& vec = strong->childWindows_;
+            vec.erase(std::remove(vec.begin(), vec.end(), syncWin), vec.end());
+        }
+    });
+    syncWin.Activate();
 }
 
 void MainWindow::openGitCloneInPath(const std::wstring& parentDir) {

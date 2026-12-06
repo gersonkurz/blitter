@@ -483,6 +483,63 @@ core::GitCommandResult GitRepository::commitSelected(
     return pushRes;
 }
 
+namespace {
+
+std::vector<GitCommitEntry> parseFormattedLogOutput(const std::string& stdoutUtf8) {
+    std::vector<GitCommitEntry> commits;
+    std::size_t start = 0;
+    while (start < stdoutUtf8.size()) {
+        auto end = stdoutUtf8.find('\x1e', start);
+        if (end == std::string::npos) end = stdoutUtf8.size();
+        const auto record = stdoutUtf8.substr(start, end - start);
+        start = end + 1;
+
+        std::vector<std::string> fields;
+        std::size_t fStart = 0;
+        while (fStart <= record.size()) {
+            auto fEnd = record.find('\x1f', fStart);
+            if (fEnd == std::string::npos) fEnd = record.size();
+            fields.push_back(record.substr(fStart, fEnd - fStart));
+            if (fEnd == record.size()) break;
+            fStart = fEnd + 1;
+        }
+        if (fields.size() >= 6) {
+            GitCommitEntry c;
+            c.hash = trimEnd(utf8ToWide(fields[0]));
+            if (!c.hash.empty() && c.hash.front() == L'\n') c.hash.erase(c.hash.begin());
+            c.shortHash = utf8ToWide(fields[1]);
+            c.author = utf8ToWide(fields[2]);
+            c.date = utf8ToWide(fields[3]);
+            try { c.timestamp = std::stoll(fields[4]); } catch (...) { c.timestamp = 0; }
+            c.subject = utf8ToWide(fields[5]);
+            if (fields.size() >= 7) c.body = trimEnd(utf8ToWide(fields[6]));
+            if (!c.hash.empty()) commits.push_back(std::move(c));
+        }
+    }
+    return commits;
+}
+
+} // namespace
+
+std::vector<std::wstring> GitRepository::listBranches(const std::wstring& repoRoot) {
+    const auto res = core::GitProcess::run(repoRoot, {L"for-each-ref", L"--sort=-committerdate", L"--format=%(refname:short)", L"refs/heads/"});
+    std::vector<std::wstring> branches;
+    if (!res.ok()) return branches;
+    for (const auto& line : splitLines(res.stdoutUtf8)) {
+        if (!line.empty()) branches.push_back(utf8ToWide(line));
+    }
+    return branches;
+}
+
+core::GitCommandResult GitRepository::switchBranch(const std::wstring& repoRoot, const std::wstring& branchName) {
+    if (branchName.empty()) {
+        core::GitCommandResult err;
+        err.stderrUtf8 = "No branch selected.";
+        return err;
+    }
+    return core::GitProcess::run(repoRoot, {L"switch", branchName});
+}
+
 GitSyncDetails GitRepository::loadSyncDetails(const std::wstring& repoRoot) {
     GitSyncDetails details;
     const auto status = queryFolderStatus(repoRoot);
@@ -492,24 +549,26 @@ GitSyncDetails GitRepository::loadSyncDetails(const std::wstring& repoRoot) {
     details.ahead = status.ahead;
     details.behind = status.behind;
     details.rebaseInProgress = status.rebaseInProgress;
+    details.localBranches = listBranches(details.repoRoot);
 
     const auto remoteRes = core::GitProcess::run(details.repoRoot, {L"remote", L"get-url", L"origin"});
     if (remoteRes.ok()) {
         details.remoteUrl = trimEnd(utf8ToWide(remoteRes.stdoutUtf8));
     }
 
+    const std::wstring fmt = L"--format=%H%x1f%h%x1f%an%x1f%ad%x1f%ct%x1f%s%x1f%b%x1e";
     if (!details.upstream.empty()) {
-        const auto outRes = core::GitProcess::run(details.repoRoot, {L"log", L"--oneline", L"-n", L"30", details.upstream + L"..HEAD"});
+        const auto outRes = core::GitProcess::run(details.repoRoot, {L"log", L"-n", L"100", L"--date=format:%d.%m.%Y %H:%M", fmt, details.upstream + L"..HEAD"});
+        if (outRes.ok()) details.outgoingCommits = parseFormattedLogOutput(outRes.stdoutUtf8);
+
+        const auto inRes = core::GitProcess::run(details.repoRoot, {L"log", L"-n", L"100", L"--date=format:%d.%m.%Y %H:%M", fmt, L"HEAD.." + details.upstream});
+        if (inRes.ok()) details.incomingCommits = parseFormattedLogOutput(inRes.stdoutUtf8);
+    } else {
+        // Branch has no upstream yet: still show all local commits not pushed to any remote!
+        const auto outRes = core::GitProcess::run(details.repoRoot, {L"log", L"-n", L"100", L"--date=format:%d.%m.%Y %H:%M", fmt, L"HEAD", L"--not", L"--remotes"});
         if (outRes.ok()) {
-            for (const auto& line : splitLines(outRes.stdoutUtf8)) {
-                if (!line.empty()) details.outgoingCommits.push_back(utf8ToWide(line));
-            }
-        }
-        const auto inRes = core::GitProcess::run(details.repoRoot, {L"log", L"--oneline", L"-n", L"30", L"HEAD.." + details.upstream});
-        if (inRes.ok()) {
-            for (const auto& line : splitLines(inRes.stdoutUtf8)) {
-                if (!line.empty()) details.incomingCommits.push_back(utf8ToWide(line));
-            }
+            details.outgoingCommits = parseFormattedLogOutput(outRes.stdoutUtf8);
+            details.ahead = static_cast<int>(details.outgoingCommits.size());
         }
     }
     return details;

@@ -49,8 +49,9 @@ struct GitSyncDetails {
     int ahead = 0;
     int behind = 0;
     bool rebaseInProgress = false;
-    std::vector<std::wstring> outgoingCommits;
-    std::vector<std::wstring> incomingCommits;
+    std::vector<std::wstring> localBranches;
+    std::vector<GitCommitEntry> outgoingCommits;
+    std::vector<GitCommitEntry> incomingCommits;
 };
 
 enum class GitSyncAction {
@@ -87,8 +88,10 @@ struct GitRepository {
         bool pushAfter,
         bool amend = false);
 
-    // Git Sync (never --force)
+    // Git Sync (never --force) & Branch Switching
     static GitSyncDetails loadSyncDetails(const std::wstring& repoRoot);
+    static std::vector<std::wstring> listBranches(const std::wstring& repoRoot);
+    static core::GitCommandResult switchBranch(const std::wstring& repoRoot, const std::wstring& branchName);
     static core::GitCommandResult runSync(const std::wstring& repoRoot, GitSyncAction action, const core::CancellationFlag* cancel = nullptr);
 
     // Git Clone

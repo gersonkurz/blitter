@@ -364,6 +364,11 @@ on = "folder"
             CHECK(*before != *after);
         }
     }
+
+    // Git Sync details & local branch enumeration
+    const auto syncDetails = blitter::git::GitRepository::loadSyncDetails(status.repoRoot);
+    CHECK(!syncDetails.branch.empty());
+    CHECK(!syncDetails.localBranches.empty());
 }
 
 } // namespace
