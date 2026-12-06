@@ -65,6 +65,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
         }
     }
 
+    SetCurrentProcessExplicitAppUserModelID(L"com.p-nand-q.Blitter");
     winrt::init_apartment(winrt::apartment_type::single_threaded);
     ::winrt::Microsoft::UI::Xaml::Application::Start(
         [](auto&&) {

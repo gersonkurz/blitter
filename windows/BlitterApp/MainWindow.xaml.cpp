@@ -913,11 +913,12 @@ void MainWindow::updateTaskbarJumpList() {
         entries.push_back({cw.label, L"--focus-window \"" + cw.key + L"\""});
     }
 
-    // Update the Windows Taskbar Jump List off the UI thread (COM MTA)
+    // Update the Windows Taskbar Jump List off the UI thread (AddUserTasks accepts .exe links without registry file associations)
     std::thread([exePath, entries = std::move(entries)]() {
         const HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         ICustomDestinationList* pcdl = nullptr;
         if (SUCCEEDED(CoCreateInstance(CLSID_DestinationList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pcdl))) && pcdl) {
+            pcdl->SetAppID(L"com.p-nand-q.Blitter");
             UINT minSlots = 0;
             IObjectArray* removed = nullptr;
             if (SUCCEEDED(pcdl->BeginList(&minSlots, IID_PPV_ARGS(&removed)))) {
@@ -947,7 +948,7 @@ void MainWindow::updateTaskbarJumpList() {
                     }
                     IObjectArray* poa = nullptr;
                     if (SUCCEEDED(poc->QueryInterface(IID_PPV_ARGS(&poa))) && poa) {
-                        pcdl->AppendCategory(L"Open Windows", poa);
+                        pcdl->AddUserTasks(poa);
                         poa->Release();
                     }
                     poc->Release();
