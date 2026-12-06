@@ -3,7 +3,10 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <propkey.h>
+#include <propvarutil.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <unknwn.h>
 #include <restrictederrorinfo.h>
 #include <hstring.h>

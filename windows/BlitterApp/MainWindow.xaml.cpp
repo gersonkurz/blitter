@@ -772,7 +772,7 @@ void MainWindow::syncTreeToPath(blitter::model::Side side, const std::wstring& t
             cur = blitter::core::Paths::join(cur, segments[lvl]);
         }
 
-        dispatcher.TryEnqueue([tree, bestRoot, segments, levels = std::move(levels), sz, ffName]() {
+        dispatcher.TryEnqueue([dispatcher, tree, bestRoot, segments, levels = std::move(levels), sz, ffName]() {
             FontFamily ff{hstring(ffName)};
             BlitterApp::FolderNodeViewModel node = bestRoot;
             for (std::size_t lvl = 0; lvl < levels.size() && node; ++lvl) {
@@ -799,7 +799,23 @@ void MainWindow::syncTreeToPath(blitter::model::Side side, const std::wstring& t
                 node = nextNode;
             }
             if (node) {
+                tree.UpdateLayout();
                 tree.SelectedItem(node);
+                if (auto container = tree.ContainerFromItem(node).try_as<UIElement>()) {
+                    container.StartBringIntoView();
+                }
+                // Deferred pass after WinUI TreeView finishes realizing newly expanded containers
+                std::thread([dispatcher, tree, node]() {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+                    dispatcher.TryEnqueue([tree, node]() {
+                        tree.SelectedItem(node);
+                        if (auto container = tree.ContainerFromItem(node).try_as<UIElement>()) {
+                            BringIntoViewOptions opts;
+                            opts.VerticalAlignmentRatio(0.35);
+                            container.StartBringIntoView(opts);
+                        }
+                    });
+                }).detach();
             }
         });
     }).detach();
@@ -877,6 +893,71 @@ void MainWindow::rebuildWindowMenu() {
         none.IsEnabled(false);
         menu.Items().Append(none);
     }
+    updateTaskbarJumpList();
+}
+
+void MainWindow::updateTaskbarJumpList() {
+    wchar_t exePathBuf[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePathBuf, MAX_PATH) == 0) return;
+    const std::wstring exePath(exePathBuf);
+
+    struct JumpEntry {
+        std::wstring title;
+        std::wstring args;
+    };
+    std::vector<JumpEntry> entries;
+    const auto leftLoc = workspace_.state(blitter::model::Side::Left).location;
+    const auto rightLoc = workspace_.state(blitter::model::Side::Right).location;
+    entries.push_back({L"Main: " + leftLoc + L" | " + rightLoc, L"--focus-window \"main\""});
+    for (const auto& cw : childWindows_) {
+        entries.push_back({cw.label, L"--focus-window \"" + cw.key + L"\""});
+    }
+
+    // Update the Windows Taskbar Jump List off the UI thread (COM MTA)
+    std::thread([exePath, entries = std::move(entries)]() {
+        const HRESULT hrInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        ICustomDestinationList* pcdl = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_DestinationList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pcdl))) && pcdl) {
+            UINT minSlots = 0;
+            IObjectArray* removed = nullptr;
+            if (SUCCEEDED(pcdl->BeginList(&minSlots, IID_PPV_ARGS(&removed)))) {
+                if (removed) removed->Release();
+                IObjectCollection* poc = nullptr;
+                if (SUCCEEDED(CoCreateInstance(CLSID_EnumerableObjectCollection, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&poc))) && poc) {
+                    for (const auto& e : entries) {
+                        IShellLinkW* psl = nullptr;
+                        if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&psl))) && psl) {
+                            psl->SetPath(exePath.c_str());
+                            psl->SetArguments(e.args.c_str());
+                            psl->SetIconLocation(exePath.c_str(), 0);
+                            psl->SetDescription(e.title.c_str());
+                            IPropertyStore* pps = nullptr;
+                            if (SUCCEEDED(psl->QueryInterface(IID_PPV_ARGS(&pps))) && pps) {
+                                PROPVARIANT pv{};
+                                if (SUCCEEDED(InitPropVariantFromString(e.title.c_str(), &pv))) {
+                                    pps->SetValue(PKEY_Title, pv);
+                                    pps->Commit();
+                                    PropVariantClear(&pv);
+                                }
+                                pps->Release();
+                            }
+                            poc->AddObject(psl);
+                            psl->Release();
+                        }
+                    }
+                    IObjectArray* poa = nullptr;
+                    if (SUCCEEDED(poc->QueryInterface(IID_PPV_ARGS(&poa))) && poa) {
+                        pcdl->AppendCategory(L"Open Windows", poa);
+                        poa->Release();
+                    }
+                    poc->Release();
+                }
+                pcdl->CommitList();
+            }
+            pcdl->Release();
+        }
+        if (SUCCEEDED(hrInit)) CoUninitialize();
+    }).detach();
 }
 
 void MainWindow::OnToolbarContextRequested(UIElement const& sender, ContextRequestedEventArgs const& args) {
@@ -4696,6 +4777,23 @@ std::string MainWindow::handleAutomationRequest(const std::string& requestLine) 
             else if (sideStr == "right") workspace_.activate(blitter::model::Side::Right);
         });
         return R"({"jsonrpc":"2.0","id":1,"result":{"activeSide":")" + jsonEscape(sideStr) + R"("}})";
+    }
+
+    if (method == "focus-window") {
+        const auto keyStr = extractJsonStringField(requestLine, "key");
+        dispatcher.TryEnqueue([this, keyStr]() {
+            const auto keyW = utf8ToWide(keyStr);
+            if (keyW.empty() || keyW == L"main") {
+                Activate();
+                if (hwnd_) {
+                    if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+                    SetForegroundWindow(hwnd_);
+                }
+            } else {
+                focusChildWindowIfOpen(keyW);
+            }
+        });
+        return R"({"jsonrpc":"2.0","id":1,"result":{"ok":true}})";
     }
 
     if (method == "select") {

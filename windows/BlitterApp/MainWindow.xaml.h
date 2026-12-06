@@ -168,6 +168,7 @@ private:
     bool focusChildWindowIfOpen(const std::wstring& key);
     void registerChildWindow(const std::wstring& key, const std::wstring& label, Microsoft::UI::Xaml::Window const& win);
     void rebuildWindowMenu();
+    void updateTaskbarJumpList();
     void updateWindowTitle();
     void applyTheme();
     void applyThemeToChrome();
