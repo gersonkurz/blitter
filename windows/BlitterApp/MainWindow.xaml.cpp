@@ -325,6 +325,7 @@ MainWindow::MainWindow()
     const auto saved = blitter::core::StateStore::load();
     fontSize_ = saved.fontSize;
     fontFamilyName_ = saved.fontFamily.empty() ? L"Segoe UI" : saved.fontFamily;
+    monoFontFamilyName_ = saved.monoFontFamily.empty() ? L"Consolas" : saved.monoFontFamily;
     colSizeWidth_ = saved.colSizeWidth;
     colModWidth_ = saved.colModWidth;
     colKindWidth_ = saved.colKindWidth;
@@ -357,7 +358,6 @@ MainWindow::MainWindow()
     }
 
     setupTitleBar();
-    buildThemeMenu();
     rebuildToolsMenu();
     rebuildWindowMenu();
     startSettingsWatcher();
@@ -379,6 +379,11 @@ MainWindow::MainWindow()
 
     applyColumnWidths();
     applyTheme();
+    FontFamily monoInit{hstring(monoFontFamilyName_)};
+    LeftPathBox().FontFamily(monoInit);
+    RightPathBox().FontFamily(monoInit);
+    LeftQuickFilterText().FontFamily(monoInit);
+    RightQuickFilterText().FontFamily(monoInit);
     populateTreeRoots(LeftTreeView());
     populateTreeRoots(RightTreeView());
 
@@ -435,42 +440,6 @@ void MainWindow::updateTitleBarRegions() {
     nonClient.SetRegionRects(Microsoft::UI::Input::NonClientRegionKind::Passthrough, rects);
 }
 
-void MainWindow::buildThemeMenu() {
-    auto menu = ThemeSubMenu();
-    menu.Items().Clear();
-    themeMenuItems_.clear();
-
-    menu.Items().Append(makeFlyoutItem(L"Select Theme with Preview\u2026", L"\uE790", [this]() { OnSelectThemeClick(nullptr, nullptr); }));
-    menu.Items().Append(MenuFlyoutSeparator{});
-
-    auto addItem = [&](MenuFlyoutSubItem const& target, const std::wstring& label, const std::wstring& id) {
-        RadioMenuFlyoutItem item;
-        item.GroupName(L"BlitterTheme");
-        item.Text(hstring(label));
-        item.Click([this, id](auto&&, auto&&) { selectThemeScheme(id); });
-        target.Items().Append(item);
-        themeMenuItems_.emplace_back(id, item);
-    };
-
-    addItem(menu, L"Use Windows setting", L"system");
-    addItem(menu, L"Windows Light", L"light");
-    addItem(menu, L"Windows Dark", L"dark");
-    menu.Items().Append(MenuFlyoutSeparator{});
-
-    MenuFlyoutSubItem lightSub;
-    lightSub.Text(L"Light themes");
-    MenuFlyoutSubItem darkSub;
-    darkSub.Text(L"Dark themes");
-
-    std::vector<blitter::model::Base16Scheme> sorted = blitter::model::ThemeCatalog::allBuiltIn();
-    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return lowerStr(a.title) < lowerStr(b.title); });
-    for (const auto& s : sorted) {
-        addItem(s.isDark ? darkSub : lightSub, s.title, s.name);
-    }
-    menu.Items().Append(lightSub);
-    menu.Items().Append(darkSub);
-}
-
 void MainWindow::selectThemeScheme(const std::wstring& schemeId) {
     auto s = workspace_.settings();
     s.theme.light = schemeId;
@@ -496,6 +465,7 @@ void MainWindow::saveWindowState() {
     st.showHidden = workspace_.showsHiddenFiles();
     st.fontSize = fontSize_;
     st.fontFamily = fontFamilyName_;
+    st.monoFontFamily = monoFontFamilyName_;
     st.themeLight = workspace_.settings().theme.light;
     st.themeDark = workspace_.settings().theme.dark;
     st.leftTreeWidth = LeftTreeCol().Width().Value;
@@ -520,9 +490,6 @@ void MainWindow::showInfoDialog(const std::wstring& title, const std::wstring& m
 
 void MainWindow::applyTheme() {
     const auto activeId = lowerStr(workspace_.settings().theme.dark);
-    for (auto& [id, item] : themeMenuItems_) {
-        item.IsChecked(lowerStr(id) == activeId);
-    }
 
     const bool highContrast = Windows::UI::ViewManagement::AccessibilitySettings{}.HighContrast();
     const auto schemeOpt = highContrast ? std::nullopt : blitter::model::ThemeCatalog::findBuiltIn(activeId);
@@ -684,6 +651,19 @@ void MainWindow::setFontFamily(const std::wstring& family) {
     fontFamilyName_ = family;
     if (auto leftRoots = LeftTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(leftRoots);
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
+    leftForceRefresh_ = true;
+    rightForceRefresh_ = true;
+    render();
+}
+
+void MainWindow::setMonoFontFamily(const std::wstring& family) {
+    if (family.empty() || family == monoFontFamilyName_) return;
+    monoFontFamilyName_ = family;
+    FontFamily mono{hstring(monoFontFamilyName_)};
+    LeftPathBox().FontFamily(mono);
+    RightPathBox().FontFamily(mono);
+    LeftQuickFilterText().FontFamily(mono);
+    RightQuickFilterText().FontFamily(mono);
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
     render();
@@ -1139,6 +1119,7 @@ void MainWindow::renderSide(blitter::model::Side side) {
         forceRefresh = false;
 
         FontFamily ff{hstring(fontFamilyName_)};
+        FontFamily monoFf{hstring(monoFontFamilyName_)};
         const GridLength szCol{showSizeCol_ ? colSizeWidth_ : 0.0, GridUnitType::Pixel};
         const GridLength modCol{showModCol_ ? colModWidth_ : 0.0, GridUnitType::Pixel};
         const GridLength kindCol{showKindCol_ ? colKindWidth_ : 0.0, GridUnitType::Pixel};
@@ -1197,6 +1178,7 @@ void MainWindow::renderSide(blitter::model::Side side) {
                 listed.entry.isHidden,
                 fontSize_,
                 ff,
+                monoFf,
                 szCol,
                 modCol,
                 kindCol,
@@ -2252,9 +2234,10 @@ void MainWindow::OnSelectThemeClick(Windows::Foundation::IInspectable const&, Ro
     });
 }
 
-void MainWindow::OnChooseFontClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+void MainWindow::chooseFontDialog(bool fixedPitchOnly) {
     LOGFONTW lf{};
-    wcsncpy_s(lf.lfFaceName, fontFamilyName_.c_str(), _TRUNCATE);
+    const auto& currentName = fixedPitchOnly ? monoFontFamilyName_ : fontFamilyName_;
+    wcsncpy_s(lf.lfFaceName, currentName.c_str(), _TRUNCATE);
     const UINT dpi = hwnd_ ? GetDpiForWindow(hwnd_) : 96;
     lf.lfHeight = -MulDiv(static_cast<int>(std::lround(fontSize_)), static_cast<int>(dpi), 72);
 
@@ -2262,11 +2245,15 @@ void MainWindow::OnChooseFontClick(Windows::Foundation::IInspectable const&, Rou
     cf.lStructSize = sizeof(cf);
     cf.hwndOwner = hwnd_;
     cf.lpLogFont = &lf;
-    cf.Flags = CF_INITTOLOGFONTSTRUCT | CF_SCREENFONTS | CF_NOSCRIPTSEL;
+    cf.Flags = CF_INITTOLOGFONTSTRUCT | CF_SCREENFONTS | CF_NOSCRIPTSEL | (fixedPitchOnly ? CF_FIXEDPITCHONLY : 0);
 
     if (ChooseFontW(&cf)) {
-        setFontFamily(lf.lfFaceName);
-        if (cf.iPointSize > 0) setFontSize(static_cast<double>(cf.iPointSize) / 10.0);
+        if (fixedPitchOnly) {
+            setMonoFontFamily(lf.lfFaceName);
+        } else {
+            setFontFamily(lf.lfFaceName);
+            if (cf.iPointSize > 0) setFontSize(static_cast<double>(cf.iPointSize) / 10.0);
+        }
         saveWindowState();
     }
 }
@@ -2276,43 +2263,62 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     panel.Spacing(12);
     panel.MinWidth(480);
 
-    StackPanel fontRow;
-    fontRow.Orientation(Orientation::Horizontal);
-    fontRow.Spacing(10);
+    // Normal UI Font
+    Grid fontGrid;
+    fontGrid.ColumnSpacing(10);
+    fontGrid.RowSpacing(8);
+    RowDefinition fgr0; fgr0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition fgr1; fgr1.Height(GridLength{1, GridUnitType::Auto});
+    fontGrid.RowDefinitions().Append(fgr0);
+    fontGrid.RowDefinitions().Append(fgr1);
+    ColumnDefinition fgc0; fgc0.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition fgc1; fgc1.Width(GridLength{1, GridUnitType::Auto});
+    fontGrid.ColumnDefinitions().Append(fgc0);
+    fontGrid.ColumnDefinitions().Append(fgc1);
+
     TextBlock fontLabel;
-    fontLabel.Text(hstring(L"Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
+    fontLabel.Text(hstring(L"Normal Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
     fontLabel.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetRow(fontLabel, 0); Grid::SetColumn(fontLabel, 0);
+
     Button chooseFontBtn;
-    chooseFontBtn.Content(box_value(L"Choose Font\u2026"));
+    chooseFontBtn.Content(box_value(L"Choose Normal Font\u2026"));
     chooseFontBtn.Click([this, fontLabel](auto&&, auto&&) {
-        OnChooseFontClick(nullptr, nullptr);
-        fontLabel.Text(hstring(L"Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
+        chooseFontDialog(false);
+        fontLabel.Text(hstring(L"Normal Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
     });
-    fontRow.Children().Append(fontLabel);
-    fontRow.Children().Append(chooseFontBtn);
+    Grid::SetRow(chooseFontBtn, 0); Grid::SetColumn(chooseFontBtn, 1);
+
+    // Fixed-Width Font
+    TextBlock monoLabel;
+    monoLabel.Text(hstring(L"Fixed-Width Font: " + monoFontFamilyName_));
+    monoLabel.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetRow(monoLabel, 1); Grid::SetColumn(monoLabel, 0);
+
+    Button chooseMonoBtn;
+    chooseMonoBtn.Content(box_value(L"Choose Fixed-Width Font\u2026"));
+    chooseMonoBtn.Click([this, monoLabel](auto&&, auto&&) {
+        chooseFontDialog(true);
+        monoLabel.Text(hstring(L"Fixed-Width Font: " + monoFontFamilyName_));
+    });
+    Grid::SetRow(chooseMonoBtn, 1); Grid::SetColumn(chooseMonoBtn, 1);
+
+    fontGrid.Children().Append(fontLabel);
+    fontGrid.Children().Append(chooseFontBtn);
+    fontGrid.Children().Append(monoLabel);
+    fontGrid.Children().Append(chooseMonoBtn);
 
     Slider fontSlider;
     fontSlider.Header(box_value(L"Font Size (also Ctrl+Mousewheel)"));
     fontSlider.Minimum(8.0); fontSlider.Maximum(28.0); fontSlider.StepFrequency(1.0); fontSlider.Value(fontSize_);
     fontSlider.ValueChanged([this, fontLabel](auto&&, RangeBaseValueChangedEventArgs const& e) {
         setFontSize(e.NewValue());
-        fontLabel.Text(hstring(L"Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
+        fontLabel.Text(hstring(L"Normal Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
     });
 
-    StackPanel themeRow;
-    themeRow.Orientation(Orientation::Horizontal);
-    themeRow.Spacing(10);
-    TextBlock themeLabel;
-    themeLabel.Text(hstring(L"Theme: " + workspace_.settings().theme.dark));
-    themeLabel.VerticalAlignment(VerticalAlignment::Center);
-    Button selectThemeBtn;
-    selectThemeBtn.Content(box_value(L"Select Theme with Preview\u2026"));
-    themeRow.Children().Append(themeLabel);
-    themeRow.Children().Append(selectThemeBtn);
-
-    CheckBox hiddenCheck; hiddenCheck.Content(box_value(L"Show Hidden Files")); hiddenCheck.IsChecked(workspace_.showsHiddenFiles());
-    CheckBox gitCheck; gitCheck.Content(box_value(L"Color Git working copies and show Git column")); gitCheck.IsChecked(workspace_.settings().files.gitColors);
-    CheckBox confirmDelCheck; confirmDelCheck.Content(box_value(L"Ask before Delete Immediately")); confirmDelCheck.IsChecked(workspace_.settings().files.confirmDelete);
+    CheckBox confirmDelCheck;
+    confirmDelCheck.Content(box_value(L"Ask before Delete Immediately"));
+    confirmDelCheck.IsChecked(workspace_.settings().files.confirmDelete);
 
     const auto diffTool = blitter::core::DiffTools::detectAuto();
     TextBlock diffInfo;
@@ -2320,18 +2326,10 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     diffInfo.TextWrapping(TextWrapping::Wrap);
     diffInfo.Opacity(0.8);
 
-    Button openTomlBtn;
-    openTomlBtn.Content(box_value(L"Open settings.toml in Editor"));
-    openTomlBtn.Click([this](auto&&, auto&&) { OnOpenSettingsFileClick(nullptr, nullptr); });
-
-    panel.Children().Append(fontRow);
+    panel.Children().Append(fontGrid);
     panel.Children().Append(fontSlider);
-    panel.Children().Append(themeRow);
-    panel.Children().Append(hiddenCheck);
-    panel.Children().Append(gitCheck);
     panel.Children().Append(confirmDelCheck);
     panel.Children().Append(diffInfo);
-    panel.Children().Append(openTomlBtn);
 
     ContentDialog dlg;
     dlg.XamlRoot(RootGrid().XamlRoot());
@@ -2342,19 +2340,10 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     dlg.DefaultButton(ContentDialogButton::Primary);
 
     auto weakSelf = get_weak();
-    auto dispatcher = DispatcherQueue();
-    selectThemeBtn.Click([dlg, weakSelf, dispatcher](auto&&, auto&&) {
-        dlg.Hide();
-        dispatcher.TryEnqueue([weakSelf]() {
-            if (auto strong = weakSelf.get()) strong->OnSelectThemeClick(nullptr, nullptr);
-        });
-    });
-    dlg.ShowAsync().Completed([weakSelf, hiddenCheck, gitCheck, confirmDelCheck](auto const& op, auto const&) {
+    dlg.ShowAsync().Completed([weakSelf, confirmDelCheck](auto const& op, auto const&) {
         if (op.GetResults() != ContentDialogResult::Primary) return;
         if (auto strong = weakSelf.get()) {
-            if (hiddenCheck.IsChecked().Value() != strong->workspace_.showsHiddenFiles()) strong->workspace_.toggleHiddenFiles();
             auto s = strong->workspace_.settings();
-            s.files.gitColors = gitCheck.IsChecked().Value();
             s.files.confirmDelete = confirmDelCheck.IsChecked().Value();
             strong->workspace_.setSettings(std::move(s));
             strong->saveWindowState();
@@ -4501,41 +4490,413 @@ void MainWindow::openGitCleanForPath(const std::wstring& folder) {
     const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
     if (!rootOpt.has_value()) { showInfoDialog(L"Git Clean", folder + L"\n\nis not inside a Git working copy."); return; }
     const auto repoRoot = *rootOpt;
+    const auto targetDir = folder.empty() ? repoRoot : folder;
+    const std::wstring winKey = L"git-clean|" + lowerStr(targetDir);
+    if (focusChildWindowIfOpen(winKey)) return;
 
-    StackPanel panel; panel.Spacing(8); panel.MinWidth(520);
+    Microsoft::UI::Xaml::Window cleanWin;
+    cleanWin.Title(hstring(L"Git Clean \u2014 " + targetDir));
+    cleanWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+    cleanWin.ExtendsContentIntoTitleBar(true);
+
+    if (auto aw = cleanWin.AppWindow()) {
+        applyAppIcon(aw);
+        int32_t w = 1440;
+        int32_t h = 960;
+        int32_t x = 120;
+        int32_t y = 80;
+        if (hwnd_) {
+            if (HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)) {
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoW(mon, &mi)) {
+                    const auto& wr = mi.rcWork;
+                    const int32_t monW = wr.right - wr.left;
+                    const int32_t monH = wr.bottom - wr.top;
+                    w = std::min<int32_t>(w, static_cast<int32_t>(monW * 0.85));
+                    h = std::min<int32_t>(h, static_cast<int32_t>(monH * 0.85));
+                    if (auto parentAw = AppWindow()) {
+                        const auto pPos = parentAw.Position();
+                        const auto pSz = parentAw.Size();
+                        x = pPos.X + (pSz.Width - w) / 2;
+                        y = pPos.Y + (pSz.Height - h) / 2;
+                    } else {
+                        x = wr.left + (monW - w) / 2;
+                        y = wr.top + (monH - h) / 2;
+                    }
+                    x = std::clamp<int32_t>(x, wr.left + 16, std::max<int32_t>(wr.left + 16, wr.right - w - 16));
+                    y = std::clamp<int32_t>(y, wr.top + 16, std::max<int32_t>(wr.top + 16, wr.bottom - h - 16));
+                }
+            }
+        }
+        aw.MoveAndResize({x, y, w, h});
+
+        const bool isDark = (RootGrid().ActualTheme() == ElementTheme::Dark);
+        Windows::UI::Color textCol = isDark
+            ? Windows::UI::ColorHelper::FromArgb(255, 240, 240, 240)
+            : Windows::UI::ColorHelper::FromArgb(255, 28, 28, 28);
+        Windows::UI::Color pageCol = isDark
+            ? Windows::UI::ColorHelper::FromArgb(255, 32, 32, 32)
+            : Windows::UI::ColorHelper::FromArgb(255, 243, 243, 243);
+        if (!resolvedTheme_.isSystem) {
+            textCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.text.r, resolvedTheme_.text.g, resolvedTheme_.text.b);
+            pageCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.background.r, resolvedTheme_.background.g, resolvedTheme_.background.b);
+        }
+        auto mix = [&](int pct) {
+            auto ch = [pct](uint8_t a, uint8_t b) { return static_cast<uint8_t>((a * (100 - pct) + b * pct) / 100); };
+            return Windows::UI::ColorHelper::FromArgb(255, ch(pageCol.R, textCol.R), ch(pageCol.G, textCol.G), ch(pageCol.B, textCol.B));
+        };
+        auto tb = aw.TitleBar();
+        tb.ButtonBackgroundColor(Windows::UI::Colors::Transparent());
+        tb.ButtonInactiveBackgroundColor(Windows::UI::Colors::Transparent());
+        tb.ButtonForegroundColor(textCol);
+        tb.ButtonInactiveForegroundColor(mix(50));
+        tb.ButtonHoverForegroundColor(textCol);
+        tb.ButtonHoverBackgroundColor(mix(12));
+        tb.ButtonPressedForegroundColor(textCol);
+        tb.ButtonPressedBackgroundColor(mix(20));
+    }
+    if (auto native = cleanWin.try_as<IWindowNative>()) {
+        HWND ch = nullptr;
+        native->get_WindowHandle(&ch);
+        const BOOL darkFlag = (RootGrid().ActualTheme() == ElementTheme::Dark) ? TRUE : FALSE;
+        DwmSetWindowAttribute(ch, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
+    }
+
+    Grid outerRoot;
+    outerRoot.RequestedTheme(RootGrid().ActualTheme());
+    if (!resolvedTheme_.isSystem) outerRoot.Background(makeBrush(resolvedTheme_.background));
+    RowDefinition or0; or0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition or1; or1.Height(GridLength{1, GridUnitType::Star});
+    outerRoot.RowDefinitions().Append(or0);
+    outerRoot.RowDefinitions().Append(or1);
+
+    // Modern integrated 40px title bar
+    Grid titleBarRow;
+    titleBarRow.Height(40);
+    titleBarRow.Padding(ThicknessHelper::FromLengths(14, 0, 140, 0));
+    titleBarRow.BorderThickness(ThicknessHelper::FromLengths(0, 0, 0, 1));
+    titleBarRow.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+    StackPanel titleStack; titleStack.Orientation(Orientation::Horizontal); titleStack.Spacing(8); titleStack.VerticalAlignment(VerticalAlignment::Center);
+    FontIcon titleIcon; titleIcon.Glyph(L"\uEA99"); titleIcon.FontSize(14);
+    TextBlock titleMain; titleMain.Text(hstring(L"Git Clean \u2014 " + blitter::core::Paths::fileName(targetDir))); titleMain.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); titleMain.FontSize(13); titleMain.VerticalAlignment(VerticalAlignment::Center);
+    TextBlock titleSub; titleSub.Text(hstring(targetDir)); titleSub.FontSize(12); titleSub.Opacity(0.65); titleSub.VerticalAlignment(VerticalAlignment::Center);
+    titleStack.Children().Append(titleIcon); titleStack.Children().Append(titleMain); titleStack.Children().Append(titleSub);
+    titleBarRow.Children().Append(titleStack);
+    Grid::SetRow(titleBarRow, 0);
+    outerRoot.Children().Append(titleBarRow);
+    cleanWin.SetTitleBar(titleBarRow);
+
+    Grid root;
+    root.Padding(ThicknessHelper::FromUniformLength(12));
+    root.RowSpacing(8);
+    Grid::SetRow(root, 1);
+    outerRoot.Children().Append(root);
+
+    RowDefinition r0; r0.Height(GridLength{1, GridUnitType::Auto}); // Options + Filter card
+    RowDefinition r1; r1.Height(GridLength{1, GridUnitType::Auto}); // Action buttons toolbar
+    RowDefinition r2; r2.Height(GridLength{1, GridUnitType::Star}); // Checkable preview ListView
+    RowDefinition r3; r3.Height(GridLength{1, GridUnitType::Auto}); // Bottom status bar
+    root.RowDefinitions().Append(r0);
+    root.RowDefinitions().Append(r1);
+    root.RowDefinitions().Append(r2);
+    root.RowDefinitions().Append(r3);
+
+    auto makeIconButton = [](const wchar_t* glyph, const wchar_t* label) {
+        Button btn;
+        StackPanel sp; sp.Orientation(Orientation::Horizontal); sp.Spacing(6);
+        FontIcon ic; ic.Glyph(glyph); ic.FontSize(13);
+        TextBlock tb; tb.Text(label);
+        sp.Children().Append(ic); sp.Children().Append(tb);
+        btn.Content(sp);
+        return btn;
+    };
+
+    // Row 0: Options & Filter card
+    Border optCard;
+    optCard.Padding(ThicknessHelper::FromUniformLength(10));
+    optCard.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
+    optCard.BorderThickness(ThicknessHelper::FromUniformLength(1));
+    optCard.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+
+    Grid optGrid;
+    optGrid.RowSpacing(8);
+    optGrid.ColumnSpacing(12);
+    RowDefinition ogr0; ogr0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition ogr1; ogr1.Height(GridLength{1, GridUnitType::Auto});
+    optGrid.RowDefinitions().Append(ogr0);
+    optGrid.RowDefinitions().Append(ogr1);
+    ColumnDefinition ogc0; ogc0.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition ogc1; ogc1.Width(GridLength{1, GridUnitType::Auto});
+    optGrid.ColumnDefinitions().Append(ogc0);
+    optGrid.ColumnDefinitions().Append(ogc1);
+
+    StackPanel checksRow;
+    checksRow.Orientation(Orientation::Horizontal);
+    checksRow.Spacing(16);
     CheckBox dirsCheck; dirsCheck.Content(box_value(L"Untracked folders too (-d)")); dirsCheck.IsChecked(true);
     CheckBox ignoredCheck; ignoredCheck.Content(box_value(L"Ignored files too (-x)")); ignoredCheck.IsChecked(false);
-    TextBlock listText; listText.FontFamily(FontFamily(L"Consolas")); listText.TextWrapping(TextWrapping::Wrap);
+    checksRow.Children().Append(dirsCheck);
+    checksRow.Children().Append(ignoredCheck);
+    Grid::SetRow(checksRow, 0); Grid::SetColumn(checksRow, 0); Grid::SetColumnSpan(checksRow, 2);
 
-    auto itemsPtr = std::make_shared<std::vector<std::wstring>>();
-    auto refreshPreview = [repoRoot, folder, dirsCheck, ignoredCheck, listText, itemsPtr]() {
-        *itemsPtr = blitter::git::GitRepository::previewClean(repoRoot, folder, dirsCheck.IsChecked().Value(), ignoredCheck.IsChecked().Value());
-        std::wostringstream ss;
-        ss << itemsPtr->size() << L" item(s) would be removed:\n";
-        for (std::size_t i = 0; i < std::min<std::size_t>(itemsPtr->size(), 15); ++i) ss << L"  " << (*itemsPtr)[i] << L"\n";
-        listText.Text(hstring(ss.str()));
+    TextBox filterBox;
+    filterBox.PlaceholderText(L"Filter previewed items by path\u2026");
+    Grid::SetRow(filterBox, 1); Grid::SetColumn(filterBox, 0);
+
+    StackPanel selBtns;
+    selBtns.Orientation(Orientation::Horizontal);
+    selBtns.Spacing(6);
+    Button checkAllBtn = makeIconButton(L"\uE73A", L"Check All");
+    Button uncheckAllBtn = makeIconButton(L"\uE739", L"Uncheck All");
+    Button refreshBtn = makeIconButton(L"\uE72C", L"Refresh");
+    selBtns.Children().Append(checkAllBtn);
+    selBtns.Children().Append(uncheckAllBtn);
+    selBtns.Children().Append(refreshBtn);
+    Grid::SetRow(selBtns, 1); Grid::SetColumn(selBtns, 1);
+
+    optGrid.Children().Append(checksRow);
+    optGrid.Children().Append(filterBox);
+    optGrid.Children().Append(selBtns);
+    optCard.Child(optGrid);
+    Grid::SetRow(optCard, 0);
+    root.Children().Append(optCard);
+
+    // Row 1: Distinct Safe (Recycle Bin) vs Destructive (Delete Immediately) action bar
+    StackPanel actionRow;
+    actionRow.Orientation(Orientation::Horizontal);
+    actionRow.Spacing(8);
+    Button recycleBtn = makeIconButton(L"\uE74D", L"Move Checked to Recycle Bin");
+    Button deleteNowBtn = makeIconButton(L"\uE711", L"Delete Checked Immediately\u2026");
+    if (auto critBrush = Application::Current().Resources().TryLookup(box_value(L"SystemFillColorCriticalBrush")).try_as<Brush>()) {
+        deleteNowBtn.BorderBrush(critBrush);
+        deleteNowBtn.Foreground(critBrush);
+    }
+    actionRow.Children().Append(recycleBtn);
+    actionRow.Children().Append(deleteNowBtn);
+    Grid::SetRow(actionRow, 1);
+    root.Children().Append(actionRow);
+
+    // Row 2: Checkable Preview ListView
+    ListView itemsList;
+    itemsList.SelectionMode(ListViewSelectionMode::Single);
+    Grid::SetRow(itemsList, 2);
+    root.Children().Append(itemsList);
+
+    // Row 3: Dedicated Bottom Status Bar
+    Border statusBar;
+    statusBar.Padding(ThicknessHelper::FromLengths(8, 5, 8, 5));
+    statusBar.BorderThickness(ThicknessHelper::FromLengths(0, 1, 0, 0));
+    statusBar.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+    TextBlock statusBarText;
+    statusBarText.FontSize(12);
+    statusBarText.Opacity(0.9);
+    statusBar.Child(statusBarText);
+    Grid::SetRow(statusBar, 3);
+    root.Children().Append(statusBar);
+
+    struct CleanItem {
+        std::wstring fullPath;
+        bool isDir = false;
+        bool checked = true;
     };
-    dirsCheck.Click([refreshPreview](auto&&, auto&&) { refreshPreview(); });
-    ignoredCheck.Click([refreshPreview](auto&&, auto&&) { refreshPreview(); });
-    refreshPreview();
+    struct CleanState {
+        std::vector<CleanItem> items;
+        double fSize = 13.0;
+        std::wstring fFamily = L"Segoe UI";
+    };
+    auto state = std::make_shared<CleanState>();
+    state->fSize = fontSize_;
+    state->fFamily = fontFamilyName_;
 
-    panel.Children().Append(dirsCheck); panel.Children().Append(ignoredCheck); panel.Children().Append(listText);
+    auto updateStatus = [state, statusBarText, recycleBtn, deleteNowBtn, targetDir]() {
+        std::size_t checkedCount = 0;
+        for (const auto& it : state->items) { if (it.checked) ++checkedCount; }
+        const bool anyChecked = (checkedCount > 0);
+        recycleBtn.IsEnabled(anyChecked);
+        deleteNowBtn.IsEnabled(anyChecked);
+        statusBarText.Text(hstring(
+            std::to_wstring(checkedCount) + L" of " + std::to_wstring(state->items.size()) +
+            L" item(s) checked for removal   |   Folder: " + targetDir +
+            L"   |   Ctrl+Mousewheel scales font"));
+    };
 
-    ContentDialog dlg;
-    dlg.XamlRoot(RootGrid().XamlRoot());
-    dlg.Title(box_value(L"Git Clean"));
-    dlg.Content(panel);
-    dlg.PrimaryButtonText(L"Move to Recycle Bin");
-    dlg.SecondaryButtonText(L"Delete for Good");
-    dlg.CloseButtonText(L"Cancel");
+    auto renderList = [state, itemsList, filterBox, updateStatus]() {
+        itemsList.Items().Clear();
+        const auto q = lowerStr(filterBox.Text().c_str());
+        FontFamily ff{hstring(state->fFamily)};
 
+        if (state->items.empty()) {
+            TextBlock emptyTb;
+            emptyTb.Text(L"Working copy is clean \u2014 no untracked items match the current options.");
+            emptyTb.Opacity(0.65);
+            emptyTb.FontSize(state->fSize);
+            itemsList.Items().Append(emptyTb);
+            updateStatus();
+            return;
+        }
+
+        for (std::size_t i = 0; i < state->items.size(); ++i) {
+            const auto& item = state->items[i];
+            if (!q.empty() && lowerStr(item.fullPath).find(q) == std::wstring::npos) continue;
+
+            Grid row;
+            row.ColumnSpacing(8);
+            row.Tag(box_value(static_cast<uint64_t>(i)));
+            ColumnDefinition c0; c0.Width(GridLength{1, GridUnitType::Auto});
+            ColumnDefinition c1; c1.Width(GridLength{20, GridUnitType::Pixel});
+            ColumnDefinition c2; c2.Width(GridLength{1, GridUnitType::Star});
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+            row.ColumnDefinitions().Append(c2);
+
+            CheckBox cb;
+            cb.IsChecked(item.checked);
+            cb.MinWidth(24);
+            cb.Click([state, i, cb, updateStatus](auto&&, auto&&) {
+                if (i < state->items.size()) {
+                    state->items[i].checked = cb.IsChecked().Value();
+                    updateStatus();
+                }
+            });
+            Grid::SetColumn(cb, 0);
+
+            FontIcon ic;
+            ic.Glyph(item.isDir ? L"\uE8B7" : L"\uE8A5");
+            ic.FontSize(state->fSize);
+            ic.VerticalAlignment(VerticalAlignment::Center);
+            Grid::SetColumn(ic, 1);
+
+            TextBlock pathTb;
+            pathTb.Text(hstring(item.fullPath));
+            pathTb.FontFamily(ff);
+            pathTb.FontSize(state->fSize);
+            pathTb.VerticalAlignment(VerticalAlignment::Center);
+            pathTb.TextTrimming(TextTrimming::CharacterEllipsis);
+            Grid::SetColumn(pathTb, 2);
+
+            row.Children().Append(cb);
+            row.Children().Append(ic);
+            row.Children().Append(pathTb);
+            itemsList.Items().Append(row);
+        }
+        updateStatus();
+    };
+
+    auto dispatcher = DispatcherQueue();
     auto weakSelf = get_weak();
-    dlg.ShowAsync().Completed([weakSelf, itemsPtr](auto const& op, auto const&) {
-        const auto res = op.GetResults();
-        if (res != ContentDialogResult::Primary && res != ContentDialogResult::Secondary) return;
-        blitter::git::GitRepository::executeClean(*itemsPtr, res == ContentDialogResult::Primary);
-        if (auto strong = weakSelf.get()) strong->reloadBothSides();
+
+    auto reloadPreview = [repoRoot, targetDir, dirsCheck, ignoredCheck, state, statusBarText, renderList, dispatcher]() {
+        const bool incDirs = dirsCheck.IsChecked().Value();
+        const bool incIgnored = ignoredCheck.IsChecked().Value();
+        statusBarText.Text(L"Scanning untracked files\u2026");
+        std::thread([repoRoot, targetDir, incDirs, incIgnored, state, renderList, dispatcher]() {
+            const auto paths = blitter::git::GitRepository::previewClean(repoRoot, targetDir, incDirs, incIgnored);
+            std::vector<CleanItem> next;
+            next.reserve(paths.size());
+            for (const auto& p : paths) {
+                const DWORD attrs = GetFileAttributesW(p.c_str());
+                const bool isDir = (attrs != INVALID_FILE_ATTRIBUTES) && ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0);
+                next.push_back({p, isDir, true});
+            }
+            dispatcher.TryEnqueue([state, next = std::move(next), renderList]() mutable {
+                state->items = std::move(next);
+                renderList();
+            });
+        }).detach();
+    };
+
+    dirsCheck.Click([reloadPreview](auto&&, auto&&) { reloadPreview(); });
+    ignoredCheck.Click([reloadPreview](auto&&, auto&&) { reloadPreview(); });
+    refreshBtn.Click([reloadPreview](auto&&, auto&&) { reloadPreview(); });
+    filterBox.TextChanged([renderList](auto&&, auto&&) { renderList(); });
+
+    checkAllBtn.Click([state, renderList](auto&&, auto&&) {
+        for (auto& it : state->items) it.checked = true;
+        renderList();
     });
+    uncheckAllBtn.Click([state, renderList](auto&&, auto&&) {
+        for (auto& it : state->items) it.checked = false;
+        renderList();
+    });
+
+    auto executeCleanChecked = [state, root, statusBarText, reloadPreview, dispatcher, weakSelf](bool toRecycleBin) {
+        std::vector<std::wstring> targets;
+        for (const auto& it : state->items) { if (it.checked) targets.push_back(it.fullPath); }
+        if (targets.empty()) return;
+
+        auto runNow = [targets, toRecycleBin, statusBarText, reloadPreview, dispatcher, weakSelf]() {
+            statusBarText.Text(toRecycleBin ? L"Moving checked items to Recycle Bin\u2026" : L"Deleting checked items immediately\u2026");
+            std::thread([targets, toRecycleBin, reloadPreview, dispatcher, weakSelf]() {
+                blitter::git::GitRepository::executeClean(targets, toRecycleBin);
+                dispatcher.TryEnqueue([reloadPreview, weakSelf]() {
+                    reloadPreview();
+                    if (auto strong = weakSelf.get()) strong->reloadBothSides();
+                });
+            }).detach();
+        };
+
+        if (toRecycleBin) {
+            runNow();
+            return;
+        }
+
+        ContentDialog confirm;
+        confirm.XamlRoot(root.XamlRoot());
+        confirm.Title(box_value(L"Delete Immediately"));
+        confirm.Content(box_value(hstring(L"Permanently delete " + std::to_wstring(targets.size()) + L" checked item(s)?\n\nThis bypasses the Recycle Bin and cannot be undone.")));
+        confirm.PrimaryButtonText(L"Delete Immediately");
+        confirm.CloseButtonText(L"Cancel");
+        confirm.DefaultButton(ContentDialogButton::Close);
+        confirm.ShowAsync().Completed([runNow](auto const& op, auto const& st) {
+            if (st == Windows::Foundation::AsyncStatus::Completed && op.GetResults() == ContentDialogResult::Primary) {
+                runNow();
+            }
+        });
+    };
+
+    recycleBtn.Click([executeCleanChecked](auto&&, auto&&) { executeCleanChecked(true); });
+    deleteNowBtn.Click([executeCleanChecked](auto&&, auto&&) { executeCleanChecked(false); });
+
+    itemsList.ContextRequested([itemsList, state](UIElement const& sender, ContextRequestedEventArgs const& args) {
+        if (auto src = args.OriginalSource().try_as<DependencyObject>()) {
+            DependencyObject cur = src;
+            while (cur) {
+                if (auto lvi = cur.try_as<ListViewItem>()) { lvi.IsSelected(true); break; }
+                cur = VisualTreeHelper::GetParent(cur);
+            }
+        }
+        auto sel = itemsList.SelectedItem().try_as<FrameworkElement>();
+        if (!sel || !sel.Tag()) return;
+        const auto idx = static_cast<std::size_t>(unbox_value_or<uint64_t>(sel.Tag(), state->items.size()));
+        if (idx >= state->items.size()) return;
+        const auto fullPath = state->items[idx].fullPath;
+
+        MenuFlyout flyout;
+        flyout.Items().Append(makeFlyoutItem(L"Reveal in Explorer", L"\uE838", [fullPath]() {
+            const auto a = L"/select,\"" + fullPath + L"\"";
+            ShellExecuteW(nullptr, L"open", L"explorer.exe", a.c_str(), nullptr, SW_SHOWNORMAL);
+        }));
+        flyout.Items().Append(makeFlyoutItem(L"Copy Path", L"\uE71B", [fullPath]() { copyTextToClipboard(fullPath); }));
+        Windows::Foundation::Point pt{};
+        if (args.TryGetPosition(sender, pt)) { FlyoutShowOptions opts; opts.Position(pt); flyout.ShowAt(sender, opts); }
+        else if (auto fe = sender.try_as<FrameworkElement>()) { flyout.ShowAt(fe); }
+        args.Handled(true);
+    });
+
+    root.PointerWheelChanged([state, renderList](auto&&, PointerRoutedEventArgs const& e) {
+        if (isKeyDown(Windows::System::VirtualKey::Control)) {
+            const auto delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
+            const double next = std::clamp(state->fSize + (delta > 0 ? 1.0 : -1.0), 8.0, 26.0);
+            if (next != state->fSize) { state->fSize = next; renderList(); }
+            e.Handled(true);
+        }
+    });
+
+    reloadPreview();
+    cleanWin.Content(outerRoot);
+    registerChildWindow(winKey, L"Git Clean \u2014 " + targetDir, cleanWin);
+    cleanWin.Activate();
 }
 
 // ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
         bool isHidden,
         double fontSize,
         Microsoft::UI::Xaml::Media::FontFamily const& fontFamily,
+        Microsoft::UI::Xaml::Media::FontFamily const& monoFontFamily,
         Microsoft::UI::Xaml::GridLength sizeColWidth,
         Microsoft::UI::Xaml::GridLength modColWidth,
         Microsoft::UI::Xaml::GridLength kindColWidth,
@@ -38,6 +39,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
           isHidden_(isHidden),
           fontSize_(fontSize),
           fontFamily_(fontFamily),
+          monoFontFamily_(monoFontFamily),
           sizeColWidth_(sizeColWidth),
           modColWidth_(modColWidth),
           kindColWidth_(kindColWidth),
@@ -58,6 +60,7 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
     double ItemOpacity() const noexcept { return isHidden_ ? 0.55 : 1.0; }
     double FontSize() const noexcept { return fontSize_; }
     Microsoft::UI::Xaml::Media::FontFamily FontFamily() const noexcept { return fontFamily_; }
+    Microsoft::UI::Xaml::Media::FontFamily MonoFontFamily() const noexcept { return monoFontFamily_; }
     Windows::UI::Text::FontWeight NameFontWeight() const noexcept {
         return isHighlighted_ ? Windows::UI::Text::FontWeights::Bold() : Windows::UI::Text::FontWeights::Normal();
     }
@@ -140,6 +143,7 @@ private:
     bool isEditing_ = false;
     double fontSize_ = 13.0;
     Microsoft::UI::Xaml::Media::FontFamily fontFamily_{nullptr};
+    Microsoft::UI::Xaml::Media::FontFamily monoFontFamily_{nullptr};
     Microsoft::UI::Xaml::GridLength sizeColWidth_{82.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
     Microsoft::UI::Xaml::GridLength modColWidth_{128.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
     Microsoft::UI::Xaml::GridLength kindColWidth_{96.0, Microsoft::UI::Xaml::GridUnitType::Pixel};

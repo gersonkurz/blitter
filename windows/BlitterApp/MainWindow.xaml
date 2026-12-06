@@ -32,10 +32,10 @@
                                  Visibility="{x:Bind EditVisibility, Mode=OneWay}"
                                  KeyDown="OnInlineRenameKeyDown" LostFocus="OnInlineRenameLostFocus" />
                     </Grid>
-                    <TextBlock Grid.Column="2" Text="{x:Bind SizeText}" FontSize="{x:Bind FontSize}" HorizontalAlignment="Right" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.85" />
-                    <TextBlock Grid.Column="3" Text="{x:Bind ModifiedText}" FontSize="{x:Bind FontSize}" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.85" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind SizeText}" FontSize="{x:Bind FontSize}" HorizontalAlignment="Right" FontFamily="{x:Bind MonoFontFamily}" VerticalAlignment="Center" Opacity="0.85" />
+                    <TextBlock Grid.Column="3" Text="{x:Bind ModifiedText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind MonoFontFamily}" VerticalAlignment="Center" Opacity="0.85" />
                     <TextBlock Grid.Column="4" Text="{x:Bind KindText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Opacity="0.75" />
-                    <TextBlock Grid.Column="5" Text="{x:Bind AttrText}" FontSize="{x:Bind FontSize}" FontFamily="Consolas" VerticalAlignment="Center" Opacity="0.75" />
+                    <TextBlock Grid.Column="5" Text="{x:Bind AttrText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind MonoFontFamily}" VerticalAlignment="Center" Opacity="0.75" />
                     <TextBlock Grid.Column="6" Text="{x:Bind GitText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" Foreground="{x:Bind NameBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 </Grid>
             </DataTemplate>
@@ -159,12 +159,6 @@
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="Select Theme…" Click="OnSelectThemeClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE790;" /></MenuFlyoutItem.Icon>
-                    </MenuFlyoutItem>
-                    <MenuFlyoutSubItem x:Name="ThemeSubMenu" Text="Theme">
-                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE790;" /></MenuFlyoutSubItem.Icon>
-                    </MenuFlyoutSubItem>
-                    <MenuFlyoutItem Text="Choose Font…" Click="OnChooseFontClick">
-                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8D2;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Zoom In" Click="OnZoomInClick" KeyboardAcceleratorTextOverride="Ctrl++">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A3;" /></MenuFlyoutItem.Icon>

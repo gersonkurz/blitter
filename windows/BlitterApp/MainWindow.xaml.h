@@ -67,7 +67,6 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnAboutClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnSettingsClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnSelectThemeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
-    void OnChooseFontClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnElevateClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnZoomInClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnZoomOutClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -152,7 +151,6 @@ struct MainWindow : MainWindowT<MainWindow> {
 private:
     void setupTitleBar();
     void updateTitleBarRegions();
-    void buildThemeMenu();
     void rebuildToolsMenu();
     void startSettingsWatcher();
     void runExternalTool(const blitter::model::ExternalToolConfig& tool);
@@ -178,6 +176,8 @@ private:
     void adjustFontSize(double delta);
     void setFontSize(double newSize);
     void setFontFamily(const std::wstring& family);
+    void setMonoFontFamily(const std::wstring& family);
+    void chooseFontDialog(bool fixedPitchOnly);
     void saveWindowState();
     void showInfoDialog(const std::wstring& title, const std::wstring& message);
     std::wstring activeGitTargetPath() const;
@@ -220,6 +220,7 @@ private:
 
     double fontSize_ = 13.0;
     std::wstring fontFamilyName_ = L"Segoe UI";
+    std::wstring monoFontFamilyName_ = L"Consolas";
     double colSizeWidth_ = 82.0;
     double colModWidth_ = 128.0;
     double colKindWidth_ = 96.0;
@@ -239,7 +240,6 @@ private:
         std::wstring label;
         Microsoft::UI::Xaml::Window window{nullptr};
     };
-    std::vector<std::pair<std::wstring, Microsoft::UI::Xaml::Controls::RadioMenuFlyoutItem>> themeMenuItems_;
     std::vector<TrackedChildWindow> childWindows_;
 
     // Inline rename tracking

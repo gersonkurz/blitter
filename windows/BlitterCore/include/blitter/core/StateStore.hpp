@@ -17,6 +17,7 @@ struct AppWindowState {
     bool showHidden = false;
     double fontSize = 13.0;
     std::wstring fontFamily = L"Segoe UI";
+    std::wstring monoFontFamily = L"Consolas";
     std::wstring themeLight = L"system";
     std::wstring themeDark = L"system";
     double leftTreeWidth = 210.0;

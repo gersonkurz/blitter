@@ -266,6 +266,7 @@ void testGitRepositoryAndAutomationPipe() {
     savedState.showHidden = true;
     savedState.fontSize = 15.0;
     savedState.fontFamily = L"Cascadia Code";
+    savedState.monoFontFamily = L"JetBrains Mono";
     savedState.themeDark = L"nord";
     savedState.leftTreeWidth = 260.0;
     CHECK(blitter::core::StateStore::save(savedState, stateFile));
@@ -275,6 +276,7 @@ void testGitRepositoryAndAutomationPipe() {
     CHECK(loadedState.leftPath == L"C:\\Projects" && loadedState.rightPath == L"C:\\Windows");
     CHECK(loadedState.activeSide == L"right" && loadedState.showHidden);
     CHECK(loadedState.fontSize == 15.0 && loadedState.fontFamily == L"Cascadia Code");
+    CHECK(loadedState.monoFontFamily == L"JetBrains Mono");
     CHECK(loadedState.themeDark == L"nord" && loadedState.leftTreeWidth == 260.0);
     std::error_code ec;
     std::filesystem::remove(stateFile, ec);
