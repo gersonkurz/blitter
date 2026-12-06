@@ -113,6 +113,16 @@ SolidColorBrush makeBrush(blitter::model::RgbColor c) {
     return SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, c.r, c.g, c.b));
 }
 
+void applyAppIcon(Microsoft::UI::Windowing::AppWindow const& aw) {
+    if (!aw) return;
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0) return;
+    const auto icoPath = blitter::core::Paths::join(blitter::core::Paths::parent(exePath), L"BlitterApp.ico");
+    if (GetFileAttributesW(icoPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        aw.SetIcon(hstring(icoPath));
+    }
+}
+
 struct WinUiThemeKey {
     const wchar_t* key;
     int baseIndex;
@@ -338,6 +348,7 @@ MainWindow::MainWindow()
     if (saved.activeSide == L"right") workspace_.activate(blitter::model::Side::Right);
 
     if (auto appWindow = AppWindow()) {
+        applyAppIcon(appWindow);
         if (saved.x >= 0 && saved.y >= 0) appWindow.MoveAndResize({saved.x, saved.y, saved.width, saved.height});
         else appWindow.Resize({saved.width, saved.height});
         if (saved.maximized) {
@@ -2589,6 +2600,7 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
 
     // Position centered within the parent MainWindow (clamped to the current monitor's work area)
     if (auto aw = logWin.AppWindow()) {
+        applyAppIcon(aw);
         int32_t w = 1160;
         int32_t h = 760;
         int32_t x = 120;
@@ -3275,6 +3287,7 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
 
     // Open spacious (~2x size, up to 90% of current monitor work area), centered in parent MainWindow
     if (auto aw = syncWin.AppWindow()) {
+        applyAppIcon(aw);
         int32_t w = 2160;
         int32_t h = 1440;
         int32_t x = 80;
@@ -3583,6 +3596,7 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
         diffWin.ExtendsContentIntoTitleBar(true);
 
         if (auto aw = diffWin.AppWindow()) {
+            applyAppIcon(aw);
             int32_t w = 1560;
             int32_t h = 1040;
             int32_t x = 120;

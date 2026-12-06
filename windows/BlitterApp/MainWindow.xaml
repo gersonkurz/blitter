@@ -61,6 +61,7 @@
         <Grid x:Name="TitleBarRow" Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto,Auto" MinHeight="46"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="12,0,4,0">
+                <Image Source="ms-appx:///BlitterApp.png" Width="18" Height="18" VerticalAlignment="Center" />
                 <TextBlock x:Name="TitleText" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <Border x:Name="AdminBadge" Visibility="Collapsed" CornerRadius="4" Padding="6,2"
                         Background="{ThemeResource SystemFillColorCautionBackgroundBrush}">
