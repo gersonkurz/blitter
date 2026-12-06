@@ -2585,8 +2585,60 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
     Microsoft::UI::Xaml::Window logWin;
     logWin.Title(hstring(L"Git Log \u2014 " + repoRoot));
     logWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+    logWin.ExtendsContentIntoTitleBar(true);
+
+    // Position centered within the parent MainWindow (clamped to the current monitor's work area)
     if (auto aw = logWin.AppWindow()) {
-        aw.Resize({1160, 760});
+        int32_t w = 1160;
+        int32_t h = 760;
+        int32_t x = 120;
+        int32_t y = 80;
+        if (auto parentAw = AppWindow()) {
+            const auto pPos = parentAw.Position();
+            const auto pSz = parentAw.Size();
+            w = std::min<int32_t>(w, std::max<int32_t>(760, pSz.Width - 60));
+            h = std::min<int32_t>(h, std::max<int32_t>(520, pSz.Height - 60));
+            x = pPos.X + (pSz.Width - w) / 2;
+            y = pPos.Y + (pSz.Height - h) / 2;
+        }
+        if (hwnd_) {
+            if (HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)) {
+                MONITORINFO mi{};
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoW(mon, &mi)) {
+                    const auto& wr = mi.rcWork;
+                    x = std::clamp<int32_t>(x, wr.left + 16, std::max<int32_t>(wr.left + 16, wr.right - w - 16));
+                    y = std::clamp<int32_t>(y, wr.top + 16, std::max<int32_t>(wr.top + 16, wr.bottom - h - 16));
+                }
+            }
+        }
+        aw.MoveAndResize({x, y, w, h});
+
+        // Style modern title bar caption buttons to match the active Base16 / System theme
+        const bool isDark = (RootGrid().ActualTheme() == ElementTheme::Dark);
+        Windows::UI::Color textCol = isDark
+            ? Windows::UI::ColorHelper::FromArgb(255, 240, 240, 240)
+            : Windows::UI::ColorHelper::FromArgb(255, 28, 28, 28);
+        Windows::UI::Color pageCol = isDark
+            ? Windows::UI::ColorHelper::FromArgb(255, 32, 32, 32)
+            : Windows::UI::ColorHelper::FromArgb(255, 243, 243, 243);
+        if (!resolvedTheme_.isSystem) {
+            textCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.text.r, resolvedTheme_.text.g, resolvedTheme_.text.b);
+            pageCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.background.r, resolvedTheme_.background.g, resolvedTheme_.background.b);
+        }
+        auto mix = [&](int pct) {
+            auto ch = [pct](uint8_t a, uint8_t b) { return static_cast<uint8_t>((a * (100 - pct) + b * pct) / 100); };
+            return Windows::UI::ColorHelper::FromArgb(255, ch(pageCol.R, textCol.R), ch(pageCol.G, textCol.G), ch(pageCol.B, textCol.B));
+        };
+        auto tb = aw.TitleBar();
+        tb.ButtonBackgroundColor(Windows::UI::Colors::Transparent());
+        tb.ButtonInactiveBackgroundColor(Windows::UI::Colors::Transparent());
+        tb.ButtonForegroundColor(textCol);
+        tb.ButtonInactiveForegroundColor(mix(50));
+        tb.ButtonHoverForegroundColor(textCol);
+        tb.ButtonHoverBackgroundColor(mix(12));
+        tb.ButtonPressedForegroundColor(textCol);
+        tb.ButtonPressedBackgroundColor(mix(20));
     }
     HWND logHwnd = nullptr;
     if (auto native = logWin.try_as<IWindowNative>()) {
@@ -2595,13 +2647,53 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
         DwmSetWindowAttribute(logHwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
     }
 
+    Grid outerRoot;
+    outerRoot.RequestedTheme(RootGrid().ActualTheme());
+    if (!resolvedTheme_.isSystem) {
+        outerRoot.Background(makeBrush(resolvedTheme_.background));
+    }
+    RowDefinition or0; or0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition or1; or1.Height(GridLength{1, GridUnitType::Star});
+    outerRoot.RowDefinitions().Append(or0);
+    outerRoot.RowDefinitions().Append(or1);
+
+    // Modern Integrated Title Bar Row
+    Grid titleBarRow;
+    titleBarRow.Height(40);
+    titleBarRow.Padding(ThicknessHelper::FromLengths(14, 0, 140, 0));
+    titleBarRow.BorderThickness(ThicknessHelper::FromLengths(0, 0, 0, 1));
+    titleBarRow.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+    StackPanel titleStack;
+    titleStack.Orientation(Orientation::Horizontal);
+    titleStack.Spacing(8);
+    titleStack.VerticalAlignment(VerticalAlignment::Center);
+    FontIcon titleIcon;
+    titleIcon.Glyph(L"\uE823");
+    titleIcon.FontSize(14);
+    TextBlock titleMain;
+    titleMain.Text(hstring(L"Git Log \u2014 " + blitter::core::Paths::fileName(repoRoot)));
+    titleMain.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    titleMain.FontSize(13);
+    titleMain.VerticalAlignment(VerticalAlignment::Center);
+    TextBlock titleSub;
+    titleSub.Text(hstring(repoRoot));
+    titleSub.FontSize(12);
+    titleSub.Opacity(0.65);
+    titleSub.VerticalAlignment(VerticalAlignment::Center);
+    titleStack.Children().Append(titleIcon);
+    titleStack.Children().Append(titleMain);
+    titleStack.Children().Append(titleSub);
+    titleBarRow.Children().Append(titleStack);
+    Grid::SetRow(titleBarRow, 0);
+    outerRoot.Children().Append(titleBarRow);
+    logWin.SetTitleBar(titleBarRow);
+
     Grid root;
     root.Padding(ThicknessHelper::FromUniformLength(10));
     root.RowSpacing(6);
-    root.RequestedTheme(RootGrid().ActualTheme());
-    if (!resolvedTheme_.isSystem) {
-        root.Background(makeBrush(resolvedTheme_.background));
-    }
+    Grid::SetRow(root, 1);
+    outerRoot.Children().Append(root);
+
     RowDefinition r0; r0.Height(GridLength{1, GridUnitType::Auto});
     RowDefinition r1; r1.Height(GridLength{1, GridUnitType::Auto});
     RowDefinition r2; r2.Height(GridLength{2, GridUnitType::Star});
@@ -2610,6 +2702,22 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
     root.RowDefinitions().Append(r1);
     root.RowDefinitions().Append(r2);
     root.RowDefinitions().Append(r3);
+
+    auto makeIconButton = [](const wchar_t* glyph, const wchar_t* label) {
+        Button btn;
+        StackPanel sp;
+        sp.Orientation(Orientation::Horizontal);
+        sp.Spacing(6);
+        FontIcon ic;
+        ic.Glyph(glyph);
+        ic.FontSize(13);
+        TextBlock tb;
+        tb.Text(label);
+        sp.Children().Append(ic);
+        sp.Children().Append(tb);
+        btn.Content(sp);
+        return btn;
+    };
 
     // Row 0: Smart Filter bar + Refresh + Status count
     Grid topBar;
@@ -2626,8 +2734,7 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
     ToolTipService::SetToolTip(filterBox, box_value(L"Supported syntax:\n  plain text / \"quoted phrase\"\n  -word or !word (exclude)\n  author:name  |  hash:abc  |  msg:text\n  date>dd.mm.yyyy  date>=dd.mm.yyyy  date<yyyy-mm-dd  date=dd.mm.yyyy\nCtrl+Mousewheel scales font size."));
     Grid::SetColumn(filterBox, 0);
 
-    Button refreshBtn;
-    refreshBtn.Content(box_value(L"Refresh"));
+    Button refreshBtn = makeIconButton(L"\uE72C", L"Refresh");
     Grid::SetColumn(refreshBtn, 1);
 
     TextBlock countText;
@@ -2718,11 +2825,9 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
     filesHeading.Text(L"Changed Files");
     filesHeading.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
     filesHeading.VerticalAlignment(VerticalAlignment::Center);
-    Button diffParentBtn;
-    diffParentBtn.Content(box_value(L"Diff with Parent"));
+    Button diffParentBtn = makeIconButton(L"\uE745", L"Diff with Parent");
     diffParentBtn.IsEnabled(false);
-    Button diffWorkingBtn;
-    diffWorkingBtn.Content(box_value(L"Diff with Working Copy"));
+    Button diffWorkingBtn = makeIconButton(L"\uE8A9", L"Diff with Working Copy");
     diffWorkingBtn.IsEnabled(false);
     filesToolbar.Children().Append(filesHeading);
     filesToolbar.Children().Append(diffParentBtn);
@@ -3085,7 +3190,7 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
     });
 
     populate();
-    logWin.Content(root);
+    logWin.Content(outerRoot);
     childWindows_.push_back(logWin);
     logWin.Closed([weakMain, logWin](auto&&, auto&&) {
         if (auto strong = weakMain.get()) {

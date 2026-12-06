@@ -353,6 +353,17 @@ on = "folder"
     CHECK(blitter::git::GitRepository::matchesLogFilter(c1, L"author:gerson \"MSI installer\" -broken"));
     CHECK(!blitter::git::GitRepository::matchesLogFilter(c1, L"author:gerson -MSI"));
     CHECK(blitter::git::GitRepository::matchesLogFilter(c1, L"hash:abcdef"));
+
+    // exportRevisionToTemp must produce DISTINCT temp files for <full-hash> vs <full-hash>~1!
+    if (!log.empty()) {
+        const auto files = blitter::git::GitRepository::loadCommitFiles(status.repoRoot, log[0].hash);
+        if (!files.empty()) {
+            const auto before = blitter::git::GitRepository::exportRevisionToTemp(status.repoRoot, log[0].hash + L"~1", files[0].relativePath, true);
+            const auto after = blitter::git::GitRepository::exportRevisionToTemp(status.repoRoot, log[0].hash, files[0].relativePath, true);
+            CHECK(before.has_value() && after.has_value());
+            CHECK(*before != *after);
+        }
+    }
 }
 
 } // namespace

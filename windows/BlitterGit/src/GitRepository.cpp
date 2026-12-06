@@ -277,11 +277,21 @@ std::optional<std::wstring> GitRepository::exportRevisionToTemp(
     if (!res.ok() && !allowEmptyIfMissing) return std::nullopt;
     wchar_t tempDir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tempDir);
-    std::wstring safeRev = rev;
+
+    // Split base revision and suffix (e.g. "<40-char-hash>~1") so truncating a long hash
+    // never drops "~1" and causes parent and child exports to collide on the same temp file!
+    std::wstring baseRev = rev;
+    std::wstring suffix;
+    if (const auto tilde = rev.find_first_of(L"~^"); tilde != std::wstring::npos) {
+        baseRev = rev.substr(0, tilde);
+        suffix = L"_" + rev.substr(tilde);
+    }
+    if (baseRev.size() > 10) baseRev.resize(10);
+    std::wstring safeRev = baseRev + suffix;
     for (auto& ch : safeRev) {
         if (!std::iswalnum(ch) && ch != L'_' && ch != L'-') ch = L'_';
     }
-    if (safeRev.size() > 12) safeRev.resize(12);
+
     const auto fileName = core::Paths::fileName(relativePath);
     const auto outPath = core::Paths::join(tempDir, L"blitter_" + safeRev + L"_" + fileName);
     std::ofstream out(outPath, std::ios::binary);
