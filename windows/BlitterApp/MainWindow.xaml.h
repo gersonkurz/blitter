@@ -100,6 +100,7 @@ struct MainWindow : MainWindowT<MainWindow> {
 
     // Context menus
     void OnHeaderContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
+    void OnToolbarContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
     void OnLeftListContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
     void OnRightListContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
     void OnLeftTreeContextRequested(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::ContextRequestedEventArgs const&);
@@ -163,6 +164,11 @@ private:
     void loadSideAsync(blitter::model::Side side, const std::wstring& folderPath);
     void reloadBothSides();
     void populateTreeRoots(Microsoft::UI::Xaml::Controls::TreeView const& tree);
+    void syncTreeToPath(blitter::model::Side side, const std::wstring& targetPath);
+    bool focusChildWindowIfOpen(const std::wstring& key);
+    void registerChildWindow(const std::wstring& key, const std::wstring& label, Microsoft::UI::Xaml::Window const& win);
+    void rebuildWindowMenu();
+    void updateWindowTitle();
     void applyTheme();
     void applyThemeToChrome();
     void applyColumnWidths();
@@ -227,8 +233,13 @@ private:
     blitter::model::Side dragSourceSide_ = blitter::model::Side::Left;
     std::vector<std::wstring> draggedPaths_;
 
+    struct TrackedChildWindow {
+        std::wstring key;
+        std::wstring label;
+        Microsoft::UI::Xaml::Window window{nullptr};
+    };
     std::vector<std::pair<std::wstring, Microsoft::UI::Xaml::Controls::RadioMenuFlyoutItem>> themeMenuItems_;
-    std::vector<Microsoft::UI::Xaml::Window> childWindows_;
+    std::vector<TrackedChildWindow> childWindows_;
 
     // Inline rename tracking
     BlitterApp::FileEntryViewModel editingVm_{nullptr};

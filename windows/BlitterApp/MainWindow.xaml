@@ -41,7 +41,7 @@
             </DataTemplate>
 
             <DataTemplate x:Key="FolderTreeTemplate" x:DataType="local:FolderNodeViewModel">
-                <TreeViewItem ItemsSource="{x:Bind Children}" HasUnrealizedChildren="{x:Bind HasUnrealizedChildren, Mode=TwoWay}">
+                <TreeViewItem ItemsSource="{x:Bind Children}" HasUnrealizedChildren="{x:Bind HasUnrealizedChildren, Mode=TwoWay}" IsExpanded="{x:Bind IsExpanded, Mode=TwoWay}">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon FontFamily="Segoe Fluent Icons" FontSize="{x:Bind FontSize, Mode=OneWay}" Glyph="{x:Bind Glyph}" VerticalAlignment="Center" />
                         <TextBlock Text="{x:Bind Name}" FontSize="{x:Bind FontSize, Mode=OneWay}" FontFamily="{x:Bind FontFamily, Mode=OneWay}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -228,6 +228,7 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A5;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuBarItem>
+                <MenuBarItem x:Name="WindowMenu" Title="Window" AccessKey="W" />
                 <MenuBarItem Title="Help" AccessKey="H">
                     <MenuFlyoutItem Text="About Blitter…" Click="OnAboutClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
@@ -236,7 +237,8 @@
             </MenuBar>
 
             <!-- Icon-only toolbar buttons directly in the title bar -->
-            <StackPanel x:Name="TitleToolBar" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="8,0,8,0">
+            <StackPanel x:Name="TitleToolBar" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="8,0,8,0"
+                        ContextRequested="OnToolbarContextRequested">
                 <ToggleButton x:Name="HiddenToggleButton" Click="OnToggleHiddenClick" Padding="6" ToolTipService.ToolTip="Show Hidden Files (Ctrl+H)">
                     <FontIcon Glyph="&#xE890;" FontSize="14" />
                 </ToggleButton>

@@ -359,6 +359,7 @@ MainWindow::MainWindow()
     setupTitleBar();
     buildThemeMenu();
     rebuildToolsMenu();
+    rebuildWindowMenu();
     startSettingsWatcher();
 
     Closed([this](auto&&, auto&&) { saveWindowState(); });
@@ -384,6 +385,7 @@ MainWindow::MainWindow()
     loadSideAsync(blitter::model::Side::Left, workspace_.state(blitter::model::Side::Left).location);
     loadSideAsync(blitter::model::Side::Right, workspace_.state(blitter::model::Side::Right).location);
     startAutomationServer();
+    updateWindowTitle();
     render();
 }
 
@@ -705,7 +707,220 @@ void MainWindow::populateTreeRoots(TreeView const& tree) {
     tree.ItemsSource(roots);
 }
 
+void MainWindow::syncTreeToPath(blitter::model::Side side, const std::wstring& targetPath) {
+    if (targetPath.empty()) return;
+    auto tree = (side == blitter::model::Side::Left) ? LeftTreeView() : RightTreeView();
+    auto roots = tree.ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>();
+    if (!roots || roots.Size() == 0) return;
+
+    const std::wstring normTarget = blitter::core::Paths::normalize(targetPath);
+    const std::wstring lowerTarget = lowerStr(normTarget);
+
+    // Find the longest-prefix matching root node (prefers Drive/Cloud/Favorite closest to targetPath)
+    BlitterApp::FolderNodeViewModel bestRoot{nullptr};
+    std::size_t bestLen = 0;
+    for (auto const& r : roots) {
+        const std::wstring rNorm = blitter::core::Paths::normalize(r.FullPath().c_str());
+        const std::wstring rLow = lowerStr(rNorm);
+        if (lowerTarget == rLow ||
+            (lowerTarget.size() > rLow.size() && lowerTarget.starts_with(rLow) &&
+             (rLow.back() == L'\\' || lowerTarget[rLow.size()] == L'\\'))) {
+            if (rLow.size() > bestLen) {
+                bestLen = rLow.size();
+                bestRoot = r;
+            }
+        }
+    }
+    if (!bestRoot) return;
+
+    const std::wstring rootPath = blitter::core::Paths::normalize(bestRoot.FullPath().c_str());
+    std::vector<std::wstring> segments;
+    if (lowerTarget.size() > bestLen) {
+        std::wstring rem = normTarget.substr(rootPath.size());
+        while (!rem.empty() && rem.front() == L'\\') rem.erase(rem.begin());
+        std::size_t pos = 0;
+        while (pos < rem.size()) {
+            const auto slash = rem.find(L'\\', pos);
+            const auto seg = (slash == std::wstring::npos) ? rem.substr(pos) : rem.substr(pos, slash - pos);
+            if (!seg.empty()) segments.push_back(seg);
+            if (slash == std::wstring::npos) break;
+            pos = slash + 1;
+        }
+    }
+
+    auto dispatcher = DispatcherQueue();
+    const bool showHidden = workspace_.showsHiddenFiles();
+    const double sz = fontSize_;
+    const std::wstring ffName = fontFamilyName_;
+
+    std::thread([dispatcher, tree, bestRoot, rootPath, segments, showHidden, sz, ffName]() {
+        // Pre-list subdirectories along each ancestor level off the UI thread
+        std::vector<std::pair<std::wstring, std::vector<std::wstring>>> levels;
+        std::wstring cur = rootPath;
+        for (std::size_t lvl = 0; lvl < segments.size(); ++lvl) {
+            auto outcome = blitter::core::listDirectory(cur);
+            std::vector<std::wstring> subs;
+            for (const auto& entry : outcome.entries) {
+                if (entry.kind == blitter::core::EntryKind::Directory && (showHidden || !entry.isHidden)) {
+                    subs.push_back(entry.name);
+                }
+            }
+            std::sort(subs.begin(), subs.end(), [](const auto& a, const auto& b) {
+                return blitter::model::Listing::naturalCompare(a, b) < 0;
+            });
+            levels.emplace_back(cur, std::move(subs));
+            cur = blitter::core::Paths::join(cur, segments[lvl]);
+        }
+
+        dispatcher.TryEnqueue([tree, bestRoot, segments, levels = std::move(levels), sz, ffName]() {
+            FontFamily ff{hstring(ffName)};
+            BlitterApp::FolderNodeViewModel node = bestRoot;
+            for (std::size_t lvl = 0; lvl < levels.size() && node; ++lvl) {
+                if (node.HasUnrealizedChildren() || node.Children().Size() == 0) {
+                    node.HasUnrealizedChildren(false);
+                    node.Children().Clear();
+                    for (const auto& name : levels[lvl].second) {
+                        node.Children().Append(make<FolderNodeViewModel>(
+                            hstring(name),
+                            hstring(blitter::core::Paths::join(levels[lvl].first, name)),
+                            L"\uE8B7", true, sz, ff));
+                    }
+                }
+                node.IsExpanded(true);
+                const std::wstring segLow = lowerStr(segments[lvl]);
+                BlitterApp::FolderNodeViewModel nextNode{nullptr};
+                for (auto const& ch : node.Children()) {
+                    if (lowerStr(ch.Name().c_str()) == segLow) {
+                        nextNode = ch;
+                        break;
+                    }
+                }
+                if (!nextNode) break;
+                node = nextNode;
+            }
+            if (node) {
+                tree.SelectedItem(node);
+            }
+        });
+    }).detach();
+}
+
+void MainWindow::updateWindowTitle() {
+    const bool elevated = blitter::core::StateStore::isProcessElevated();
+    const auto activeLoc = workspace_.state(workspace_.activeSide()).location;
+    std::wstring t = L"Blitter " BLITTER_VERSION_WSTR;
+    if (!activeLoc.empty()) t += L" \u2014 " + activeLoc;
+    if (elevated) t += L" [Administrator]";
+    Title(hstring(t));
+    rebuildWindowMenu();
+}
+
+bool MainWindow::focusChildWindowIfOpen(const std::wstring& key) {
+    for (auto& cw : childWindows_) {
+        if (cw.key == key && cw.window) {
+            cw.window.Activate();
+            if (auto native = cw.window.try_as<IWindowNative>()) {
+                HWND h = nullptr;
+                native->get_WindowHandle(&h);
+                if (h) {
+                    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+                    SetForegroundWindow(h);
+                }
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+void MainWindow::registerChildWindow(const std::wstring& key, const std::wstring& label, Microsoft::UI::Xaml::Window const& win) {
+    childWindows_.push_back({key, label, win});
+    rebuildWindowMenu();
+    auto weakSelf = get_weak();
+    win.Closed([weakSelf, key](auto&&, auto&&) {
+        if (auto strong = weakSelf.get()) {
+            auto& vec = strong->childWindows_;
+            vec.erase(std::remove_if(vec.begin(), vec.end(), [&](const TrackedChildWindow& cw) { return cw.key == key; }), vec.end());
+            strong->rebuildWindowMenu();
+        }
+    });
+}
+
+void MainWindow::rebuildWindowMenu() {
+    auto menu = WindowMenu();
+    if (!menu) return;
+    menu.Items().Clear();
+
+    const auto leftLoc = workspace_.state(blitter::model::Side::Left).location;
+    const auto rightLoc = workspace_.state(blitter::model::Side::Right).location;
+    const std::wstring mainLabel = L"Main Window  (" + blitter::core::Paths::fileName(leftLoc) + L"  |  " + blitter::core::Paths::fileName(rightLoc) + L")";
+    menu.Items().Append(makeFlyoutItem(mainLabel.c_str(), L"\uE737", [this]() { Activate(); }));
+
+    if (!childWindows_.empty()) {
+        menu.Items().Append(MenuFlyoutSeparator{});
+        for (const auto& cw : childWindows_) {
+            menu.Items().Append(makeFlyoutItem(cw.label.c_str(), L"\uE8A7", [w = cw.window]() {
+                if (w) w.Activate();
+            }));
+        }
+        menu.Items().Append(MenuFlyoutSeparator{});
+        menu.Items().Append(makeFlyoutItem(L"Close All Tool Windows", L"\uE711", [this]() {
+            auto copy = childWindows_;
+            for (auto& cw : copy) {
+                if (cw.window) cw.window.Close();
+            }
+        }));
+    } else {
+        menu.Items().Append(MenuFlyoutSeparator{});
+        MenuFlyoutItem none;
+        none.Text(L"No open Git / Diff windows");
+        none.IsEnabled(false);
+        menu.Items().Append(none);
+    }
+}
+
+void MainWindow::OnToolbarContextRequested(UIElement const& sender, ContextRequestedEventArgs const& args) {
+    MenuFlyout flyout;
+    const auto leftLoc = workspace_.state(blitter::model::Side::Left).location;
+    const auto rightLoc = workspace_.state(blitter::model::Side::Right).location;
+    const std::wstring mainLabel = L"Blitter Main  \u2014  " + leftLoc + L"  |  " + rightLoc;
+    flyout.Items().Append(makeFlyoutItem(mainLabel.c_str(), L"\uE737", [this]() { Activate(); }));
+
+    if (!childWindows_.empty()) {
+        flyout.Items().Append(MenuFlyoutSeparator{});
+        for (const auto& cw : childWindows_) {
+            flyout.Items().Append(makeFlyoutItem(cw.label.c_str(), L"\uE8A7", [w = cw.window]() {
+                if (w) w.Activate();
+            }));
+        }
+        flyout.Items().Append(MenuFlyoutSeparator{});
+        flyout.Items().Append(makeFlyoutItem(L"Close All Tool Windows", L"\uE711", [this]() {
+            auto copy = childWindows_;
+            for (auto& cw : copy) {
+                if (cw.window) cw.window.Close();
+            }
+        }));
+    } else {
+        flyout.Items().Append(MenuFlyoutSeparator{});
+        MenuFlyoutItem none;
+        none.Text(L"No open Git / Diff windows");
+        none.IsEnabled(false);
+        flyout.Items().Append(none);
+    }
+
+    Windows::Foundation::Point pt{};
+    if (args.TryGetPosition(sender, pt)) {
+        FlyoutShowOptions opts; opts.Position(pt);
+        flyout.ShowAt(sender, opts);
+    } else if (auto fe = sender.try_as<FrameworkElement>()) {
+        flyout.ShowAt(fe);
+    }
+    args.Handled(true);
+}
+
 void MainWindow::loadSideAsync(blitter::model::Side side, const std::wstring& folderPath) {
+    syncTreeToPath(side, folderPath);
+    updateWindowTitle();
     auto& cancelSlot = (side == blitter::model::Side::Left) ? leftCancel_ : rightCancel_;
     if (cancelSlot) cancelSlot->cancel();
     auto cancelFlag = std::make_shared<blitter::core::CancellationFlag>();
@@ -2592,6 +2807,8 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
         return;
     }
     const auto repoRoot = *rootOpt;
+    const std::wstring winKey = L"git-log|" + lowerStr(repoRoot);
+    if (focusChildWindowIfOpen(winKey)) return;
 
     Microsoft::UI::Xaml::Window logWin;
     logWin.Title(hstring(L"Git Log \u2014 " + repoRoot));
@@ -3203,13 +3420,7 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
 
     populate();
     logWin.Content(outerRoot);
-    childWindows_.push_back(logWin);
-    logWin.Closed([weakMain, logWin](auto&&, auto&&) {
-        if (auto strong = weakMain.get()) {
-            auto& vec = strong->childWindows_;
-            vec.erase(std::remove(vec.begin(), vec.end(), logWin), vec.end());
-        }
-    });
+    registerChildWindow(winKey, L"Git Log \u2014 " + repoRoot, logWin);
     logWin.Activate();
 }
 
@@ -3279,6 +3490,8 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
     const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
     if (!rootOpt.has_value()) { showInfoDialog(L"Git Sync", folder + L"\n\nis not inside a Git working copy."); return; }
     const auto repoRoot = *rootOpt;
+    const std::wstring winKey = L"git-sync|" + lowerStr(repoRoot);
+    if (focusChildWindowIfOpen(winKey)) return;
 
     Microsoft::UI::Xaml::Window syncWin;
     syncWin.Title(hstring(L"Git Sync \u2014 " + repoRoot));
@@ -3589,9 +3802,12 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
     auto dispatcher = DispatcherQueue();
     auto weakSelf = get_weak();
 
-    auto showCommitDiffsWindow = [this, repoRoot, syncWin, state, makeIconButton, weakSelf](const blitter::git::GitCommitEntry& commit) {
+    auto showCommitDiffsWindow = [this, repoRoot, syncWin, state, makeIconButton](const blitter::git::GitCommitEntry& commit) {
+        const std::wstring diffKey = L"git-diff|" + lowerStr(repoRoot) + L"|" + lowerStr(commit.hash);
+        if (focusChildWindowIfOpen(diffKey)) return;
+
         Microsoft::UI::Xaml::Window diffWin;
-        diffWin.Title(hstring(L"Commit Diffs \u2014 " + commit.shortHash));
+        diffWin.Title(hstring(L"Commit Diffs (" + commit.shortHash + L") \u2014 " + repoRoot));
         diffWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
         diffWin.ExtendsContentIntoTitleBar(true);
 
@@ -3937,13 +4153,7 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
 
         populateFiles();
         diffWin.Content(dOuter);
-        childWindows_.push_back(diffWin);
-        diffWin.Closed([weakSelf, diffWin](auto&&, auto&&) {
-            if (auto strong = weakSelf.get()) {
-                auto& vec = strong->childWindows_;
-                vec.erase(std::remove(vec.begin(), vec.end(), diffWin), vec.end());
-            }
-        });
+        registerChildWindow(diffKey, L"Commit Diffs (" + commit.shortHash + L") \u2014 " + repoRoot, diffWin);
         diffWin.Activate();
     };
 
@@ -4151,13 +4361,7 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
 
     renderDetails();
     syncWin.Content(outerRoot);
-    childWindows_.push_back(syncWin);
-    syncWin.Closed([weakSelf, syncWin](auto&&, auto&&) {
-        if (auto strong = weakSelf.get()) {
-            auto& vec = strong->childWindows_;
-            vec.erase(std::remove(vec.begin(), vec.end(), syncWin), vec.end());
-        }
-    });
+    registerChildWindow(winKey, L"Git Sync \u2014 " + repoRoot, syncWin);
     syncWin.Activate();
 }
 

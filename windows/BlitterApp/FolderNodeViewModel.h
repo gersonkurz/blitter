@@ -32,6 +32,14 @@ struct FolderNodeViewModel : FolderNodeViewModelT<FolderNodeViewModel> {
         }
     }
 
+    bool IsExpanded() const noexcept { return isExpanded_; }
+    void IsExpanded(bool value) {
+        if (isExpanded_ != value) {
+            isExpanded_ = value;
+            raiseChanged(L"IsExpanded");
+        }
+    }
+
     double FontSize() const noexcept { return fontSize_; }
     void FontSize(double value) {
         if (fontSize_ != value) {
@@ -64,6 +72,7 @@ private:
     hstring fullPath_;
     hstring glyph_;
     bool hasUnrealizedChildren_ = true;
+    bool isExpanded_ = false;
     double fontSize_ = 13.0;
     Microsoft::UI::Xaml::Media::FontFamily fontFamily_{nullptr};
     Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel> children_;
