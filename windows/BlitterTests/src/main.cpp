@@ -334,6 +334,25 @@ on = "folder"
     qfWs.setQuickFilter(blitter::model::Side::Right, L"Mu", true);
     CHECK(qfWs.state(blitter::model::Side::Right).visibleEntries.size() == 1);
     CHECK(qfWs.state(blitter::model::Side::Right).visibleEntries[0].entry.name == L"Music");
+
+    // Smart Git Log filter syntax: date>dd.mm.yyyy, date<=yyyy-mm-dd, author:, -negation, "quoted"
+    blitter::git::GitCommitEntry c1;
+    c1.hash = L"abcdef1234567890";
+    c1.shortHash = L"abcdef1";
+    c1.author = L"Gerson Kurz";
+    c1.date = L"04.12.2026 13:45";
+    c1.timestamp = 0; // test calendar-date fallback parsing from dd.mm.yyyy
+    c1.subject = L"Add MSI installer setup";
+    c1.body = L"Uses MSIS and WiX 7";
+
+    CHECK(blitter::git::GitRepository::matchesLogFilter(c1, L"date>01.12.2026"));
+    CHECK(!blitter::git::GitRepository::matchesLogFilter(c1, L"date>04.12.2026"));
+    CHECK(blitter::git::GitRepository::matchesLogFilter(c1, L"date>=04.12.2026"));
+    CHECK(blitter::git::GitRepository::matchesLogFilter(c1, L"date<2026-12-10"));
+    CHECK(blitter::git::GitRepository::matchesLogFilter(c1, L"date=04.12.2026"));
+    CHECK(blitter::git::GitRepository::matchesLogFilter(c1, L"author:gerson \"MSI installer\" -broken"));
+    CHECK(!blitter::git::GitRepository::matchesLogFilter(c1, L"author:gerson -MSI"));
+    CHECK(blitter::git::GitRepository::matchesLogFilter(c1, L"hash:abcdef"));
 }
 
 } // namespace

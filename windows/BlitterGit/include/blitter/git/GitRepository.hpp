@@ -29,7 +29,8 @@ struct GitCommitEntry {
     std::wstring hash;
     std::wstring shortHash;
     std::wstring author;
-    std::wstring date;
+    std::wstring date;       // e.g. "06.12.2026 13:10"
+    std::int64_t timestamp = 0; // Unix epoch seconds (%ct) for exact sorting & date> filtering
     std::wstring subject;
     std::wstring body;
 };
@@ -69,9 +70,13 @@ struct GitRepository {
         const core::CancellationFlag* cancel = nullptr);
 
     // Git Log
-    static std::vector<GitCommitEntry> loadLog(const std::wstring& repoRoot, const std::wstring& targetPath = {}, int limit = 200);
+    static std::vector<GitCommitEntry> loadLog(const std::wstring& repoRoot, const std::wstring& targetPath = {}, int limit = 300);
     static std::vector<GitChangedFile> loadCommitFiles(const std::wstring& repoRoot, const std::wstring& commitHash);
-    static std::optional<std::wstring> exportRevisionToTemp(const std::wstring& repoRoot, const std::wstring& rev, const std::wstring& relativePath);
+    static std::optional<std::wstring> exportRevisionToTemp(const std::wstring& repoRoot, const std::wstring& rev, const std::wstring& relativePath, bool allowEmptyIfMissing = false);
+    static core::GitCommandResult cherryPick(const std::wstring& repoRoot, const std::vector<std::wstring>& commitHashes);
+    /// Smart Git Log filter supporting plain text, "quoted phrases", -negation,
+    /// author:<text>, hash:<text>, msg:<text>, and date[> | >= | < | <= | =](dd.mm.yyyy | yyyy-mm-dd).
+    static bool matchesLogFilter(const GitCommitEntry& commit, const std::wstring& query);
 
     // Git Commit
     static std::vector<GitChangedFile> loadWorkingChanges(const std::wstring& repoRoot);

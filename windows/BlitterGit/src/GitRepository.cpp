@@ -4,6 +4,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <ctime>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -204,8 +205,8 @@ FolderGitStatus GitRepository::queryFolderStatus(
 
 std::vector<GitCommitEntry> GitRepository::loadLog(const std::wstring& repoRoot, const std::wstring& targetPath, int limit) {
     std::vector<std::wstring> args = {
-        L"log", L"-n", std::to_wstring(limit), L"--date=short",
-        L"--format=%H%x1f%h%x1f%an%x1f%ad%x1f%s%x1f%b%x1e",
+        L"log", L"-n", std::to_wstring(limit), L"--date=format:%d.%m.%Y %H:%M",
+        L"--format=%H%x1f%h%x1f%an%x1f%ad%x1f%ct%x1f%s%x1f%b%x1e",
     };
     if (!targetPath.empty()) {
         args.push_back(L"--");
@@ -233,15 +234,16 @@ std::vector<GitCommitEntry> GitRepository::loadLog(const std::wstring& repoRoot,
             fStart = fEnd + 1;
         }
 
-        if (fields.size() >= 5) {
+        if (fields.size() >= 6) {
             GitCommitEntry c;
             c.hash = trimEnd(utf8ToWide(fields[0]));
             if (!c.hash.empty() && c.hash.front() == L'\n') c.hash.erase(c.hash.begin());
             c.shortHash = utf8ToWide(fields[1]);
             c.author = utf8ToWide(fields[2]);
             c.date = utf8ToWide(fields[3]);
-            c.subject = utf8ToWide(fields[4]);
-            if (fields.size() >= 6) c.body = trimEnd(utf8ToWide(fields[5]));
+            try { c.timestamp = std::stoll(fields[4]); } catch (...) { c.timestamp = 0; }
+            c.subject = utf8ToWide(fields[5]);
+            if (fields.size() >= 7) c.body = trimEnd(utf8ToWide(fields[6]));
             if (!c.hash.empty()) commits.push_back(std::move(c));
         }
     }
@@ -249,7 +251,7 @@ std::vector<GitCommitEntry> GitRepository::loadLog(const std::wstring& repoRoot,
 }
 
 std::vector<GitChangedFile> GitRepository::loadCommitFiles(const std::wstring& repoRoot, const std::wstring& commitHash) {
-    const auto res = core::GitProcess::run(repoRoot, {L"diff-tree", L"--no-commit-id", L"--name-status", L"-r", commitHash});
+    const auto res = core::GitProcess::run(repoRoot, {L"diff-tree", L"--no-commit-id", L"--name-status", L"-r", L"--root", commitHash});
     std::vector<GitChangedFile> files;
     if (!res.ok()) return files;
 
@@ -258,26 +260,165 @@ std::vector<GitChangedFile> GitRepository::loadCommitFiles(const std::wstring& r
         if (tab == std::string::npos) continue;
         GitChangedFile f;
         f.statusCode = utf8ToWide(line.substr(0, tab));
-        f.relativePath = utf8ToWide(line.substr(tab + 1));
+        std::string pathPart = line.substr(tab + 1);
+        const auto tab2 = pathPart.find('\t');
+        if (tab2 != std::string::npos) pathPart = pathPart.substr(tab2 + 1); // rename target
+        f.relativePath = utf8ToWide(pathPart);
         files.push_back(std::move(f));
     }
     return files;
 }
 
 std::optional<std::wstring> GitRepository::exportRevisionToTemp(
-    const std::wstring& repoRoot, const std::wstring& rev, const std::wstring& relativePath) {
+    const std::wstring& repoRoot, const std::wstring& rev, const std::wstring& relativePath, bool allowEmptyIfMissing) {
     std::wstring gitPath = relativePath;
     std::replace(gitPath.begin(), gitPath.end(), L'\\', L'/');
     const auto res = core::GitProcess::run(repoRoot, {L"show", rev + L":" + gitPath});
-    if (!res.ok()) return std::nullopt;
+    if (!res.ok() && !allowEmptyIfMissing) return std::nullopt;
     wchar_t tempDir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tempDir);
+    std::wstring safeRev = rev;
+    for (auto& ch : safeRev) {
+        if (!std::iswalnum(ch) && ch != L'_' && ch != L'-') ch = L'_';
+    }
+    if (safeRev.size() > 12) safeRev.resize(12);
     const auto fileName = core::Paths::fileName(relativePath);
-    const auto outPath = core::Paths::join(tempDir, L"blitter_" + rev.substr(0, 7) + L"_" + fileName);
+    const auto outPath = core::Paths::join(tempDir, L"blitter_" + safeRev + L"_" + fileName);
     std::ofstream out(outPath, std::ios::binary);
     if (!out.is_open()) return std::nullopt;
-    out.write(res.stdoutUtf8.data(), static_cast<std::streamsize>(res.stdoutUtf8.size()));
+    if (res.ok()) {
+        out.write(res.stdoutUtf8.data(), static_cast<std::streamsize>(res.stdoutUtf8.size()));
+    }
     return outPath;
+}
+
+core::GitCommandResult GitRepository::cherryPick(const std::wstring& repoRoot, const std::vector<std::wstring>& commitHashes) {
+    if (commitHashes.empty()) {
+        core::GitCommandResult err;
+        err.stderrUtf8 = "No commits selected for cherry-pick.";
+        return err;
+    }
+    std::vector<std::wstring> args = {L"cherry-pick"};
+    for (const auto& h : commitHashes) args.push_back(h);
+    return core::GitProcess::run(repoRoot, args);
+}
+
+namespace {
+
+// Parses "dd.mm.yyyy" or "yyyy-mm-dd" into YYYYMMDD integer for reliable calendar-day comparison.
+std::optional<int> parseCalendarDate(std::wstring_view s) {
+    int a = 0, b = 0, c = 0;
+    wchar_t sep1 = 0, sep2 = 0;
+    std::wistringstream ss{std::wstring(s)};
+    if (!(ss >> a >> sep1 >> b >> sep2 >> c)) return std::nullopt;
+    if (sep1 != sep2) return std::nullopt;
+    int year = 0, month = 0, day = 0;
+    if (sep1 == L'.') {
+        day = a; month = b; year = c;
+    } else if (sep1 == L'-') {
+        year = a; month = b; day = c;
+    } else {
+        return std::nullopt;
+    }
+    if (year < 1970 || year > 2999 || month < 1 || month > 12 || day < 1 || day > 31) return std::nullopt;
+    return year * 10000 + month * 100 + day;
+}
+
+int commitCalendarDate(const GitCommitEntry& c) {
+    if (c.timestamp > 0) {
+        const std::time_t tt = static_cast<std::time_t>(c.timestamp);
+        std::tm localTm{};
+        if (localtime_s(&localTm, &tt) == 0) {
+            return (localTm.tm_year + 1900) * 10000 + (localTm.tm_mon + 1) * 100 + localTm.tm_mday;
+        }
+    }
+    // Fallback: parse date string prefix
+    const auto sp = c.date.find(L' ');
+    const auto d = parseCalendarDate(sp == std::wstring::npos ? std::wstring_view(c.date) : std::wstring_view(c.date).substr(0, sp));
+    return d.value_or(0);
+}
+
+std::vector<std::wstring> tokenizeQuery(const std::wstring& query) {
+    std::vector<std::wstring> tokens;
+    std::wstring cur;
+    bool inQuotes = false;
+    for (std::size_t i = 0; i < query.size(); ++i) {
+        const wchar_t ch = query[i];
+        if (ch == L'"') {
+            inQuotes = !inQuotes;
+        } else if (!inQuotes && std::iswspace(ch)) {
+            if (!cur.empty()) { tokens.push_back(std::move(cur)); cur.clear(); }
+        } else {
+            cur.push_back(ch);
+        }
+    }
+    if (!cur.empty()) tokens.push_back(std::move(cur));
+    return tokens;
+}
+
+} // namespace
+
+bool GitRepository::matchesLogFilter(const GitCommitEntry& commit, const std::wstring& query) {
+    const auto tokens = tokenizeQuery(query);
+    if (tokens.empty()) return true;
+
+    const auto hashL = lowerCopy(commit.hash);
+    const auto authorL = lowerCopy(commit.author);
+    const auto dateL = lowerCopy(commit.date);
+    const auto subjectL = lowerCopy(commit.subject);
+    const auto bodyL = lowerCopy(commit.body);
+    const int cDate = commitCalendarDate(commit);
+
+    for (auto tok : tokens) {
+        bool negate = false;
+        if (tok.size() > 1 && (tok.front() == L'-' || tok.front() == L'!')) {
+            negate = true;
+            tok.erase(tok.begin());
+        }
+        const auto tokL = lowerCopy(tok);
+        bool matched = false;
+
+        if (tokL.starts_with(L"date")) {
+            std::wstring_view rest(tokL);
+            rest.remove_prefix(4);
+            std::wstring_view op;
+            if (rest.starts_with(L">=") || rest.starts_with(L"<=")) {
+                op = rest.substr(0, 2); rest.remove_prefix(2);
+            } else if (rest.starts_with(L">") || rest.starts_with(L"<") || rest.starts_with(L"=") || rest.starts_with(L":")) {
+                op = rest.substr(0, 1); rest.remove_prefix(1);
+            }
+            if (auto targetDate = parseCalendarDate(rest); targetDate.has_value() && cDate > 0) {
+                if (op == L">") matched = (cDate > *targetDate);
+                else if (op == L">=") matched = (cDate >= *targetDate);
+                else if (op == L"<") matched = (cDate < *targetDate);
+                else if (op == L"<=") matched = (cDate <= *targetDate);
+                else matched = (cDate == *targetDate);
+            } else {
+                matched = (dateL.find(rest) != std::wstring::npos);
+            }
+        } else if (tokL.starts_with(L"author:") || tokL.starts_with(L"author=")) {
+            const auto val = tokL.substr(7);
+            matched = (authorL.find(val) != std::wstring::npos);
+        } else if (tokL.starts_with(L"hash:") || tokL.starts_with(L"hash=")) {
+            const auto val = tokL.substr(5);
+            matched = (hashL.find(val) != std::wstring::npos);
+        } else if (tokL.starts_with(L"msg:") || tokL.starts_with(L"msg=")) {
+            const auto val = tokL.substr(4);
+            matched = (subjectL.find(val) != std::wstring::npos || bodyL.find(val) != std::wstring::npos);
+        } else if (tokL.starts_with(L"message:") || tokL.starts_with(L"message=")) {
+            const auto val = tokL.substr(8);
+            matched = (subjectL.find(val) != std::wstring::npos || bodyL.find(val) != std::wstring::npos);
+        } else {
+            matched = (hashL.find(tokL) != std::wstring::npos ||
+                       authorL.find(tokL) != std::wstring::npos ||
+                       dateL.find(tokL) != std::wstring::npos ||
+                       subjectL.find(tokL) != std::wstring::npos ||
+                       bodyL.find(tokL) != std::wstring::npos);
+        }
+
+        if (negate ? matched : !matched) return false;
+    }
+    return true;
 }
 
 std::vector<GitChangedFile> GitRepository::loadWorkingChanges(const std::wstring& repoRoot) {

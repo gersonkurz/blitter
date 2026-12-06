@@ -228,6 +228,7 @@ private:
     std::vector<std::wstring> draggedPaths_;
 
     std::vector<std::pair<std::wstring, Microsoft::UI::Xaml::Controls::RadioMenuFlyoutItem>> themeMenuItems_;
+    std::vector<Microsoft::UI::Xaml::Window> childWindows_;
 
     // Inline rename tracking
     BlitterApp::FileEntryViewModel editingVm_{nullptr};

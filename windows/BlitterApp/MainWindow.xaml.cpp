@@ -2581,66 +2581,519 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
         return;
     }
     const auto repoRoot = *rootOpt;
-    const auto commits = blitter::git::GitRepository::loadLog(repoRoot, {}, 150);
 
-    StackPanel panel; panel.Spacing(8); panel.MinWidth(700);
-    TextBox filterBox; filterBox.PlaceholderText(L"Filter commits by message, author, or hash...");
-    ListView commitList; commitList.Height(220);
-    TextBlock msgText; msgText.FontFamily(FontFamily(L"Consolas")); msgText.TextWrapping(TextWrapping::Wrap);
-    ListView filesList; filesList.Height(130);
-    Button diffBtn; diffBtn.Content(box_value(L"Compare Selected File in Diff Tool")); diffBtn.IsEnabled(false);
+    Microsoft::UI::Xaml::Window logWin;
+    logWin.Title(hstring(L"Git Log \u2014 " + repoRoot));
+    logWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+    if (auto aw = logWin.AppWindow()) {
+        aw.Resize({1160, 760});
+    }
+    HWND logHwnd = nullptr;
+    if (auto native = logWin.try_as<IWindowNative>()) {
+        native->get_WindowHandle(&logHwnd);
+        const BOOL darkFlag = (RootGrid().ActualTheme() == ElementTheme::Dark) ? TRUE : FALSE;
+        DwmSetWindowAttribute(logHwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
+    }
 
-    auto filteredIndices = std::make_shared<std::vector<std::size_t>>();
-    auto currentFiles = std::make_shared<std::vector<blitter::git::GitChangedFile>>();
-    auto currentHash = std::make_shared<std::wstring>();
+    Grid root;
+    root.Padding(ThicknessHelper::FromUniformLength(10));
+    root.RowSpacing(6);
+    root.RequestedTheme(RootGrid().ActualTheme());
+    if (!resolvedTheme_.isSystem) {
+        root.Background(makeBrush(resolvedTheme_.background));
+    }
+    RowDefinition r0; r0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition r1; r1.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition r2; r2.Height(GridLength{2, GridUnitType::Star});
+    RowDefinition r3; r3.Height(GridLength{1, GridUnitType::Star});
+    root.RowDefinitions().Append(r0);
+    root.RowDefinitions().Append(r1);
+    root.RowDefinitions().Append(r2);
+    root.RowDefinitions().Append(r3);
 
-    auto populate = [commits, commitList, filteredIndices](const std::wstring& query) {
-        commitList.Items().Clear(); filteredIndices->clear();
-        const auto q = lowerStr(query);
-        for (std::size_t i = 0; i < commits.size(); ++i) {
-            const auto& c = commits[i];
-            const auto line = c.shortHash + L"  " + c.date + L"  " + c.author + L"  " + c.subject;
-            if (q.empty() || lowerStr(line).find(q) != std::wstring::npos) {
-                filteredIndices->push_back(i);
-                commitList.Items().Append(box_value(hstring(line)));
+    // Row 0: Smart Filter bar + Refresh + Status count
+    Grid topBar;
+    topBar.ColumnSpacing(8);
+    ColumnDefinition tc0; tc0.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition tc1; tc1.Width(GridLength{1, GridUnitType::Auto});
+    ColumnDefinition tc2; tc2.Width(GridLength{1, GridUnitType::Auto});
+    topBar.ColumnDefinitions().Append(tc0);
+    topBar.ColumnDefinitions().Append(tc1);
+    topBar.ColumnDefinitions().Append(tc2);
+
+    TextBox filterBox;
+    filterBox.PlaceholderText(L"Filter: text, \"phrase\", -exclude, author:name, hash:abc, date>01.11.2026, date<=2026-12-31");
+    ToolTipService::SetToolTip(filterBox, box_value(L"Supported syntax:\n  plain text / \"quoted phrase\"\n  -word or !word (exclude)\n  author:name  |  hash:abc  |  msg:text\n  date>dd.mm.yyyy  date>=dd.mm.yyyy  date<yyyy-mm-dd  date=dd.mm.yyyy\nCtrl+Mousewheel scales font size."));
+    Grid::SetColumn(filterBox, 0);
+
+    Button refreshBtn;
+    refreshBtn.Content(box_value(L"Refresh"));
+    Grid::SetColumn(refreshBtn, 1);
+
+    TextBlock countText;
+    countText.VerticalAlignment(VerticalAlignment::Center);
+    countText.Opacity(0.8);
+    Grid::SetColumn(countText, 2);
+
+    topBar.Children().Append(filterBox);
+    topBar.Children().Append(refreshBtn);
+    topBar.Children().Append(countText);
+    Grid::SetRow(topBar, 0);
+    root.Children().Append(topBar);
+
+    // Row 1: Sortable Multi-Column Header
+    Grid headerGrid;
+    headerGrid.Padding(ThicknessHelper::FromLengths(12, 2, 16, 4));
+    headerGrid.ColumnSpacing(8);
+    headerGrid.BorderThickness(ThicknessHelper::FromLengths(0, 0, 0, 1));
+    headerGrid.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+    ColumnDefinition hc0; hc0.Width(GridLength{84, GridUnitType::Pixel});
+    ColumnDefinition hc1; hc1.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition hc2; hc2.Width(GridLength{175, GridUnitType::Pixel});
+    ColumnDefinition hc3; hc3.Width(GridLength{148, GridUnitType::Pixel});
+    headerGrid.ColumnDefinitions().Append(hc0);
+    headerGrid.ColumnDefinitions().Append(hc1);
+    headerGrid.ColumnDefinitions().Append(hc2);
+    headerGrid.ColumnDefinitions().Append(hc3);
+
+    auto makeSortHeader = [](const wchar_t* label) {
+        Button b;
+        b.Content(box_value(label));
+        b.HorizontalAlignment(HorizontalAlignment::Stretch);
+        b.HorizontalContentAlignment(HorizontalAlignment::Left);
+        b.Background(SolidColorBrush(Windows::UI::Colors::Transparent()));
+        b.BorderThickness(ThicknessHelper::FromUniformLength(0));
+        b.Padding(ThicknessHelper::FromLengths(4, 2, 4, 2));
+        return b;
+    };
+    Button hashHdr = makeSortHeader(L"Hash"); Grid::SetColumn(hashHdr, 0);
+    Button msgHdr = makeSortHeader(L"Message"); Grid::SetColumn(msgHdr, 1);
+    Button authorHdr = makeSortHeader(L"Author"); Grid::SetColumn(authorHdr, 2);
+    Button dateHdr = makeSortHeader(L"Date \u25BC"); Grid::SetColumn(dateHdr, 3);
+    dateHdr.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    headerGrid.Children().Append(hashHdr);
+    headerGrid.Children().Append(msgHdr);
+    headerGrid.Children().Append(authorHdr);
+    headerGrid.Children().Append(dateHdr);
+    Grid::SetRow(headerGrid, 1);
+    root.Children().Append(headerGrid);
+
+    // Row 2: Multi-Select Commit ListView
+    ListView commitList;
+    commitList.SelectionMode(ListViewSelectionMode::Extended);
+    Grid::SetRow(commitList, 2);
+    root.Children().Append(commitList);
+
+    // Row 3: Commit Message (left) + Changed Files & Diff toolbar (right)
+    Grid bottomGrid;
+    bottomGrid.ColumnSpacing(10);
+    bottomGrid.Padding(ThicknessHelper::FromLengths(0, 6, 0, 0));
+    bottomGrid.BorderThickness(ThicknessHelper::FromLengths(0, 1, 0, 0));
+    bottomGrid.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+    ColumnDefinition bc0; bc0.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition bc1; bc1.Width(GridLength{1.3, GridUnitType::Star});
+    bottomGrid.ColumnDefinitions().Append(bc0);
+    bottomGrid.ColumnDefinitions().Append(bc1);
+
+    TextBox msgBox;
+    msgBox.Header(box_value(L"Commit Message"));
+    msgBox.IsReadOnly(true);
+    msgBox.AcceptsReturn(true);
+    msgBox.TextWrapping(TextWrapping::Wrap);
+    msgBox.FontFamily(FontFamily(L"Consolas"));
+    Grid::SetColumn(msgBox, 0);
+    bottomGrid.Children().Append(msgBox);
+
+    Grid filesPane;
+    filesPane.RowSpacing(6);
+    RowDefinition fr0; fr0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition fr1; fr1.Height(GridLength{1, GridUnitType::Star});
+    filesPane.RowDefinitions().Append(fr0);
+    filesPane.RowDefinitions().Append(fr1);
+
+    StackPanel filesToolbar;
+    filesToolbar.Orientation(Orientation::Horizontal);
+    filesToolbar.Spacing(8);
+    TextBlock filesHeading;
+    filesHeading.Text(L"Changed Files");
+    filesHeading.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    filesHeading.VerticalAlignment(VerticalAlignment::Center);
+    Button diffParentBtn;
+    diffParentBtn.Content(box_value(L"Diff with Parent"));
+    diffParentBtn.IsEnabled(false);
+    Button diffWorkingBtn;
+    diffWorkingBtn.Content(box_value(L"Diff with Working Copy"));
+    diffWorkingBtn.IsEnabled(false);
+    filesToolbar.Children().Append(filesHeading);
+    filesToolbar.Children().Append(diffParentBtn);
+    filesToolbar.Children().Append(diffWorkingBtn);
+    Grid::SetRow(filesToolbar, 0);
+    filesPane.Children().Append(filesToolbar);
+
+    ListView filesList;
+    filesList.SelectionMode(ListViewSelectionMode::Single);
+    Grid::SetRow(filesList, 1);
+    filesPane.Children().Append(filesList);
+
+    Grid::SetColumn(filesPane, 1);
+    bottomGrid.Children().Append(filesPane);
+    Grid::SetRow(bottomGrid, 3);
+    root.Children().Append(bottomGrid);
+
+    struct LogState {
+        std::vector<blitter::git::GitCommitEntry> commits;
+        std::vector<std::size_t> displayedIndices;
+        std::vector<blitter::git::GitChangedFile> currentFiles;
+        std::wstring currentHash;
+        int sortCol = 3; // 0=Hash, 1=Message, 2=Author, 3=Date
+        bool sortAsc = false;
+        double logFontSize = 13.0;
+        std::wstring logFontFamily = L"Segoe UI";
+    };
+    auto state = std::make_shared<LogState>();
+    state->logFontSize = fontSize_;
+    state->logFontFamily = fontFamilyName_;
+    state->commits = blitter::git::GitRepository::loadLog(repoRoot, {}, 400);
+
+    auto updateHeaders = [state, hashHdr, msgHdr, authorHdr, dateHdr]() {
+        const std::wstring arrow = state->sortAsc ? L" \u25B2" : L" \u25BC";
+        auto setHdr = [&](Button const& btn, const wchar_t* label, int col) {
+            const bool active = (state->sortCol == col);
+            btn.Content(box_value(hstring(active ? (std::wstring(label) + arrow) : std::wstring(label))));
+            btn.FontWeight(active ? Windows::UI::Text::FontWeights::SemiBold() : Windows::UI::Text::FontWeights::Normal());
+        };
+        setHdr(hashHdr, L"Hash", 0);
+        setHdr(msgHdr, L"Message", 1);
+        setHdr(authorHdr, L"Author", 2);
+        setHdr(dateHdr, L"Date", 3);
+    };
+
+    auto renderFiles = [state, filesList, filesHeading]() {
+        filesList.Items().Clear();
+        filesHeading.Text(hstring(L"Changed Files (" + std::to_wstring(state->currentFiles.size()) + L")"));
+        FontFamily ff{hstring(state->logFontFamily)};
+        FontFamily mono{L"Consolas"};
+        for (std::size_t i = 0; i < state->currentFiles.size(); ++i) {
+            const auto& f = state->currentFiles[i];
+            Grid row;
+            row.ColumnSpacing(8);
+            row.Tag(box_value(static_cast<uint64_t>(i)));
+            ColumnDefinition c0; c0.Width(GridLength{36, GridUnitType::Pixel});
+            ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Star});
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+
+            TextBlock stTb;
+            stTb.Text(hstring(f.statusCode));
+            stTb.FontFamily(mono);
+            stTb.FontSize(state->logFontSize);
+            stTb.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+            Grid::SetColumn(stTb, 0);
+
+            TextBlock pathTb;
+            pathTb.Text(hstring(f.relativePath));
+            pathTb.FontFamily(ff);
+            pathTb.FontSize(state->logFontSize);
+            pathTb.TextTrimming(TextTrimming::CharacterEllipsis);
+            Grid::SetColumn(pathTb, 1);
+
+            row.Children().Append(stTb);
+            row.Children().Append(pathTb);
+            filesList.Items().Append(row);
+        }
+    };
+
+    auto populate = [state, commitList, filterBox, countText, msgBox, updateHeaders]() {
+        updateHeaders();
+        msgBox.FontSize(state->logFontSize);
+        const std::wstring query = filterBox.Text().c_str();
+
+        state->displayedIndices.clear();
+        for (std::size_t i = 0; i < state->commits.size(); ++i) {
+            if (blitter::git::GitRepository::matchesLogFilter(state->commits[i], query)) {
+                state->displayedIndices.push_back(i);
             }
         }
-    };
-    auto diffSelected = [repoRoot, currentHash, currentFiles, filesList]() {
-        const auto idx = filesList.SelectedIndex();
-        if (idx < 0 || static_cast<std::size_t>(idx) >= currentFiles->size()) return;
-        const auto& rel = (*currentFiles)[static_cast<std::size_t>(idx)].relativePath;
-        const auto after = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, *currentHash, rel);
-        const auto before = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, *currentHash + L"~1", rel);
-        if (before.has_value() && after.has_value()) blitter::core::DiffTools::launchCompare(*before, *after);
+
+        std::stable_sort(state->displayedIndices.begin(), state->displayedIndices.end(), [&](std::size_t aIdx, std::size_t bIdx) {
+            const auto& a = state->commits[aIdx];
+            const auto& b = state->commits[bIdx];
+            int cmp = 0;
+            if (state->sortCol == 0) cmp = lowerStr(a.shortHash).compare(lowerStr(b.shortHash));
+            else if (state->sortCol == 1) cmp = lowerStr(a.subject).compare(lowerStr(b.subject));
+            else if (state->sortCol == 2) cmp = lowerStr(a.author).compare(lowerStr(b.author));
+            else cmp = (a.timestamp < b.timestamp) ? -1 : (a.timestamp > b.timestamp ? 1 : 0);
+            return state->sortAsc ? (cmp < 0) : (cmp > 0);
+        });
+
+        commitList.Items().Clear();
+        FontFamily ff{hstring(state->logFontFamily)};
+        FontFamily mono{L"Consolas"};
+        for (std::size_t idx : state->displayedIndices) {
+            const auto& c = state->commits[idx];
+            Grid row;
+            row.ColumnSpacing(8);
+            row.Padding(ThicknessHelper::FromLengths(0, 1, 0, 1));
+            row.Tag(box_value(static_cast<uint64_t>(idx)));
+            ColumnDefinition c0; c0.Width(GridLength{84, GridUnitType::Pixel});
+            ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Star});
+            ColumnDefinition c2; c2.Width(GridLength{175, GridUnitType::Pixel});
+            ColumnDefinition c3; c3.Width(GridLength{148, GridUnitType::Pixel});
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+            row.ColumnDefinitions().Append(c2);
+            row.ColumnDefinitions().Append(c3);
+
+            TextBlock hTb; hTb.Text(hstring(c.shortHash)); hTb.FontFamily(mono); hTb.FontSize(state->logFontSize); hTb.Opacity(0.85); Grid::SetColumn(hTb, 0);
+            TextBlock sTb; sTb.Text(hstring(c.subject)); sTb.FontFamily(ff); sTb.FontSize(state->logFontSize); sTb.TextTrimming(TextTrimming::CharacterEllipsis); Grid::SetColumn(sTb, 1);
+            TextBlock aTb; aTb.Text(hstring(c.author)); aTb.FontFamily(ff); aTb.FontSize(state->logFontSize); aTb.TextTrimming(TextTrimming::CharacterEllipsis); aTb.Opacity(0.85); Grid::SetColumn(aTb, 2);
+            TextBlock dTb; dTb.Text(hstring(c.date)); dTb.FontFamily(mono); dTb.FontSize(state->logFontSize); dTb.Opacity(0.85); Grid::SetColumn(dTb, 3);
+
+            row.Children().Append(hTb);
+            row.Children().Append(sTb);
+            row.Children().Append(aTb);
+            row.Children().Append(dTb);
+            commitList.Items().Append(row);
+        }
+
+        countText.Text(hstring(std::to_wstring(state->displayedIndices.size()) + L" / " + std::to_wstring(state->commits.size()) + L" commits"));
     };
 
-    filterBox.TextChanged([populate, filterBox](auto&&, auto&&) { populate(filterBox.Text().c_str()); });
-    commitList.SelectionChanged([commits, commitList, filteredIndices, msgText, filesList, currentFiles, currentHash, diffBtn, repoRoot](auto&&, auto&&) {
-        const auto idx = commitList.SelectedIndex();
-        filesList.Items().Clear(); currentFiles->clear(); diffBtn.IsEnabled(false);
-        if (idx >= 0 && static_cast<std::size_t>(idx) < filteredIndices->size()) {
-            const auto& c = commits[(*filteredIndices)[static_cast<std::size_t>(idx)]];
-            *currentHash = c.hash;
-            msgText.Text(hstring(c.hash + L"  (" + c.author + L", " + c.date + L")\n" + c.subject + (c.body.empty() ? L"" : L"\n" + c.body)));
-            *currentFiles = blitter::git::GitRepository::loadCommitFiles(repoRoot, c.hash);
-            for (const auto& f : *currentFiles) filesList.Items().Append(box_value(hstring(f.statusCode + L"  " + f.relativePath)));
+    auto toggleSort = [state, populate](int col) {
+        if (state->sortCol == col) state->sortAsc = !state->sortAsc;
+        else { state->sortCol = col; state->sortAsc = (col != 3); }
+        populate();
+    };
+    hashHdr.Click([toggleSort](auto&&, auto&&) { toggleSort(0); });
+    msgHdr.Click([toggleSort](auto&&, auto&&) { toggleSort(1); });
+    authorHdr.Click([toggleSort](auto&&, auto&&) { toggleSort(2); });
+    dateHdr.Click([toggleSort](auto&&, auto&&) { toggleSort(3); });
+
+    filterBox.TextChanged([populate](auto&&, auto&&) { populate(); });
+    refreshBtn.Click([state, repoRoot, populate](auto&&, auto&&) {
+        state->commits = blitter::git::GitRepository::loadLog(repoRoot, {}, 400);
+        populate();
+    });
+
+    auto getSelectedCommitIndices = [commitList]() {
+        std::vector<std::size_t> out;
+        for (auto const& item : commitList.SelectedItems()) {
+            if (auto fe = item.try_as<FrameworkElement>(); fe && fe.Tag()) {
+                out.push_back(static_cast<std::size_t>(unbox_value_or<uint64_t>(fe.Tag(), 0)));
+            }
+        }
+        return out;
+    };
+
+    auto diffFileWithParent = [repoRoot, state, filesList, root]() {
+        const int idx = filesList.SelectedIndex();
+        if (idx < 0 || static_cast<std::size_t>(idx) >= state->currentFiles.size() || state->currentHash.empty()) return;
+        const auto& rel = state->currentFiles[static_cast<std::size_t>(idx)].relativePath;
+        const auto before = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, state->currentHash + L"~1", rel, true);
+        const auto after = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, state->currentHash, rel, true);
+        if (!before.has_value() || !after.has_value() || !blitter::core::DiffTools::launchCompare(*before, *after)) {
+            ContentDialog dlg;
+            dlg.XamlRoot(root.XamlRoot());
+            dlg.Title(box_value(L"Compare File"));
+            dlg.Content(box_value(L"No diff tool found (install Beyond Compare, WinMerge, or Visual Studio Code)."));
+            dlg.CloseButtonText(L"OK");
+            dlg.ShowAsync();
+        }
+    };
+
+    auto diffFileWithWorking = [repoRoot, state, filesList, root]() {
+        const int idx = filesList.SelectedIndex();
+        if (idx < 0 || static_cast<std::size_t>(idx) >= state->currentFiles.size() || state->currentHash.empty()) return;
+        const auto& rel = state->currentFiles[static_cast<std::size_t>(idx)].relativePath;
+        const auto revFile = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, state->currentHash, rel, true);
+        const auto localFile = blitter::core::Paths::join(repoRoot, rel);
+        if (!revFile.has_value() || !blitter::core::DiffTools::launchCompare(*revFile, localFile)) {
+            ContentDialog dlg;
+            dlg.XamlRoot(root.XamlRoot());
+            dlg.Title(box_value(L"Compare with Working Copy"));
+            dlg.Content(box_value(L"Could not launch diff tool for " + localFile));
+            dlg.CloseButtonText(L"OK");
+            dlg.ShowAsync();
+        }
+    };
+
+    commitList.SelectionChanged([state, repoRoot, msgBox, diffParentBtn, diffWorkingBtn, renderFiles, getSelectedCommitIndices](auto&&, auto&&) {
+        const auto sel = getSelectedCommitIndices();
+        state->currentFiles.clear();
+        state->currentHash.clear();
+        diffParentBtn.IsEnabled(false);
+        diffWorkingBtn.IsEnabled(false);
+        if (sel.size() == 1 && sel[0] < state->commits.size()) {
+            const auto& c = state->commits[sel[0]];
+            state->currentHash = c.hash;
+            msgBox.Text(hstring(c.hash + L"\r\nAuthor: " + c.author + L"  |  Date: " + c.date + L"\r\n\r\n" + c.subject + (c.body.empty() ? L"" : L"\r\n\r\n" + c.body)));
+            state->currentFiles = blitter::git::GitRepository::loadCommitFiles(repoRoot, c.hash);
+        } else if (sel.size() > 1) {
+            msgBox.Text(hstring(std::to_wstring(sel.size()) + L" commits selected. Right-click to Copy to Clipboard or Cherry-Pick."));
+        } else {
+            msgBox.Text(L"");
+        }
+        renderFiles();
+    });
+
+    // Commit list right-click context menu (Copy to Clipboard, Copy Hash, Cherry-Pick)
+    auto weakMain = get_weak();
+    auto dispatcher = DispatcherQueue();
+    commitList.ContextRequested([state, repoRoot, commitList, root, getSelectedCommitIndices, populate, weakMain, dispatcher](UIElement const& sender, ContextRequestedEventArgs const& args) {
+        if (auto src = args.OriginalSource().try_as<DependencyObject>()) {
+            DependencyObject cur = src;
+            while (cur) {
+                if (auto lvi = cur.try_as<ListViewItem>()) {
+                    if (!lvi.IsSelected()) {
+                        commitList.SelectedItems().Clear();
+                        lvi.IsSelected(true);
+                    }
+                    break;
+                }
+                cur = VisualTreeHelper::GetParent(cur);
+            }
+        }
+
+        const auto sel = getSelectedCommitIndices();
+        if (sel.empty()) return;
+
+        MenuFlyout flyout;
+        flyout.Items().Append(makeFlyoutItem(L"Copy to Clipboard", L"\uE8C8", [state, sel]() {
+            std::wostringstream ss;
+            for (std::size_t i = 0; i < sel.size(); ++i) {
+                if (sel[i] >= state->commits.size()) continue;
+                const auto& c = state->commits[sel[i]];
+                if (i > 0) ss << L"\r\n---\r\n";
+                ss << L"Commit: " << c.hash << L"\r\nAuthor: " << c.author << L"\r\nDate:   " << c.date << L"\r\n\r\n" << c.subject;
+                if (!c.body.empty()) ss << L"\r\n\r\n" << c.body;
+            }
+            copyTextToClipboard(ss.str());
+        }));
+        flyout.Items().Append(makeFlyoutItem(L"Copy Commit Hash(es)", L"\uE71B", [state, sel]() {
+            std::wstring joined;
+            for (std::size_t idx : sel) {
+                if (idx >= state->commits.size()) continue;
+                if (!joined.empty()) joined += L"\r\n";
+                joined += state->commits[idx].hash;
+            }
+            copyTextToClipboard(joined);
+        }));
+        flyout.Items().Append(MenuFlyoutSeparator{});
+        const std::wstring cpLabel = (sel.size() == 1)
+            ? L"Cherry-Pick this Commit\u2026"
+            : (L"Cherry-Pick " + std::to_wstring(sel.size()) + L" Commits\u2026");
+        flyout.Items().Append(makeFlyoutItem(cpLabel.c_str(), L"\uE895", [state, sel, repoRoot, root, populate, weakMain, dispatcher]() {
+            // Sort chronologically (oldest first) so multi-commit cherry-pick applies cleanly in order
+            auto ordered = sel;
+            std::sort(ordered.begin(), ordered.end(), [&](std::size_t a, std::size_t b) {
+                return state->commits[a].timestamp < state->commits[b].timestamp;
+            });
+            std::vector<std::wstring> hashes;
+            std::wostringstream summary;
+            summary << L"Cherry-pick into current branch of:\n" << repoRoot << L"\n\n";
+            for (std::size_t idx : ordered) {
+                hashes.push_back(state->commits[idx].hash);
+                summary << L"  " << state->commits[idx].shortHash << L"  " << state->commits[idx].subject << L"\n";
+            }
+
+            ContentDialog confirm;
+            confirm.XamlRoot(root.XamlRoot());
+            confirm.Title(box_value(L"Git Cherry-Pick"));
+            confirm.Content(box_value(hstring(summary.str())));
+            confirm.PrimaryButtonText(L"Cherry-Pick");
+            confirm.CloseButtonText(L"Cancel");
+            confirm.DefaultButton(ContentDialogButton::Primary);
+            confirm.ShowAsync().Completed([hashes, repoRoot, state, root, populate, weakMain, dispatcher](auto const& op, auto const& status) {
+                if (status != Windows::Foundation::AsyncStatus::Completed || op.GetResults() != ContentDialogResult::Primary) return;
+                std::thread([hashes, repoRoot, state, root, populate, weakMain, dispatcher]() {
+                    const auto res = blitter::git::GitRepository::cherryPick(repoRoot, hashes);
+                    const auto updated = blitter::git::GitRepository::loadLog(repoRoot, {}, 400);
+                    const auto msg = utf8ToWide(res.stdoutUtf8 + (res.stderrUtf8.empty() ? "" : "\n" + res.stderrUtf8));
+                    dispatcher.TryEnqueue([resOk = res.ok(), msg, updated, state, root, populate, weakMain]() {
+                        state->commits = updated;
+                        populate();
+                        if (auto strong = weakMain.get()) strong->reloadBothSides();
+                        ContentDialog doneDlg;
+                        doneDlg.XamlRoot(root.XamlRoot());
+                        doneDlg.Title(box_value(resOk ? L"Cherry-Pick Succeeded" : L"Cherry-Pick Failed"));
+                        doneDlg.Content(box_value(hstring(msg.empty() ? (resOk ? L"Commit(s) cherry-picked cleanly." : L"Cherry-pick failed.") : msg)));
+                        doneDlg.CloseButtonText(L"OK");
+                        doneDlg.ShowAsync();
+                    });
+                }).detach();
+            });
+        }));
+
+        Windows::Foundation::Point pt{};
+        if (args.TryGetPosition(sender, pt)) {
+            FlyoutShowOptions opts; opts.Position(pt);
+            flyout.ShowAt(sender, opts);
+        } else if (auto fe = sender.try_as<FrameworkElement>()) {
+            flyout.ShowAt(fe);
+        }
+        args.Handled(true);
+    });
+
+    // Changed files list: selection, double-click diff, and context menu
+    filesList.SelectionChanged([filesList, diffParentBtn, diffWorkingBtn](auto&&, auto&&) {
+        const bool hasSel = (filesList.SelectedIndex() >= 0);
+        diffParentBtn.IsEnabled(hasSel);
+        diffWorkingBtn.IsEnabled(hasSel);
+    });
+    filesList.DoubleTapped([diffFileWithParent](auto&&, auto&&) { diffFileWithParent(); });
+    diffParentBtn.Click([diffFileWithParent](auto&&, auto&&) { diffFileWithParent(); });
+    diffWorkingBtn.Click([diffFileWithWorking](auto&&, auto&&) { diffFileWithWorking(); });
+
+    filesList.ContextRequested([state, repoRoot, filesList, diffFileWithParent, diffFileWithWorking](UIElement const& sender, ContextRequestedEventArgs const& args) {
+        const int idx = filesList.SelectedIndex();
+        if (idx < 0 || static_cast<std::size_t>(idx) >= state->currentFiles.size()) return;
+        const auto rel = state->currentFiles[static_cast<std::size_t>(idx)].relativePath;
+        const auto fullLocal = blitter::core::Paths::join(repoRoot, rel);
+
+        MenuFlyout flyout;
+        flyout.Items().Append(makeFlyoutItem(L"Compare with Previous Revision", L"\uE745", [diffFileWithParent]() { diffFileWithParent(); }));
+        flyout.Items().Append(makeFlyoutItem(L"Compare with Working Copy", L"\uE8A9", [diffFileWithWorking]() { diffFileWithWorking(); }));
+        flyout.Items().Append(MenuFlyoutSeparator{});
+        flyout.Items().Append(makeFlyoutItem(L"Copy Relative Path", L"\uE71B", [rel]() { copyTextToClipboard(rel); }));
+        flyout.Items().Append(makeFlyoutItem(L"Reveal in Explorer", L"\uE838", [fullLocal]() {
+            const auto a = L"/select,\"" + fullLocal + L"\"";
+            ShellExecuteW(nullptr, L"open", L"explorer.exe", a.c_str(), nullptr, SW_SHOWNORMAL);
+        }));
+
+        Windows::Foundation::Point pt{};
+        if (args.TryGetPosition(sender, pt)) {
+            FlyoutShowOptions opts; opts.Position(pt);
+            flyout.ShowAt(sender, opts);
+        } else if (auto fe = sender.try_as<FrameworkElement>()) {
+            flyout.ShowAt(fe);
+        }
+        args.Handled(true);
+    });
+
+    // Ctrl+Mousewheel font scaling across the entire Git Log window
+    root.PointerWheelChanged([state, populate, renderFiles](auto&&, PointerRoutedEventArgs const& e) {
+        if (isKeyDown(Windows::System::VirtualKey::Control)) {
+            const auto delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
+            const double next = std::clamp(state->logFontSize + (delta > 0 ? 1.0 : -1.0), 8.0, 26.0);
+            if (next != state->logFontSize) {
+                state->logFontSize = next;
+                populate();
+                renderFiles();
+            }
+            e.Handled(true);
         }
     });
-    filesList.SelectionChanged([filesList, diffBtn](auto&&, auto&&) { diffBtn.IsEnabled(filesList.SelectedIndex() >= 0); });
-    filesList.DoubleTapped([diffSelected](auto&&, auto&&) { diffSelected(); });
-    diffBtn.Click([diffSelected](auto&&, auto&&) { diffSelected(); });
-    populate(L"");
 
-    panel.Children().Append(filterBox); panel.Children().Append(commitList);
-    panel.Children().Append(msgText); panel.Children().Append(filesList); panel.Children().Append(diffBtn);
-
-    ContentDialog dlg;
-    dlg.XamlRoot(RootGrid().XamlRoot());
-    dlg.Title(box_value(hstring(L"Git Log \u2014 " + repoRoot)));
-    dlg.Content(panel);
-    dlg.CloseButtonText(L"Close");
-    dlg.ShowAsync();
+    populate();
+    logWin.Content(root);
+    childWindows_.push_back(logWin);
+    logWin.Closed([weakMain, logWin](auto&&, auto&&) {
+        if (auto strong = weakMain.get()) {
+            auto& vec = strong->childWindows_;
+            vec.erase(std::remove(vec.begin(), vec.end(), logWin), vec.end());
+        }
+    });
+    logWin.Activate();
 }
 
 void MainWindow::openGitCommitForPath(const std::wstring& folder) {
