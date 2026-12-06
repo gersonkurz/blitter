@@ -3273,26 +3273,31 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
     syncWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
     syncWin.ExtendsContentIntoTitleBar(true);
 
-    // Center inside parent MainWindow, clamped to current monitor work area
+    // Open spacious (~2x size, up to 90% of current monitor work area), centered in parent MainWindow
     if (auto aw = syncWin.AppWindow()) {
-        int32_t w = 1080;
-        int32_t h = 720;
-        int32_t x = 140;
-        int32_t y = 90;
-        if (auto parentAw = AppWindow()) {
-            const auto pPos = parentAw.Position();
-            const auto pSz = parentAw.Size();
-            w = std::min<int32_t>(w, std::max<int32_t>(760, pSz.Width - 60));
-            h = std::min<int32_t>(h, std::max<int32_t>(520, pSz.Height - 60));
-            x = pPos.X + (pSz.Width - w) / 2;
-            y = pPos.Y + (pSz.Height - h) / 2;
-        }
+        int32_t w = 2160;
+        int32_t h = 1440;
+        int32_t x = 80;
+        int32_t y = 60;
         if (hwnd_) {
             if (HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)) {
                 MONITORINFO mi{};
                 mi.cbSize = sizeof(mi);
                 if (GetMonitorInfoW(mon, &mi)) {
                     const auto& wr = mi.rcWork;
+                    const int32_t monW = wr.right - wr.left;
+                    const int32_t monH = wr.bottom - wr.top;
+                    w = std::min<int32_t>(w, static_cast<int32_t>(monW * 0.90));
+                    h = std::min<int32_t>(h, static_cast<int32_t>(monH * 0.90));
+                    if (auto parentAw = AppWindow()) {
+                        const auto pPos = parentAw.Position();
+                        const auto pSz = parentAw.Size();
+                        x = pPos.X + (pSz.Width - w) / 2;
+                        y = pPos.Y + (pSz.Height - h) / 2;
+                    } else {
+                        x = wr.left + (monW - w) / 2;
+                        y = wr.top + (monH - h) / 2;
+                    }
                     x = std::clamp<int32_t>(x, wr.left + 16, std::max<int32_t>(wr.left + 16, wr.right - w - 16));
                     y = std::clamp<int32_t>(y, wr.top + 16, std::max<int32_t>(wr.top + 16, wr.bottom - h - 16));
                 }
@@ -3377,14 +3382,16 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
     Grid::SetRow(root, 1);
     outerRoot.Children().Append(root);
 
-    RowDefinition r0; r0.Height(GridLength{1, GridUnitType::Auto}); // Branch + Repo info card
+    RowDefinition r0; r0.Height(GridLength{1, GridUnitType::Auto}); // Branch / Upstream / Remote controls card
     RowDefinition r1; r1.Height(GridLength{1, GridUnitType::Auto}); // Action toolbar (with icons)
     RowDefinition r2; r2.Height(GridLength{2, GridUnitType::Star}); // Outgoing (Unpushed) & Incoming commit lists
     RowDefinition r3; r3.Height(GridLength{1, GridUnitType::Star}); // Git Output console
+    RowDefinition r4; r4.Height(GridLength{1, GridUnitType::Auto}); // Dedicated Status Bar
     root.RowDefinitions().Append(r0);
     root.RowDefinitions().Append(r1);
     root.RowDefinitions().Append(r2);
     root.RowDefinitions().Append(r3);
+    root.RowDefinitions().Append(r4);
 
     auto makeIconButton = [](const wchar_t* glyph, const wchar_t* label) {
         Button btn;
@@ -3399,36 +3406,60 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
         return btn;
     };
 
-    // Row 0: Branch switcher + Remote / Upstream / Status summary card
+    // Row 0: Structured controls for Local Branch, Upstream, and Remote
     Border headerCard;
     headerCard.Padding(ThicknessHelper::FromUniformLength(10));
     headerCard.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
     headerCard.BorderThickness(ThicknessHelper::FromUniformLength(1));
     headerCard.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
 
-    StackPanel cardStack;
-    cardStack.Spacing(8);
+    Grid controlsGrid;
+    controlsGrid.RowSpacing(8);
+    controlsGrid.ColumnSpacing(10);
+    RowDefinition cgr0; cgr0.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition cgr1; cgr1.Height(GridLength{1, GridUnitType::Auto});
+    controlsGrid.RowDefinitions().Append(cgr0);
+    controlsGrid.RowDefinitions().Append(cgr1);
+    ColumnDefinition cgc0; cgc0.Width(GridLength{1, GridUnitType::Auto});
+    ColumnDefinition cgc1; cgc1.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition cgc2; cgc2.Width(GridLength{1, GridUnitType::Auto});
+    ColumnDefinition cgc3; cgc3.Width(GridLength{1.4, GridUnitType::Star});
+    controlsGrid.ColumnDefinitions().Append(cgc0);
+    controlsGrid.ColumnDefinitions().Append(cgc1);
+    controlsGrid.ColumnDefinitions().Append(cgc2);
+    controlsGrid.ColumnDefinitions().Append(cgc3);
 
-    StackPanel branchRow;
-    branchRow.Orientation(Orientation::Horizontal);
-    branchRow.Spacing(8);
     TextBlock branchLbl; branchLbl.Text(L"Local Branch:"); branchLbl.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); branchLbl.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetRow(branchLbl, 0); Grid::SetColumn(branchLbl, 0);
+
+    StackPanel branchControls;
+    branchControls.Orientation(Orientation::Horizontal);
+    branchControls.Spacing(8);
     ComboBox branchCombo; branchCombo.MinWidth(220);
     Button switchBranchBtn = makeIconButton(L"\uE8AB", L"Switch Branch");
     Button refreshBtn = makeIconButton(L"\uE72C", L"Refresh");
-    branchRow.Children().Append(branchLbl);
-    branchRow.Children().Append(branchCombo);
-    branchRow.Children().Append(switchBranchBtn);
-    branchRow.Children().Append(refreshBtn);
+    branchControls.Children().Append(branchCombo);
+    branchControls.Children().Append(switchBranchBtn);
+    branchControls.Children().Append(refreshBtn);
+    Grid::SetRow(branchControls, 0); Grid::SetColumn(branchControls, 1); Grid::SetColumnSpan(branchControls, 3);
 
-    TextBlock infoText;
-    infoText.TextWrapping(TextWrapping::Wrap);
-    infoText.FontFamily(FontFamily(L"Consolas"));
-    infoText.Opacity(0.9);
+    TextBlock upstreamLbl; upstreamLbl.Text(L"Upstream:"); upstreamLbl.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); upstreamLbl.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetRow(upstreamLbl, 1); Grid::SetColumn(upstreamLbl, 0);
+    TextBox upstreamBox; upstreamBox.IsReadOnly(true); upstreamBox.FontFamily(FontFamily(L"Consolas"));
+    Grid::SetRow(upstreamBox, 1); Grid::SetColumn(upstreamBox, 1);
 
-    cardStack.Children().Append(branchRow);
-    cardStack.Children().Append(infoText);
-    headerCard.Child(cardStack);
+    TextBlock remoteLbl; remoteLbl.Text(L"Remote:"); remoteLbl.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); remoteLbl.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetRow(remoteLbl, 1); Grid::SetColumn(remoteLbl, 2);
+    TextBox remoteBox; remoteBox.IsReadOnly(true); remoteBox.FontFamily(FontFamily(L"Consolas"));
+    Grid::SetRow(remoteBox, 1); Grid::SetColumn(remoteBox, 3);
+
+    controlsGrid.Children().Append(branchLbl);
+    controlsGrid.Children().Append(branchControls);
+    controlsGrid.Children().Append(upstreamLbl);
+    controlsGrid.Children().Append(upstreamBox);
+    controlsGrid.Children().Append(remoteLbl);
+    controlsGrid.Children().Append(remoteBox);
+    headerCard.Child(controlsGrid);
     Grid::SetRow(headerCard, 0);
     root.Children().Append(headerCard);
 
@@ -3462,36 +3493,53 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
     Grid::SetRow(toolbarScroll, 1);
     root.Children().Append(toolbarScroll);
 
-    // Row 2: Resizable Outgoing (Unpushed) & Incoming Commits lists
-    Grid previewGrid;
-    previewGrid.ColumnSpacing(10);
-    ColumnDefinition pc0; pc0.Width(GridLength{1, GridUnitType::Star});
-    ColumnDefinition pc1; pc1.Width(GridLength{1, GridUnitType::Star});
-    previewGrid.ColumnDefinitions().Append(pc0);
-    previewGrid.ColumnDefinitions().Append(pc1);
-
-    Grid outPane; outPane.RowSpacing(4);
+    // Row 2: Full-width Outgoing / Unpushed Commits pane with multi-column header
+    Grid outPane;
+    outPane.RowSpacing(4);
     RowDefinition orp0; orp0.Height(GridLength{1, GridUnitType::Auto});
-    RowDefinition orp1; orp1.Height(GridLength{1, GridUnitType::Star});
-    outPane.RowDefinitions().Append(orp0); outPane.RowDefinitions().Append(orp1);
-    TextBlock outTitle; outTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); Grid::SetRow(outTitle, 0);
-    ListView outList; Grid::SetRow(outList, 1);
-    outPane.Children().Append(outTitle); outPane.Children().Append(outList);
-    Grid::SetColumn(outPane, 0);
+    RowDefinition orp1; orp1.Height(GridLength{1, GridUnitType::Auto});
+    RowDefinition orp2; orp2.Height(GridLength{1, GridUnitType::Star});
+    outPane.RowDefinitions().Append(orp0);
+    outPane.RowDefinitions().Append(orp1);
+    outPane.RowDefinitions().Append(orp2);
 
-    Grid inPane; inPane.RowSpacing(4);
-    RowDefinition irp0; irp0.Height(GridLength{1, GridUnitType::Auto});
-    RowDefinition irp1; irp1.Height(GridLength{1, GridUnitType::Star});
-    inPane.RowDefinitions().Append(irp0); inPane.RowDefinitions().Append(irp1);
-    TextBlock inTitle; inTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); Grid::SetRow(inTitle, 0);
-    ListView inList; Grid::SetRow(inList, 1);
-    inPane.Children().Append(inTitle); inPane.Children().Append(inList);
-    Grid::SetColumn(inPane, 1);
+    TextBlock outTitle;
+    outTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    Grid::SetRow(outTitle, 0);
 
-    previewGrid.Children().Append(outPane);
-    previewGrid.Children().Append(inPane);
-    Grid::SetRow(previewGrid, 2);
-    root.Children().Append(previewGrid);
+    Grid outHeader;
+    outHeader.Padding(ThicknessHelper::FromLengths(12, 2, 16, 4));
+    outHeader.ColumnSpacing(8);
+    outHeader.BorderThickness(ThicknessHelper::FromLengths(0, 0, 0, 1));
+    outHeader.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+    ColumnDefinition oh0; oh0.Width(GridLength{84, GridUnitType::Pixel});
+    ColumnDefinition oh1; oh1.Width(GridLength{1, GridUnitType::Star});
+    ColumnDefinition oh2; oh2.Width(GridLength{175, GridUnitType::Pixel});
+    ColumnDefinition oh3; oh3.Width(GridLength{148, GridUnitType::Pixel});
+    outHeader.ColumnDefinitions().Append(oh0);
+    outHeader.ColumnDefinitions().Append(oh1);
+    outHeader.ColumnDefinitions().Append(oh2);
+    outHeader.ColumnDefinitions().Append(oh3);
+    auto makeColLabel = [](const wchar_t* text, int col) {
+        TextBlock tb; tb.Text(text); tb.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); tb.Opacity(0.75);
+        Grid::SetColumn(tb, col);
+        return tb;
+    };
+    outHeader.Children().Append(makeColLabel(L"Hash", 0));
+    outHeader.Children().Append(makeColLabel(L"Message", 1));
+    outHeader.Children().Append(makeColLabel(L"Author", 2));
+    outHeader.Children().Append(makeColLabel(L"Date", 3));
+    Grid::SetRow(outHeader, 1);
+
+    ListView outList;
+    outList.SelectionMode(ListViewSelectionMode::Extended);
+    Grid::SetRow(outList, 2);
+
+    outPane.Children().Append(outTitle);
+    outPane.Children().Append(outHeader);
+    outPane.Children().Append(outList);
+    Grid::SetRow(outPane, 2);
+    root.Children().Append(outPane);
 
     // Row 3: Git Output console
     TextBox consoleBox;
@@ -3503,6 +3551,18 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
     Grid::SetRow(consoleBox, 3);
     root.Children().Append(consoleBox);
 
+    // Row 4: Dedicated Status Bar
+    Border statusBar;
+    statusBar.Padding(ThicknessHelper::FromLengths(8, 5, 8, 5));
+    statusBar.BorderThickness(ThicknessHelper::FromLengths(0, 1, 0, 0));
+    statusBar.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+    TextBlock statusBarText;
+    statusBarText.FontSize(12);
+    statusBarText.Opacity(0.9);
+    statusBar.Child(statusBarText);
+    Grid::SetRow(statusBar, 4);
+    root.Children().Append(statusBar);
+
     struct SyncState {
         blitter::git::GitSyncDetails details;
         double syncFontSize = 13.0;
@@ -3513,6 +3573,435 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
     state->syncFontFamily = fontFamilyName_;
     state->details = blitter::git::GitRepository::loadSyncDetails(repoRoot);
 
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+
+    auto showCommitDiffsWindow = [this, repoRoot, syncWin, state, makeIconButton, weakSelf](const blitter::git::GitCommitEntry& commit) {
+        Microsoft::UI::Xaml::Window diffWin;
+        diffWin.Title(hstring(L"Commit Diffs \u2014 " + commit.shortHash));
+        diffWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+        diffWin.ExtendsContentIntoTitleBar(true);
+
+        if (auto aw = diffWin.AppWindow()) {
+            int32_t w = 1560;
+            int32_t h = 1040;
+            int32_t x = 120;
+            int32_t y = 80;
+            if (hwnd_) {
+                if (HMONITOR mon = MonitorFromWindow(hwnd_, MONITOR_DEFAULTTONEAREST)) {
+                    MONITORINFO mi{};
+                    mi.cbSize = sizeof(mi);
+                    if (GetMonitorInfoW(mon, &mi)) {
+                        const auto& wr = mi.rcWork;
+                        const int32_t monW = wr.right - wr.left;
+                        const int32_t monH = wr.bottom - wr.top;
+                        w = std::min<int32_t>(w, static_cast<int32_t>(monW * 0.85));
+                        h = std::min<int32_t>(h, static_cast<int32_t>(monH * 0.85));
+                        if (auto parentAw = syncWin.AppWindow()) {
+                            const auto pPos = parentAw.Position();
+                            const auto pSz = parentAw.Size();
+                            x = pPos.X + (pSz.Width - w) / 2;
+                            y = pPos.Y + (pSz.Height - h) / 2;
+                        } else {
+                            x = wr.left + (monW - w) / 2;
+                            y = wr.top + (monH - h) / 2;
+                        }
+                        x = std::clamp<int32_t>(x, wr.left + 16, std::max<int32_t>(wr.left + 16, wr.right - w - 16));
+                        y = std::clamp<int32_t>(y, wr.top + 16, std::max<int32_t>(wr.top + 16, wr.bottom - h - 16));
+                    }
+                }
+            }
+            aw.MoveAndResize({x, y, w, h});
+
+            const bool isDark = (RootGrid().ActualTheme() == ElementTheme::Dark);
+            Windows::UI::Color textCol = isDark
+                ? Windows::UI::ColorHelper::FromArgb(255, 240, 240, 240)
+                : Windows::UI::ColorHelper::FromArgb(255, 28, 28, 28);
+            Windows::UI::Color pageCol = isDark
+                ? Windows::UI::ColorHelper::FromArgb(255, 32, 32, 32)
+                : Windows::UI::ColorHelper::FromArgb(255, 243, 243, 243);
+            if (!resolvedTheme_.isSystem) {
+                textCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.text.r, resolvedTheme_.text.g, resolvedTheme_.text.b);
+                pageCol = Windows::UI::ColorHelper::FromArgb(255, resolvedTheme_.background.r, resolvedTheme_.background.g, resolvedTheme_.background.b);
+            }
+            auto mix = [&](int pct) {
+                auto ch = [pct](uint8_t a, uint8_t b) { return static_cast<uint8_t>((a * (100 - pct) + b * pct) / 100); };
+                return Windows::UI::ColorHelper::FromArgb(255, ch(pageCol.R, textCol.R), ch(pageCol.G, textCol.G), ch(pageCol.B, textCol.B));
+            };
+            auto tb = aw.TitleBar();
+            tb.ButtonBackgroundColor(Windows::UI::Colors::Transparent());
+            tb.ButtonInactiveBackgroundColor(Windows::UI::Colors::Transparent());
+            tb.ButtonForegroundColor(textCol);
+            tb.ButtonInactiveForegroundColor(mix(50));
+            tb.ButtonHoverForegroundColor(textCol);
+            tb.ButtonHoverBackgroundColor(mix(12));
+            tb.ButtonPressedForegroundColor(textCol);
+            tb.ButtonPressedBackgroundColor(mix(20));
+        }
+        if (auto native = diffWin.try_as<IWindowNative>()) {
+            HWND dh = nullptr;
+            native->get_WindowHandle(&dh);
+            const BOOL darkFlag = (RootGrid().ActualTheme() == ElementTheme::Dark) ? TRUE : FALSE;
+            DwmSetWindowAttribute(dh, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
+        }
+
+        Grid dOuter;
+        dOuter.RequestedTheme(RootGrid().ActualTheme());
+        if (!resolvedTheme_.isSystem) dOuter.Background(makeBrush(resolvedTheme_.background));
+        RowDefinition do0; do0.Height(GridLength{1, GridUnitType::Auto});
+        RowDefinition do1; do1.Height(GridLength{1, GridUnitType::Star});
+        dOuter.RowDefinitions().Append(do0);
+        dOuter.RowDefinitions().Append(do1);
+
+        // Modern integrated title bar
+        Grid dTitleBar;
+        dTitleBar.Height(40);
+        dTitleBar.Padding(ThicknessHelper::FromLengths(14, 0, 140, 0));
+        dTitleBar.BorderThickness(ThicknessHelper::FromLengths(0, 0, 0, 1));
+        dTitleBar.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+        StackPanel dTitleStack; dTitleStack.Orientation(Orientation::Horizontal); dTitleStack.Spacing(8); dTitleStack.VerticalAlignment(VerticalAlignment::Center);
+        FontIcon dIcon; dIcon.Glyph(L"\uE745"); dIcon.FontSize(14);
+        TextBlock dMain; dMain.Text(hstring(L"Changed Files \u2014 " + commit.shortHash)); dMain.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); dMain.FontSize(13); dMain.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock dSub; dSub.Text(hstring(commit.subject)); dSub.FontSize(12); dSub.Opacity(0.65); dSub.TextTrimming(TextTrimming::CharacterEllipsis); dSub.VerticalAlignment(VerticalAlignment::Center);
+        dTitleStack.Children().Append(dIcon); dTitleStack.Children().Append(dMain); dTitleStack.Children().Append(dSub);
+        dTitleBar.Children().Append(dTitleStack);
+        Grid::SetRow(dTitleBar, 0);
+        dOuter.Children().Append(dTitleBar);
+        diffWin.SetTitleBar(dTitleBar);
+
+        Grid dBody;
+        dBody.Padding(ThicknessHelper::FromUniformLength(12));
+        dBody.RowSpacing(8);
+        RowDefinition dr0; dr0.Height(GridLength{1, GridUnitType::Auto}); // Commit summary card
+        RowDefinition dr1; dr1.Height(GridLength{1, GridUnitType::Auto}); // Filter + Action toolbar
+        RowDefinition dr2; dr2.Height(GridLength{1, GridUnitType::Auto}); // Sortable column headers
+        RowDefinition dr3; dr3.Height(GridLength{1, GridUnitType::Star}); // Changed files ListView
+        RowDefinition dr4; dr4.Height(GridLength{1, GridUnitType::Auto}); // Status bar
+        dBody.RowDefinitions().Append(dr0);
+        dBody.RowDefinitions().Append(dr1);
+        dBody.RowDefinitions().Append(dr2);
+        dBody.RowDefinitions().Append(dr3);
+        dBody.RowDefinitions().Append(dr4);
+        Grid::SetRow(dBody, 1);
+        dOuter.Children().Append(dBody);
+
+        // Row 0: Commit metadata card
+        Border metaCard;
+        metaCard.Padding(ThicknessHelper::FromUniformLength(10));
+        metaCard.CornerRadius(CornerRadiusHelper::FromUniformRadius(6));
+        metaCard.BorderThickness(ThicknessHelper::FromUniformLength(1));
+        metaCard.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+        TextBox metaBox;
+        metaBox.IsReadOnly(true);
+        metaBox.AcceptsReturn(true);
+        metaBox.TextWrapping(TextWrapping::Wrap);
+        metaBox.BorderThickness(ThicknessHelper::FromUniformLength(0));
+        metaBox.Background(SolidColorBrush(Windows::UI::Colors::Transparent()));
+        metaBox.FontFamily(FontFamily(L"Consolas"));
+        metaBox.Text(hstring(
+            L"Commit: " + commit.hash +
+            L"\r\nAuthor: " + commit.author + L"   |   Date: " + commit.date +
+            L"\r\n\r\n" + commit.subject + (commit.body.empty() ? L"" : L"\r\n\r\n" + commit.body)));
+        metaCard.Child(metaBox);
+        Grid::SetRow(metaCard, 0);
+        dBody.Children().Append(metaCard);
+
+        // Row 1: Filter + Icon Action Toolbar
+        Grid dToolRow;
+        dToolRow.ColumnSpacing(8);
+        ColumnDefinition dtc0; dtc0.Width(GridLength{1, GridUnitType::Star});
+        ColumnDefinition dtc1; dtc1.Width(GridLength{1, GridUnitType::Auto});
+        dToolRow.ColumnDefinitions().Append(dtc0);
+        dToolRow.ColumnDefinitions().Append(dtc1);
+
+        TextBox fileFilterBox;
+        fileFilterBox.PlaceholderText(L"Filter changed files by path or status (M, A, D, R)\u2026");
+        Grid::SetColumn(fileFilterBox, 0);
+
+        StackPanel dBtns;
+        dBtns.Orientation(Orientation::Horizontal);
+        dBtns.Spacing(6);
+        Button diffParentBtn = makeIconButton(L"\uE745", L"Diff with Parent"); diffParentBtn.IsEnabled(false);
+        Button diffWorkBtn = makeIconButton(L"\uE8A9", L"Diff with Working Copy"); diffWorkBtn.IsEnabled(false);
+        Button copyPathBtn = makeIconButton(L"\uE71B", L"Copy Path"); copyPathBtn.IsEnabled(false);
+        Button revealBtn = makeIconButton(L"\uE838", L"Reveal"); revealBtn.IsEnabled(false);
+        dBtns.Children().Append(diffParentBtn);
+        dBtns.Children().Append(diffWorkBtn);
+        dBtns.Children().Append(copyPathBtn);
+        dBtns.Children().Append(revealBtn);
+        Grid::SetColumn(dBtns, 1);
+
+        dToolRow.Children().Append(fileFilterBox);
+        dToolRow.Children().Append(dBtns);
+        Grid::SetRow(dToolRow, 1);
+        dBody.Children().Append(dToolRow);
+
+        // Row 2: Sortable multi-column header
+        Grid dHeader;
+        dHeader.Padding(ThicknessHelper::FromLengths(12, 2, 16, 4));
+        dHeader.ColumnSpacing(8);
+        dHeader.BorderThickness(ThicknessHelper::FromLengths(0, 0, 0, 1));
+        dHeader.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+        ColumnDefinition dhc0; dhc0.Width(GridLength{72, GridUnitType::Pixel});
+        ColumnDefinition dhc1; dhc1.Width(GridLength{1, GridUnitType::Star});
+        dHeader.ColumnDefinitions().Append(dhc0);
+        dHeader.ColumnDefinitions().Append(dhc1);
+        auto makeSortBtn = [](const wchar_t* label) {
+            Button b; b.Content(box_value(label)); b.HorizontalAlignment(HorizontalAlignment::Stretch);
+            b.HorizontalContentAlignment(HorizontalAlignment::Left); b.Background(SolidColorBrush(Windows::UI::Colors::Transparent()));
+            b.BorderThickness(ThicknessHelper::FromUniformLength(0)); b.Padding(ThicknessHelper::FromLengths(4, 2, 4, 2));
+            return b;
+        };
+        Button stHdr = makeSortBtn(L"Status"); Grid::SetColumn(stHdr, 0);
+        Button pathHdr = makeSortBtn(L"File Path \u25B2"); pathHdr.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); Grid::SetColumn(pathHdr, 1);
+        dHeader.Children().Append(stHdr);
+        dHeader.Children().Append(pathHdr);
+        Grid::SetRow(dHeader, 2);
+        dBody.Children().Append(dHeader);
+
+        // Row 3: Changed files ListView
+        ListView fl;
+        fl.SelectionMode(ListViewSelectionMode::Single);
+        Grid::SetRow(fl, 3);
+        dBody.Children().Append(fl);
+
+        // Row 4: Status bar
+        Border dStatus;
+        dStatus.Padding(ThicknessHelper::FromLengths(8, 5, 8, 5));
+        dStatus.BorderThickness(ThicknessHelper::FromLengths(0, 1, 0, 0));
+        dStatus.BorderBrush(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
+        TextBlock dStatusText; dStatusText.FontSize(12); dStatusText.Opacity(0.9);
+        dStatus.Child(dStatusText);
+        Grid::SetRow(dStatus, 4);
+        dBody.Children().Append(dStatus);
+
+        struct DiffState {
+            std::vector<blitter::git::GitChangedFile> allFiles;
+            std::vector<std::size_t> displayed;
+            int sortCol = 1; // 0=Status, 1=Path
+            bool sortAsc = true;
+            double fSize = 13.0;
+            std::wstring fFamily = L"Segoe UI";
+        };
+        auto dState = std::make_shared<DiffState>();
+        dState->allFiles = blitter::git::GitRepository::loadCommitFiles(repoRoot, commit.hash);
+        dState->fSize = state->syncFontSize;
+        dState->fFamily = state->syncFontFamily;
+
+        auto populateFiles = [dState, fl, fileFilterBox, metaBox, stHdr, pathHdr, dStatusText]() {
+            const std::wstring arrow = dState->sortAsc ? L" \u25B2" : L" \u25BC";
+            stHdr.Content(box_value(hstring(dState->sortCol == 0 ? (L"Status" + arrow) : L"Status")));
+            stHdr.FontWeight(dState->sortCol == 0 ? Windows::UI::Text::FontWeights::SemiBold() : Windows::UI::Text::FontWeights::Normal());
+            pathHdr.Content(box_value(hstring(dState->sortCol == 1 ? (L"File Path" + arrow) : L"File Path")));
+            pathHdr.FontWeight(dState->sortCol == 1 ? Windows::UI::Text::FontWeights::SemiBold() : Windows::UI::Text::FontWeights::Normal());
+
+            metaBox.FontSize(dState->fSize);
+            const auto q = lowerStr(fileFilterBox.Text().c_str());
+            dState->displayed.clear();
+            for (std::size_t i = 0; i < dState->allFiles.size(); ++i) {
+                const auto& f = dState->allFiles[i];
+                if (q.empty() || lowerStr(f.relativePath).find(q) != std::wstring::npos || lowerStr(f.statusCode).find(q) != std::wstring::npos) {
+                    dState->displayed.push_back(i);
+                }
+            }
+            std::stable_sort(dState->displayed.begin(), dState->displayed.end(), [&](std::size_t a, std::size_t b) {
+                const int cmp = (dState->sortCol == 0)
+                    ? lowerStr(dState->allFiles[a].statusCode).compare(lowerStr(dState->allFiles[b].statusCode))
+                    : lowerStr(dState->allFiles[a].relativePath).compare(lowerStr(dState->allFiles[b].relativePath));
+                return dState->sortAsc ? (cmp < 0) : (cmp > 0);
+            });
+
+            fl.Items().Clear();
+            FontFamily ff{hstring(dState->fFamily)};
+            FontFamily mono{L"Consolas"};
+            for (std::size_t idx : dState->displayed) {
+                const auto& f = dState->allFiles[idx];
+                Grid row;
+                row.ColumnSpacing(8);
+                row.Tag(box_value(static_cast<uint64_t>(idx)));
+                ColumnDefinition c0; c0.Width(GridLength{72, GridUnitType::Pixel});
+                ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Star});
+                row.ColumnDefinitions().Append(c0);
+                row.ColumnDefinitions().Append(c1);
+
+                TextBlock sTb; sTb.Text(hstring(f.statusCode)); sTb.FontFamily(mono); sTb.FontSize(dState->fSize); sTb.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); Grid::SetColumn(sTb, 0);
+                TextBlock pTb; pTb.Text(hstring(f.relativePath)); pTb.FontFamily(ff); pTb.FontSize(dState->fSize); pTb.TextTrimming(TextTrimming::CharacterEllipsis); Grid::SetColumn(pTb, 1);
+                row.Children().Append(sTb);
+                row.Children().Append(pTb);
+                fl.Items().Append(row);
+            }
+            dStatusText.Text(hstring(
+                std::to_wstring(dState->displayed.size()) + L" / " + std::to_wstring(dState->allFiles.size()) +
+                L" changed file(s)   |   Double-click or right-click a file to diff   |   Ctrl+Mousewheel scales font"));
+        };
+
+        auto getSelectedFile = [fl, dState]() -> std::optional<blitter::git::GitChangedFile> {
+            if (auto item = fl.SelectedItem().try_as<FrameworkElement>(); item && item.Tag()) {
+                const auto idx = static_cast<std::size_t>(unbox_value_or<uint64_t>(item.Tag(), dState->allFiles.size()));
+                if (idx < dState->allFiles.size()) return dState->allFiles[idx];
+            }
+            return std::nullopt;
+        };
+
+        auto runParentDiff = [repoRoot, hash = commit.hash, getSelectedFile]() {
+            if (auto f = getSelectedFile()) {
+                const auto before = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, hash + L"~1", f->relativePath, true);
+                const auto after = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, hash, f->relativePath, true);
+                if (before.has_value() && after.has_value()) blitter::core::DiffTools::launchCompare(*before, *after);
+            }
+        };
+        auto runWorkDiff = [repoRoot, hash = commit.hash, getSelectedFile]() {
+            if (auto f = getSelectedFile()) {
+                const auto rev = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, hash, f->relativePath, true);
+                if (rev.has_value()) blitter::core::DiffTools::launchCompare(*rev, blitter::core::Paths::join(repoRoot, f->relativePath));
+            }
+        };
+
+        stHdr.Click([dState, populateFiles](auto&&, auto&&) {
+            if (dState->sortCol == 0) dState->sortAsc = !dState->sortAsc; else { dState->sortCol = 0; dState->sortAsc = true; }
+            populateFiles();
+        });
+        pathHdr.Click([dState, populateFiles](auto&&, auto&&) {
+            if (dState->sortCol == 1) dState->sortAsc = !dState->sortAsc; else { dState->sortCol = 1; dState->sortAsc = true; }
+            populateFiles();
+        });
+        fileFilterBox.TextChanged([populateFiles](auto&&, auto&&) { populateFiles(); });
+
+        fl.SelectionChanged([getSelectedFile, diffParentBtn, diffWorkBtn, copyPathBtn, revealBtn](auto&&, auto&&) {
+            const bool ok = getSelectedFile().has_value();
+            diffParentBtn.IsEnabled(ok);
+            diffWorkBtn.IsEnabled(ok);
+            copyPathBtn.IsEnabled(ok);
+            revealBtn.IsEnabled(ok);
+        });
+        fl.DoubleTapped([runParentDiff](auto&&, auto&&) { runParentDiff(); });
+        diffParentBtn.Click([runParentDiff](auto&&, auto&&) { runParentDiff(); });
+        diffWorkBtn.Click([runWorkDiff](auto&&, auto&&) { runWorkDiff(); });
+        copyPathBtn.Click([getSelectedFile](auto&&, auto&&) {
+            if (auto f = getSelectedFile()) copyTextToClipboard(f->relativePath);
+        });
+        revealBtn.Click([repoRoot, getSelectedFile](auto&&, auto&&) {
+            if (auto f = getSelectedFile()) {
+                const auto a = L"/select,\"" + blitter::core::Paths::join(repoRoot, f->relativePath) + L"\"";
+                ShellExecuteW(nullptr, L"open", L"explorer.exe", a.c_str(), nullptr, SW_SHOWNORMAL);
+            }
+        });
+
+        fl.ContextRequested([fl, repoRoot, getSelectedFile, runParentDiff, runWorkDiff](UIElement const& sender, ContextRequestedEventArgs const& args) {
+            if (auto src = args.OriginalSource().try_as<DependencyObject>()) {
+                DependencyObject cur = src;
+                while (cur) {
+                    if (auto lvi = cur.try_as<ListViewItem>()) { lvi.IsSelected(true); break; }
+                    cur = VisualTreeHelper::GetParent(cur);
+                }
+            }
+            auto f = getSelectedFile();
+            if (!f.has_value()) return;
+            MenuFlyout flyout;
+            flyout.Items().Append(makeFlyoutItem(L"Diff with Parent", L"\uE745", [runParentDiff]() { runParentDiff(); }));
+            flyout.Items().Append(makeFlyoutItem(L"Diff with Working Copy", L"\uE8A9", [runWorkDiff]() { runWorkDiff(); }));
+            flyout.Items().Append(MenuFlyoutSeparator{});
+            flyout.Items().Append(makeFlyoutItem(L"Copy Relative Path", L"\uE71B", [rel = f->relativePath]() { copyTextToClipboard(rel); }));
+            flyout.Items().Append(makeFlyoutItem(L"Reveal in Explorer", L"\uE838", [full = blitter::core::Paths::join(repoRoot, f->relativePath)]() {
+                const auto a = L"/select,\"" + full + L"\"";
+                ShellExecuteW(nullptr, L"open", L"explorer.exe", a.c_str(), nullptr, SW_SHOWNORMAL);
+            }));
+            Windows::Foundation::Point pt{};
+            if (args.TryGetPosition(sender, pt)) { FlyoutShowOptions opts; opts.Position(pt); flyout.ShowAt(sender, opts); }
+            else if (auto fe = sender.try_as<FrameworkElement>()) { flyout.ShowAt(fe); }
+            args.Handled(true);
+        });
+
+        dBody.PointerWheelChanged([dState, populateFiles](auto&&, PointerRoutedEventArgs const& e) {
+            if (isKeyDown(Windows::System::VirtualKey::Control)) {
+                const auto delta = e.GetCurrentPoint(nullptr).Properties().MouseWheelDelta();
+                const double next = std::clamp(dState->fSize + (delta > 0 ? 1.0 : -1.0), 8.0, 26.0);
+                if (next != dState->fSize) { dState->fSize = next; populateFiles(); }
+                e.Handled(true);
+            }
+        });
+
+        populateFiles();
+        diffWin.Content(dOuter);
+        childWindows_.push_back(diffWin);
+        diffWin.Closed([weakSelf, diffWin](auto&&, auto&&) {
+            if (auto strong = weakSelf.get()) {
+                auto& vec = strong->childWindows_;
+                vec.erase(std::remove(vec.begin(), vec.end(), diffWin), vec.end());
+            }
+        });
+        diffWin.Activate();
+    };
+
+    auto getSelectedOutgoing = [outList, state]() {
+        std::vector<blitter::git::GitCommitEntry> out;
+        const auto& src = state->details.outgoingCommits;
+        for (auto const& item : outList.SelectedItems()) {
+            if (auto fe = item.try_as<FrameworkElement>(); fe && fe.Tag()) {
+                const auto idx = static_cast<std::size_t>(unbox_value_or<uint64_t>(fe.Tag(), src.size()));
+                if (idx < src.size()) out.push_back(src[idx]);
+            }
+        }
+        return out;
+    };
+
+    outList.DoubleTapped([getSelectedOutgoing, showCommitDiffsWindow](auto&&, auto&&) {
+        const auto sel = getSelectedOutgoing();
+        if (sel.size() == 1) showCommitDiffsWindow(sel[0]);
+    });
+
+    outList.ContextRequested([outList, getSelectedOutgoing, showCommitDiffsWindow](UIElement const& sender, ContextRequestedEventArgs const& args) {
+        if (auto src = args.OriginalSource().try_as<DependencyObject>()) {
+            DependencyObject cur = src;
+            while (cur) {
+                if (auto lvi = cur.try_as<ListViewItem>()) {
+                    if (!lvi.IsSelected()) {
+                        outList.SelectedItems().Clear();
+                        lvi.IsSelected(true);
+                    }
+                    break;
+                }
+                cur = VisualTreeHelper::GetParent(cur);
+            }
+        }
+        const auto sel = getSelectedOutgoing();
+        if (sel.empty()) return;
+
+        MenuFlyout flyout;
+        if (sel.size() == 1) {
+            flyout.Items().Append(makeFlyoutItem(L"Show Diffs\u2026", L"\uE745", [showCommitDiffsWindow, c = sel[0]]() {
+                showCommitDiffsWindow(c);
+            }));
+            flyout.Items().Append(MenuFlyoutSeparator{});
+        }
+        flyout.Items().Append(makeFlyoutItem(L"Copy to Clipboard", L"\uE8C8", [sel]() {
+            std::wostringstream ss;
+            for (std::size_t i = 0; i < sel.size(); ++i) {
+                if (i > 0) ss << L"\r\n---\r\n";
+                ss << L"Commit: " << sel[i].hash << L"\r\nAuthor: " << sel[i].author << L"\r\nDate:   " << sel[i].date << L"\r\n\r\n" << sel[i].subject;
+                if (!sel[i].body.empty()) ss << L"\r\n\r\n" << sel[i].body;
+            }
+            copyTextToClipboard(ss.str());
+        }));
+        flyout.Items().Append(makeFlyoutItem(L"Copy Commit Hash(es)", L"\uE71B", [sel]() {
+            std::wstring joined;
+            for (const auto& c : sel) {
+                if (!joined.empty()) joined += L"\r\n";
+                joined += c.hash;
+            }
+            copyTextToClipboard(joined);
+        }));
+
+        Windows::Foundation::Point pt{};
+        if (args.TryGetPosition(sender, pt)) {
+            FlyoutShowOptions opts; opts.Position(pt);
+            flyout.ShowAt(sender, opts);
+        } else if (auto fe = sender.try_as<FrameworkElement>()) {
+            flyout.ShowAt(fe);
+        }
+        args.Handled(true);
+    });
+
     auto populateCommitList = [state](ListView const& lv, const std::vector<blitter::git::GitCommitEntry>& list, const wchar_t* emptyMsg) {
         lv.Items().Clear();
         FontFamily ff{hstring(state->syncFontFamily)};
@@ -3522,29 +4011,34 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
             lv.Items().Append(tb);
             return;
         }
-        for (const auto& c : list) {
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const auto& c = list[i];
             Grid row;
             row.ColumnSpacing(8);
-            row.Tag(box_value(hstring(c.hash)));
-            ColumnDefinition c0; c0.Width(GridLength{72, GridUnitType::Pixel});
+            row.Tag(box_value(static_cast<uint64_t>(i)));
+            ColumnDefinition c0; c0.Width(GridLength{84, GridUnitType::Pixel});
             ColumnDefinition c1; c1.Width(GridLength{1, GridUnitType::Star});
-            ColumnDefinition c2; c2.Width(GridLength{115, GridUnitType::Pixel});
+            ColumnDefinition c2; c2.Width(GridLength{175, GridUnitType::Pixel});
+            ColumnDefinition c3; c3.Width(GridLength{148, GridUnitType::Pixel});
             row.ColumnDefinitions().Append(c0);
             row.ColumnDefinitions().Append(c1);
             row.ColumnDefinitions().Append(c2);
+            row.ColumnDefinitions().Append(c3);
 
             TextBlock hTb; hTb.Text(hstring(c.shortHash)); hTb.FontFamily(mono); hTb.FontSize(state->syncFontSize); hTb.Opacity(0.85); Grid::SetColumn(hTb, 0);
             TextBlock sTb; sTb.Text(hstring(c.subject)); sTb.FontFamily(ff); sTb.FontSize(state->syncFontSize); sTb.TextTrimming(TextTrimming::CharacterEllipsis); Grid::SetColumn(sTb, 1);
-            TextBlock dTb; dTb.Text(hstring(c.date)); dTb.FontFamily(mono); dTb.FontSize(state->syncFontSize); dTb.Opacity(0.75); Grid::SetColumn(dTb, 2);
+            TextBlock aTb; aTb.Text(hstring(c.author)); aTb.FontFamily(ff); aTb.FontSize(state->syncFontSize); aTb.TextTrimming(TextTrimming::CharacterEllipsis); aTb.Opacity(0.8); Grid::SetColumn(aTb, 2);
+            TextBlock dTb; dTb.Text(hstring(c.date)); dTb.FontFamily(mono); dTb.FontSize(state->syncFontSize); dTb.Opacity(0.75); Grid::SetColumn(dTb, 3);
 
             row.Children().Append(hTb);
             row.Children().Append(sTb);
+            row.Children().Append(aTb);
             row.Children().Append(dTb);
             lv.Items().Append(row);
         }
     };
 
-    auto renderDetails = [state, branchCombo, infoText, outTitle, outList, inTitle, inList, abortBtn, consoleBox, populateCommitList]() {
+    auto renderDetails = [state, branchCombo, upstreamBox, remoteBox, statusBarText, outTitle, outList, abortBtn, consoleBox, populateCommitList]() {
         const auto& d = state->details;
         branchCombo.Items().Clear();
         int activeIdx = -1;
@@ -3554,23 +4048,21 @@ void MainWindow::openGitSyncForPath(const std::wstring& folder) {
         }
         if (activeIdx >= 0) branchCombo.SelectedIndex(activeIdx);
 
-        infoText.FontSize(state->syncFontSize);
+        upstreamBox.Text(hstring(d.upstream.empty() ? L"(none \u2014 local branch)" : d.upstream));
+        remoteBox.Text(hstring(d.remoteUrl.empty() ? L"(none)" : d.remoteUrl));
         consoleBox.FontSize(state->syncFontSize);
-        infoText.Text(hstring(
-            L"Upstream: " + (d.upstream.empty() ? L"(none \u2014 local branch)" : d.upstream) +
-            L"   |   Remote: " + (d.remoteUrl.empty() ? L"(none)" : d.remoteUrl) +
-            L"\nStatus:   \u2191 " + std::to_wstring(d.ahead) + L" unpushed outgoing   \u2193 " + std::to_wstring(d.behind) + L" incoming" +
-            (d.rebaseInProgress ? L"   [REBASE IN PROGRESS]" : L"")));
+
+        statusBarText.Text(hstring(
+            L"Branch: " + d.branch +
+            L"   |   \u2191 " + std::to_wstring(d.ahead) + L" unpushed outgoing" +
+            (d.behind > 0 ? (L"   |   \u2193 " + std::to_wstring(d.behind) + L" behind upstream") : L"") +
+            (d.rebaseInProgress ? L"   |   [REBASE IN PROGRESS]" : L"") +
+            L"   |   Right-click or double-click a commit for Show Diffs & Copy"));
 
         outTitle.Text(hstring(L"Outgoing / Unpushed Commits (\u2191" + std::to_wstring(d.outgoingCommits.size()) + L")"));
-        inTitle.Text(hstring(L"Incoming Commits (\u2193" + std::to_wstring(d.incomingCommits.size()) + L")"));
         populateCommitList(outList, d.outgoingCommits, L"(no unpushed local commits)");
-        populateCommitList(inList, d.incomingCommits, L"(no incoming commits)");
         abortBtn.Visibility(d.rebaseInProgress ? Visibility::Visible : Visibility::Collapsed);
     };
-
-    auto dispatcher = DispatcherQueue();
-    auto weakSelf = get_weak();
 
     auto runAction = [repoRoot, state, consoleBox, renderDetails, dispatcher, weakSelf](blitter::git::GitSyncAction act, const wchar_t* label) {
         consoleBox.Text(hstring(std::wstring(L"> git ") + label + L"\u2026\r\n"));
