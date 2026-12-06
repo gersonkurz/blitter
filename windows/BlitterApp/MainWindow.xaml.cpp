@@ -754,10 +754,11 @@ void MainWindow::syncTreeToPath(blitter::model::Side side, const std::wstring& t
     const std::wstring ffName = fontFamilyName_;
 
     std::thread([dispatcher, tree, bestRoot, rootPath, segments, showHidden, sz, ffName]() {
-        // Pre-list subdirectories along each ancestor level off the UI thread
+        // Pre-list subdirectories along each ancestor level PLUS the target folder itself
+        // so the target folder also expands to show its own subfolders!
         std::vector<std::pair<std::wstring, std::vector<std::wstring>>> levels;
         std::wstring cur = rootPath;
-        for (std::size_t lvl = 0; lvl < segments.size(); ++lvl) {
+        for (std::size_t lvl = 0; lvl <= segments.size(); ++lvl) {
             auto outcome = blitter::core::listDirectory(cur);
             std::vector<std::wstring> subs;
             for (const auto& entry : outcome.entries) {
@@ -769,7 +770,9 @@ void MainWindow::syncTreeToPath(blitter::model::Side side, const std::wstring& t
                 return blitter::model::Listing::naturalCompare(a, b) < 0;
             });
             levels.emplace_back(cur, std::move(subs));
-            cur = blitter::core::Paths::join(cur, segments[lvl]);
+            if (lvl < segments.size()) {
+                cur = blitter::core::Paths::join(cur, segments[lvl]);
+            }
         }
 
         dispatcher.TryEnqueue([dispatcher, tree, bestRoot, segments, levels = std::move(levels), sz, ffName]() {
@@ -786,33 +789,43 @@ void MainWindow::syncTreeToPath(blitter::model::Side side, const std::wstring& t
                             L"\uE8B7", true, sz, ff));
                     }
                 }
-                node.IsExpanded(true);
-                const std::wstring segLow = lowerStr(segments[lvl]);
-                BlitterApp::FolderNodeViewModel nextNode{nullptr};
-                for (auto const& ch : node.Children()) {
-                    if (lowerStr(ch.Name().c_str()) == segLow) {
-                        nextNode = ch;
-                        break;
-                    }
+                if (node.Children().Size() > 0) {
+                    node.IsExpanded(true);
+                    tree.UpdateLayout();
                 }
-                if (!nextNode) break;
-                node = nextNode;
+                if (lvl < segments.size()) {
+                    const std::wstring segLow = lowerStr(segments[lvl]);
+                    BlitterApp::FolderNodeViewModel nextNode{nullptr};
+                    for (auto const& ch : node.Children()) {
+                        if (lowerStr(ch.Name().c_str()) == segLow) {
+                            nextNode = ch;
+                            break;
+                        }
+                    }
+                    if (!nextNode) break;
+                    node = nextNode;
+                }
             }
             if (node) {
                 tree.UpdateLayout();
                 tree.SelectedItem(node);
-                if (auto container = tree.ContainerFromItem(node).try_as<UIElement>()) {
-                    container.StartBringIntoView();
+                if (auto tvi = tree.ContainerFromItem(node).try_as<TreeViewItem>()) {
+                    tvi.IsSelected(true);
+                    BringIntoViewOptions opts;
+                    opts.VerticalAlignmentRatio(0.35);
+                    tvi.StartBringIntoView(opts);
                 }
                 // Deferred pass after WinUI TreeView finishes realizing newly expanded containers
                 std::thread([dispatcher, tree, node]() {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(150));
                     dispatcher.TryEnqueue([tree, node]() {
+                        tree.UpdateLayout();
                         tree.SelectedItem(node);
-                        if (auto container = tree.ContainerFromItem(node).try_as<UIElement>()) {
+                        if (auto tvi = tree.ContainerFromItem(node).try_as<TreeViewItem>()) {
+                            tvi.IsSelected(true);
                             BringIntoViewOptions opts;
                             opts.VerticalAlignmentRatio(0.35);
-                            container.StartBringIntoView(opts);
+                            tvi.StartBringIntoView(opts);
                         }
                     });
                 }).detach();
