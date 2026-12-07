@@ -31,8 +31,7 @@ extension FileListViewController: NSMenuDelegate {
         workspace.perform(.activate(side))
         let selection = workspace.state(of: side).selection
         guard let row = clickedRow else {
-            menu.fill(with: workspace.contextMenu(for: side, folder: selection.isEmpty), target: self,
-                      action: #selector(runContextAction(_:)), apps: openWithMenu)
+            fillItemOrFolderMenu(menu, folder: selection.isEmpty)
             return
         }
         let onFolder = row < 0 || row >= entries.count
@@ -41,8 +40,41 @@ extension FileListViewController: NSMenuDelegate {
         } else if !onFolder, !selection.contains(entries[row].entry.name) {
             workspace.perform(.select(side, [entries[row].entry.name]))
         }
-        menu.fill(with: workspace.contextMenu(for: side, folder: onFolder), target: self,
+        fillItemOrFolderMenu(menu, folder: onFolder)
+    }
+
+    private func fillItemOrFolderMenu(_ menu: NSMenu, folder: Bool) {
+        menu.fill(with: workspace.contextMenu(for: side, folder: folder), target: self,
                   action: #selector(runContextAction(_:)), apps: openWithMenu)
+        guard !folder else {
+            return
+        }
+        ensureBuiltInEditorItems(in: menu)
+    }
+
+    /// Ensures existing v0.5.0 `settings.toml` files that saved `[context_menu] items` before the
+    /// built-in Scintilla editor existed still expose `Edit in Other Pane` and `Edit in This Pane`
+    /// right below `Open` whenever regular files are selected.
+    private func ensureBuiltInEditorItems(in menu: NSMenu) {
+        let existingIDs = Set(menu.items.compactMap { $0.representedObject as? String })
+        guard existingIDs.contains("open"),
+              !existingIDs.contains("edit-in-other-pane"),
+              !existingIDs.contains("edit-in-this-pane"),
+              workspace.canRun("edit-in-other-pane", on: side),
+              let openIndex = menu.items.firstIndex(where: { ($0.representedObject as? String) == "open" })
+        else {
+            return
+        }
+        let otherItem = NSMenuItem(title: "Edit in Other Pane", action: #selector(runContextAction(_:)),
+                                   keyEquivalent: "")
+        otherItem.target = self
+        otherItem.representedObject = "edit-in-other-pane"
+        let thisItem = NSMenuItem(title: "Edit in This Pane", action: #selector(runContextAction(_:)),
+                                  keyEquivalent: "")
+        thisItem.target = self
+        thisItem.representedObject = "edit-in-this-pane"
+        menu.insertItem(thisItem, at: openIndex + 1)
+        menu.insertItem(otherItem, at: openIndex + 1)
     }
 
     /// Open With's submenus (#109), for this side.

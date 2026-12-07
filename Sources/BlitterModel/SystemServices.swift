@@ -9,6 +9,8 @@ public struct SystemServices {
     public var reveal: ([SelectedItem]) -> Void = { _ in }
     /// Show or hide Quick Look for the side's selection.
     public var togglePreview: (Side) -> Void = { _ in }
+    /// Open one or more files in Blitter's integrated editor pane (`targetSide` nil = auto).
+    public var editInBlitter: ([String], Side?) -> Void = { _, _ in }
     /// Open a text file for editing with its default app (the settings file, when the text
     /// editor tool names no app).
     public var editText: (String) -> Void = { _ in }

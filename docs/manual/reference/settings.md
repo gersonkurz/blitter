@@ -84,7 +84,7 @@ on = "files"
 [context_menu]
 # For the clicked or selected items.
 items = [
-    "open", "open-with", "always-open-with", "quick-look", "folder-sizes", "-",
+    "open", "edit-in-other-pane", "edit-in-this-pane", "open-with", "always-open-with", "quick-look", "folder-sizes", "-",
     "copy-path", "copy-name", "-",
     "rename", "batch-rename", "move-to-trash", "delete-immediately", "-",
     "compare-files", "git-log", "git-commit", "git-sync", "git-clean", "-",
@@ -104,6 +104,9 @@ folder = [
 # before it while its extra modifier is held.
 [menu_bar]
 file = [
+    { action = "edit-in-other-pane", key = "f4" },
+    { action = "edit-in-this-pane", key = "shift+f4" },
+    "-",
     { action = "new-folder", key = "shift+cmd+n" },
     { action = "rename", key = "f2" },
     { action = "batch-rename", key = "shift+f2" },

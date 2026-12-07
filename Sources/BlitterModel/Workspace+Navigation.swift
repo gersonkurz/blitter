@@ -1,5 +1,6 @@
 import BlitterCore
 import Foundation
+import UniformTypeIdentifiers
 
 /// Going to folders: typed paths, the parent, back and forward, opening entries.
 extension Workspace {
@@ -142,8 +143,44 @@ extension Workspace {
             }
             return false
         default:
-            system.open(path) // a file or a package: its default app opens it
+            if listed.entry.kind == .file, paneMode(of: side.opposite) == .editor,
+               Self.isEditableTextFile(listed)
+            {
+                system.editInBlitter([path], side.opposite)
+            } else {
+                system.open(path) // a file or a package: its default app opens it
+            }
             return false
         }
+    }
+
+    private static let editableTextExtensions: Set = [
+        "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "inl", "idl", "m", "mm", "swift", "rs", "py", "pyw",
+        "js", "jsx", "ts", "tsx", "cs", "java", "kt", "go", "rb", "php", "lua", "sh", "bash", "zsh", "ps1", "psm1",
+        "bat", "cmd", "json", "jsonc", "yaml", "yml", "toml", "xml", "xaml", "html", "htm", "css", "scss", "md",
+        "markdown", "txt", "log", "ini", "cfg", "conf", "properties", "env", "sql", "cmake", "diff", "patch",
+        "csv", "tsv", "plist", "vcxproj", "props", "targets", "sln", "gitignore", "gitattributes", "editorconfig",
+    ]
+
+    private static let editableTextNames: Set = [
+        "justfile", "makefile", "dockerfile", "cmakelists.txt", "readme", "license", "version", "gemfile", "podfile",
+    ]
+
+    private static func isEditableTextFile(_ listed: ListedEntry) -> Bool {
+        guard !listed.contentType.conforms(to: .package) else {
+            return false
+        }
+        if listed.contentType.conforms(to: .text) || listed.contentType.conforms(to: .sourceCode)
+            || listed.contentType.conforms(to: .json) || listed.contentType.conforms(to: .xml)
+            || listed.contentType.conforms(to: .yaml) || listed.contentType.conforms(to: .propertyList)
+        {
+            return true
+        }
+        let name = listed.entry.name.lowercased()
+        if editableTextNames.contains(name) {
+            return true
+        }
+        let ext = (name as NSString).pathExtension
+        return !ext.isEmpty && editableTextExtensions.contains(ext)
     }
 }

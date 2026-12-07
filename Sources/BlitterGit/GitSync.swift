@@ -10,6 +10,10 @@ public struct GitSyncAccess: Sendable {
     public var lastFetch: @Sendable (_ root: String, _ cancelled: CancellationFlag) -> Date?
     /// Whether a rebase is under way (#45).
     public var rebasing: @Sendable (_ root: String, _ cancelled: CancellationFlag) -> Bool
+    /// Local branches for the branch switcher.
+    public var branches: @Sendable (_ root: String, _ cancelled: CancellationFlag) -> [String]
+    /// Unpushed/outgoing commits for the current branch.
+    public var outgoing: @Sendable (_ root: String, _ upstream: String?, _ cancelled: CancellationFlag) -> [GitCommit]
     /// The git to run: a real one, never `/usr/bin/git` (it only offers to install the tools).
     public var git: String?
 
@@ -17,16 +21,23 @@ public struct GitSyncAccess: Sendable {
         status: { Git.status(of: $0, cancelled: $1) },
         lastFetch: { Git.lastFetch(of: $0, cancelled: $1) },
         rebasing: { Git.isRebasing($0, cancelled: $1) },
+        branches: { Git.localBranches(in: $0, cancelled: $1) },
+        outgoing: { Git.outgoingCommits(in: $0, upstream: $1, cancelled: $2) },
         git: Git.executable
     )
 
     public init(status: @escaping @Sendable (String, CancellationFlag) -> GitRepoStatus?,
                 lastFetch: @escaping @Sendable (String, CancellationFlag) -> Date?,
-                rebasing: @escaping @Sendable (String, CancellationFlag) -> Bool = { _, _ in false }, git: String?)
+                rebasing: @escaping @Sendable (String, CancellationFlag) -> Bool = { _, _ in false },
+                branches: @escaping @Sendable (String, CancellationFlag) -> [String] = { _, _ in [] },
+                outgoing: @escaping @Sendable (String, String?, CancellationFlag) -> [GitCommit] = { _, _, _ in [] },
+                git: String?)
     {
         self.status = status
         self.lastFetch = lastFetch
         self.rebasing = rebasing
+        self.branches = branches
+        self.outgoing = outgoing
         self.git = git
     }
 }
@@ -72,6 +83,8 @@ public final class GitSync {
 
     public enum Command: Equatable, Sendable {
         case run(Operation)
+        /// Switch the working copy to another local branch (`git switch`).
+        case switchBranch(String)
         /// Open the working copy with the terminal tool, to finish a rebase there (#45).
         case openTerminal
         /// Cancel the running operation's job.
@@ -90,8 +103,12 @@ public final class GitSync {
     public let root: String?
     public private(set) var status: GitRepoStatus?
     public private(set) var lastFetch: Date?
+    public private(set) var localBranches: [String] = []
+    public private(set) var outgoingCommits: [GitCommit] = []
     /// A rebase is under way, most likely stopped on a conflict (#45).
     public private(set) var isRebasing = false
+    /// Whether a branch switch is currently running.
+    public private(set) var isSwitchingBranch = false
     /// Why the status could not be read, or an operation not started.
     public private(set) var problem: String?
     /// The operation running now.
@@ -123,14 +140,14 @@ public final class GitSync {
 
     /// Whether anything is still running (tests wait for it).
     public var isBusy: Bool {
-        statusWork != nil || running != nil
+        statusWork != nil || running != nil || isSwitchingBranch
     }
 
     /// Whether `.run(operation)` would start now: one at a time, and only on a state read
     /// after the last one ended (it may have left a rebase stopped, #45 review); during a rebase
     /// only Abort Rebase; Pull, Fetch & Rebase and Push need an upstream.
     public func canRun(_ operation: Operation) -> Bool {
-        guard root != nil, running == nil, statusWork == nil else {
+        guard root != nil, running == nil, !isSwitchingBranch, statusWork == nil else {
             return false
         }
         return switch operation {
@@ -143,6 +160,7 @@ public final class GitSync {
     public func perform(_ command: Command) {
         switch command {
         case let .run(operation): run(operation)
+        case let .switchBranch(branch): switchBranch(to: branch)
         case .openTerminal:
             if let root, let open = workspace.terminalCommand(for: root) {
                 workspace.perform(open)
@@ -166,9 +184,12 @@ public final class GitSync {
                 // All stop when the read is replaced; the later ones are not started then.
                 let status = access.status(root, cancelled)
                 let lastFetch = cancelled.isSet ? nil : access.lastFetch(root, cancelled)
-                return (status, lastFetch, !cancelled.isSet && access.rebasing(root, cancelled))
+                let rebasing = !cancelled.isSet && access.rebasing(root, cancelled)
+                let branches = cancelled.isSet ? [] : access.branches(root, cancelled)
+                let outgoing = cancelled.isSet ? [] : access.outgoing(root, status?.upstream, cancelled)
+                return (status, lastFetch, rebasing, branches, outgoing)
             }
-            let (status, lastFetch, rebasing) = await withTaskCancellationHandler {
+            let (status, lastFetch, rebasing, branches, outgoing) = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: {
                 cancelled.set()
@@ -180,6 +201,8 @@ public final class GitSync {
             self.status = status
             self.lastFetch = lastFetch
             isRebasing = rebasing
+            localBranches = branches
+            outgoingCommits = outgoing
             if status == nil, running == nil {
                 problem = "The working copy's state could not be read."
             }
@@ -212,6 +235,36 @@ public final class GitSync {
         problem = nil
         outcome = nil
         running = operation
+        onChange?()
+    }
+
+    private func switchBranch(to branch: String) {
+        guard root != nil, running == nil, !isSwitchingBranch, statusWork == nil, !isRebasing, !branch.isEmpty else {
+            return
+        }
+        guard let git = access.git else {
+            problem = "No git was found (install the Xcode command line tools, or git from Homebrew)."
+            onChange?()
+            return
+        }
+        let started = commands.start([[git, "switch", branch]]) { [weak self] ending in
+            guard let self else { return }
+            isSwitchingBranch = false
+            switch ending {
+            case .succeeded:
+                problem = nil
+            case let .failed(_, message):
+                problem = "Switch to \(branch) failed: \(message)"
+            case .cancelled:
+                problem = "Switch to \(branch) cancelled."
+            }
+            refresh()
+            onChange?()
+        }
+        guard started else { return }
+        problem = nil
+        outcome = nil
+        isSwitchingBranch = true
         onChange?()
     }
 

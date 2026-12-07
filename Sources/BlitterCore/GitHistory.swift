@@ -127,6 +127,63 @@ public extension Git {
         }
     }
 
+    /// Local branches sorted by most recent committer date.
+    static func localBranches(in root: String, git: String? = executable, timeout: TimeInterval = 10,
+                              cancelled: CancellationFlag = CancellationFlag()) -> [String]
+    {
+        guard let git, !cancelled.isSet,
+              let data = run(git, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads/"],
+                             in: root, until: Date().addingTimeInterval(timeout), cancelled: cancelled),
+              let text = String(bytes: data, encoding: .utf8)
+        else {
+            return []
+        }
+        return text.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
+
+    /// Local commits not yet pushed to `upstream` (or not on any remote when `upstream` is nil).
+    static func outgoingCommits(in root: String, upstream: String?, limit: Int = 100, git: String? = executable,
+                                timeout: TimeInterval = 15, cancelled: CancellationFlag = CancellationFlag())
+        -> [GitCommit]
+    {
+        guard let git, !cancelled.isSet else {
+            return []
+        }
+        var arguments = ["log", "-z", "--format=%H%x1f%P%x1f%an%x1f%at%x1f%s", "-n", String(limit)]
+        if let upstream, !upstream.isEmpty {
+            arguments.append("\(upstream)..HEAD")
+        } else {
+            arguments.append(contentsOf: ["HEAD", "--not", "--remotes"])
+        }
+        return run(git, arguments, in: root, until: Date().addingTimeInterval(timeout), cancelled: cancelled)
+            .map(parseLog) ?? []
+    }
+
+    /// Cherry-picks one or more commits into the current working tree.
+    static func cherryPick(_ hashes: [String], in root: String, git: String? = executable)
+        -> (ok: Bool, output: String)
+    {
+        guard let git, !hashes.isEmpty else {
+            return (false, "No commits selected.")
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: git)
+        process.arguments = ["cherry-pick"] + hashes
+        process.currentDirectoryURL = URL(fileURLWithPath: root)
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            let text = (String(bytes: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return (process.terminationStatus == 0, text)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
     /// `git log -z --format=%H%x1f%P%x1f%an%x1f%at%x1f%s`: commits separated by NUL, fields
     /// by 0x1F. A subject cannot hold either.
     internal static func parseLog(_ data: Data) -> [GitCommit] {

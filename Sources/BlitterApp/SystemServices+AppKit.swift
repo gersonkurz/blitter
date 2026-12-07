@@ -31,6 +31,9 @@ extension SystemServices {
             NSWorkspace.shared.activateFileViewerSelecting(items.map { $0.url as URL })
         }
         services.togglePreview = { [weak window] side in window?.togglePreview(on: side) }
+        services.editInBlitter = { [weak window] paths, targetSide in
+            window?.openFilesInEditor(paths, targetSide: targetSide)
+        }
         services.copyToPasteboard = { items in
             NSPasteboard.general.clearContents()
             NSPasteboard.general.writeObjects(items.map(\.url))

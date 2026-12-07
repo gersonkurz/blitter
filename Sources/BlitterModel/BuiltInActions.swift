@@ -165,6 +165,30 @@ extension ActionRegistry {
         Action("refresh", "Refresh", scope: .always, effect: .view, symbol: "arrow.clockwise") { _, side in
             .refresh(side)
         },
+        Action("new-tab", "New Tab", scope: .always, effect: .view, symbol: "plus.square.on.square") { _, side in
+            .newTab(side)
+        },
+        Action("close-tab", "Close Tab", scope: .always, effect: .view, symbol: "xmark.square") { _, side in
+            .closeTab(side)
+        },
+        Action("next-tab", "Next Tab", scope: .always, effect: .view, symbol: "chevron.right.square") { _, side in
+            .nextTab(side)
+        },
+        Action("prev-tab", "Previous Tab", scope: .always, effect: .view, symbol: "chevron.left.square") { _, side in
+            .previousTab(side)
+        },
+        Action("toggle-single-pane", "Toggle Single Pane", scope: .always, effect: .view,
+               symbol: "rectangle.split.2x1") { _, _ in .toggleSinglePane },
+        Action("reset-split-ratio", "Reset Split Ratio", scope: .always, effect: .view,
+               symbol: "equal.square") { _, _ in .resetSplitRatio },
+        Action("toggle-pane-mode", "Toggle Pane Mode", scope: .always, effect: .view,
+               symbol: "doc.text") { _, side in .togglePaneMode(side) },
+        Action("edit-in-other-pane", "Edit in Other Pane", scope: .files, effect: .view,
+               symbol: "square.and.pencil")
+        { workspace, side in .editInBlitter(workspace.selectedFilePaths(on: side), targetSide: side.opposite) },
+        Action("edit-in-this-pane", "Edit in This Pane", scope: .files, effect: .view,
+               symbol: "pencil")
+        { workspace, side in .editInBlitter(workspace.selectedFilePaths(on: side), targetSide: side) },
         // #108: each side's differences selected; F5 copies them.
         Action("select-differences", "Select Differences", scope: .bothFolders, worksInFind: false, effect: .view,
                symbol: "arrow.left.arrow.right.square", command: { _, _ in .selectDifferences }),

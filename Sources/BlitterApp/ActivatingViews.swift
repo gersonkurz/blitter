@@ -7,6 +7,7 @@ final class ActivatingTableView: NSTableView, @preconcurrency NSViewContentSelec
     var onBecomeFirstResponder: (() -> Void)?
     var onReturn: (() -> Void)?
     var onSpace: (() -> Void)?
+    var onEdit: (() -> Void)?
     /// Sees every key first (the fast filter, #39); returns whether it used it.
     var onKey: ((NSEvent) -> Bool)?
     var onZoom: ((FontZoom) -> Void)?
@@ -53,6 +54,8 @@ final class ActivatingTableView: NSTableView, @preconcurrency NSViewContentSelec
             onReturn?()
         } else if event.keyCode == 49, modifiers.isEmpty { // Space: Quick Look, as in Finder
             onSpace?()
+        } else if event.keyCode == 118, modifiers.isEmpty { // F4: Edit in Other Pane
+            onEdit?()
         } else {
             super.keyDown(with: event)
         }

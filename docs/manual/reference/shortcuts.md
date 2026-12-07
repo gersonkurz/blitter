@@ -8,6 +8,8 @@ settings file's `[menu_bar]` changes them.
 
 | Item | Shortcut | Action |
 |---|---|---|
+| Edit in Other Pane | `F4` | `edit-in-other-pane` |
+| Edit in This Pane | `⇧F4` | `edit-in-this-pane` |
 | New Folder | `⇧⌘N` | `new-folder` |
 | Rename | `F2` | `rename` |
 | Batch Rename… | `⇧F2` | `batch-rename` |

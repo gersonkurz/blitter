@@ -80,6 +80,7 @@ public struct MenuBarSettings: Equatable, Sendable {
     /// The menus as they were before they became configurable.
     static let defaults = MenuBarSettings(
         file: [
+            item("edit-in-other-pane", "f4"), item("edit-in-this-pane", "shift+f4"), .separator,
             item("new-folder", "shift+cmd+n"), item("rename", "f2"), item("batch-rename", "shift+f2"), .separator,
             item("copy-to-other-side", "f5"), item("move-to-other-side", "f6"),
             item("reveal-in-finder", "opt+cmd+r"), item("folder-sizes", "opt+cmd+s"), item("eject", "cmd+e"),

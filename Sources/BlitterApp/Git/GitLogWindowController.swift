@@ -20,6 +20,9 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
     /// The selected commit's whole message (#89), to read and copy from.
     let messageView = NSTextView()
     let compareCommitButton = NSButton(title: "Compare Commit", target: nil, action: nil)
+    let cherryPickButton = NSButton(title: "Cherry-Pick", target: nil, action: nil)
+    private var fontSize: CGFloat = NSFont.smallSystemFontSize
+    private var scrollMonitor: Any?
     private var renderedMessage: String?
     private var renderedCommits: [GitCommit] = []
     private var renderedChanges: [GitChange]? = []
@@ -38,8 +41,17 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         super.init(window: window)
         window.contentView = makeContent()
         window.center()
+        installZoomMonitor()
         log.onChange = { [weak self] in self?.render() }
         render()
+    }
+
+    deinit {
+        MainActor.assumeIsolated {
+            if let scrollMonitor {
+                NSEvent.removeMonitor(scrollMonitor)
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -50,23 +62,11 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
     // MARK: Layout
 
     private func makeContent() -> NSView {
-        filterField.placeholderString = "Filter by message, author or hash"
+        filterField.placeholderString = "Filter (text, \"phrase\", -exclude, author:, hash:, date>=)"
         filterField.sendsSearchStringImmediately = true
         filterField.delegate = self
         statusLabel.textColor = .secondaryLabelColor
-        configure(commitsTable, columns: [Column("subject", "Message", 460), Column("author", "Author", 160),
-                                          Column("date", "Date", 140), Column("hash", "Hash", 90)])
-        configure(changesTable, columns: [Column("status", "", 28), Column("path", "File", 700)])
-        changesTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle // the file takes the room
-        changesTable.target = self
-        changesTable.doubleAction = #selector(compareClicked(_:))
-        changesTable.onReturn = { [weak self] in self?.compareSelected() }
-        commitsTable.target = self
-        commitsTable.doubleAction = #selector(compareCommitClicked(_:))
-        commitsTable.onReturn = { [weak self] in self?.log.perform(.compareCommit) }
-        compareCommitButton.target = self
-        compareCommitButton.action = #selector(compareCommit(_:))
-        compareCommitButton.toolTip = "Show the commit's changed files, before and after, in the diff tool"
+        configureTables()
         let messageScroll = makeMessagePane()
 
         let split = NSSplitView()
@@ -78,17 +78,19 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         split.setHoldingPriority(.defaultLow - 1, forSubviewAt: 0)
 
         let root = NSView()
-        for view in [filterField, statusLabel, compareCommitButton, split] {
+        for view in [filterField, statusLabel, cherryPickButton, compareCommitButton, split] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
             filterField.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
             filterField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            filterField.widthAnchor.constraint(equalToConstant: 340),
+            filterField.widthAnchor.constraint(equalToConstant: 360),
             statusLabel.centerYAnchor.constraint(equalTo: filterField.centerYAnchor),
             statusLabel.leadingAnchor.constraint(equalTo: filterField.trailingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: compareCommitButton.leadingAnchor, constant: -10),
+            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: cherryPickButton.leadingAnchor, constant: -10),
+            cherryPickButton.centerYAnchor.constraint(equalTo: filterField.centerYAnchor),
+            cherryPickButton.trailingAnchor.constraint(equalTo: compareCommitButton.leadingAnchor, constant: -8),
             compareCommitButton.centerYAnchor.constraint(equalTo: filterField.centerYAnchor),
             compareCommitButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             split.topAnchor.constraint(equalTo: filterField.bottomAnchor, constant: 10),
@@ -98,6 +100,26 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
             changesTable.enclosingScrollView?.heightAnchor.constraint(greaterThanOrEqualToConstant: 120),
         ].compactMap(\.self))
         return root
+    }
+
+    private func configureTables() {
+        configure(commitsTable, columns: [Column("subject", "Message", 460), Column("author", "Author", 160),
+                                          Column("date", "Date", 140), Column("hash", "Hash", 90)],
+                  sortable: true)
+        configure(changesTable, columns: [Column("status", "", 28), Column("path", "File", 700)], sortable: false)
+        changesTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+        changesTable.target = self
+        changesTable.doubleAction = #selector(compareClicked(_:))
+        changesTable.onReturn = { [weak self] in self?.compareSelected() }
+        commitsTable.target = self
+        commitsTable.doubleAction = #selector(compareCommitClicked(_:))
+        commitsTable.onReturn = { [weak self] in self?.log.perform(.compareCommit) }
+        compareCommitButton.target = self
+        compareCommitButton.action = #selector(compareCommit(_:))
+        compareCommitButton.toolTip = "Show the commit's changed files, before and after, in the diff tool"
+        cherryPickButton.target = self
+        cherryPickButton.action = #selector(cherryPickSelected(_:))
+        cherryPickButton.toolTip = "Apply the selected commit onto the current branch"
     }
 
     /// The selected commit's message (#89): read-only, selectable, in the fixed-width font commit
@@ -132,11 +154,14 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         }
     }
 
-    private func configure(_ table: NSTableView, columns: [Column]) {
+    private func configure(_ table: NSTableView, columns: [Column], sortable: Bool) {
         for spec in columns {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(spec.id))
             column.title = spec.title
             column.width = spec.width
+            if sortable {
+                column.sortDescriptorPrototype = NSSortDescriptor(key: spec.id, ascending: spec.id != "date")
+            }
             table.addTableColumn(column)
         }
         table.style = .fullWidth
@@ -170,8 +195,10 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
                 + (truncated ? " (the latest \(GitLog.limit.formatted()))" : "")
         }
         statusLabel.stringValue = log.problem
+            ?? log.notice
             ?? (log.isPreparingComparison ? "Writing the commit's files for the diff tool…" : status)
         compareCommitButton.isEnabled = log.selected != nil && !log.isPreparingComparison
+        cherryPickButton.isEnabled = log.selected != nil && !log.isBusy
         let message = log.selected == nil ? "" : log.message ?? ""
         if message != renderedMessage {
             renderedMessage = message
@@ -216,6 +243,20 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         log.perform(.compareCommit)
     }
 
+    @objc private func cherryPickSelected(_: Any?) {
+        guard let selected = log.selected else { return }
+        log.perform(.cherryPick([selected.hash]))
+    }
+
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange _: [NSSortDescriptor]) {
+        guard tableView === commitsTable, let descriptor = tableView.sortDescriptors.first,
+              let key = descriptor.key, let column = GitLog.SortColumn(rawValue: key)
+        else {
+            return
+        }
+        log.perform(.sort(column, ascending: descriptor.ascending))
+    }
+
     @objc private func compareClicked(_: Any?) {
         compare(row: changesTable.clickedRow)
     }
@@ -230,7 +271,9 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         }
         log.perform(.compare(changes[row]))
     }
+}
 
+extension GitLogWindowController {
     // MARK: Data source
 
     func numberOfRows(in table: NSTableView) -> Int {
@@ -244,6 +287,9 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         let cell = table.makeView(withIdentifier: column.identifier, owner: nil) as? NSTableCellView
             ?? Self.makeCell(column.identifier)
         cell.textField?.stringValue = text(table, column.identifier.rawValue, row)
+        cell.textField?.font = column.identifier.rawValue == "hash"
+            ? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            : .systemFont(ofSize: fontSize)
         return cell
     }
 
@@ -284,9 +330,31 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         ])
         return cell
     }
-}
 
-extension GitLogWindowController {
+    func installZoomMonitor() {
+        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, event.window === window, event.modifierFlags.contains(.control),
+                  abs(event.scrollingDeltaY) > 0.1
+            else {
+                return event
+            }
+            adjustZoom(delta: event.scrollingDeltaY > 0 ? 1 : -1)
+            return nil
+        }
+    }
+
+    func adjustZoom(delta: CGFloat) {
+        let next = min(max(fontSize + delta, 9), 22)
+        guard next != fontSize else { return }
+        fontSize = next
+        let rowHeight = ceil(fontSize * 1.65)
+        commitsTable.rowHeight = rowHeight
+        changesTable.rowHeight = rowHeight
+        messageView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        commitsTable.reloadData()
+        changesTable.reloadData()
+    }
+
     func tableView(_ table: NSTableView, rowViewForRow _: Int) -> NSTableRowView? {
         ListRowView.make(in: table, palette: rows, lines: true)
     }

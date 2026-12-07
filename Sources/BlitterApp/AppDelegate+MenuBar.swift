@@ -36,15 +36,17 @@ extension AppDelegate {
         }
     }
 
-    /// The Blitter menu: About, Settings…, the command-line tool (#97), Quit.
+    /// The Blitter menu: About, Settings…, Open Settings File, the command-line tool (#97), Quit.
     func makeAppMenu() -> NSMenu {
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Blitter",
-                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
-                        keyEquivalent: "")
+        let about = appMenu.addItem(withTitle: "About Blitter", action: #selector(showAbout(_:)), keyEquivalent: "")
+        about.target = self
         appMenu.addItem(.separator())
         let settings = appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings(_:)), keyEquivalent: ",")
         settings.target = self
+        let settingsFile = appMenu.addItem(withTitle: "Open Settings File", action: #selector(openSettingsFile(_:)),
+                                           keyEquivalent: "")
+        settingsFile.target = self
         appMenu.addItem(.separator())
         // #97: its title follows the tool's state (validateMenuItem).
         appMenu.addItem(withTitle: Self.commandLineToolTitle(commandLineToolStatus),
@@ -52,6 +54,186 @@ extension AppDelegate {
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Blitter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return appMenu
+    }
+
+    func makeViewMenu() -> NSMenu {
+        let viewMenu = NSMenu(title: "View")
+        addItem(to: viewMenu, title: "Switch Active Side", action: #selector(switchActiveSide(_:)),
+                key: "\t", modifiers: [])
+        addItem(to: viewMenu, title: "Show Hidden Files", action: #selector(toggleHiddenFiles(_:)),
+                key: ".", modifiers: [.command, .shift])
+        // #107: checked while a plain drag copies; the action, so the toolbar can show it too.
+        addActionItem(to: viewMenu, "toggle-drag-copies", key: "m", modifiers: [.command, .shift])
+        addItem(to: viewMenu, title: "Refresh", action: #selector(refresh(_:)), key: "r", modifiers: [.command])
+        viewMenu.addItem(.separator())
+        addItem(to: viewMenu, title: "New Tab", action: #selector(newTab(_:)), key: "t", modifiers: [.command])
+        addItem(to: viewMenu, title: "Close Tab", action: #selector(closeTab(_:)), key: "w", modifiers: [.command])
+        addItem(to: viewMenu, title: "Next Tab", action: #selector(nextTab(_:)), key: "\t", modifiers: [.control])
+        addItem(to: viewMenu, title: "Previous Tab", action: #selector(previousTab(_:)), key: "\t",
+                modifiers: [.control, .shift])
+        viewMenu.addItem(withTitle: "Layout", action: nil, keyEquivalent: "").submenu = makeLayoutMenu()
+        viewMenu.addItem(.separator())
+        addItem(to: viewMenu, title: "Select Theme…", action: #selector(openThemePicker(_:)), key: "", modifiers: [])
+        addItem(to: viewMenu, title: "Toggle Output / Find in Files", action: #selector(toggleOutputPane(_:)),
+                key: "o", modifiers: [.command, .shift])
+        // The lists' font (#63); Ctrl+mouse wheel over a list or tree does the same.
+        addItem(to: viewMenu, title: "Zoom In", action: #selector(zoomIn(_:)), key: "+", modifiers: [.command])
+        addItem(to: viewMenu, title: "Zoom Out", action: #selector(zoomOut(_:)), key: "-", modifiers: [.command])
+        addItem(to: viewMenu, title: "Actual Size", action: #selector(actualSize(_:)), key: "0", modifiers: [.command])
+        viewMenu.addItem(.separator())
+        addItem(to: viewMenu, title: "Jobs…", action: #selector(showJobs(_:)), key: "", modifiers: [])
+        return viewMenu
+    }
+
+    private func makeLayoutMenu() -> NSMenu {
+        let layout = NSMenu(title: "Layout")
+        addItem(to: layout, title: "Dual Pane", action: #selector(setDualPane(_:)), key: "\\", modifiers: [.command])
+        addItem(to: layout, title: "Single Pane (Active Side)", action: #selector(toggleSinglePane(_:)),
+                key: "", modifiers: [])
+        layout.addItem(.separator())
+        addItem(to: layout, title: "Reset Split Ratio", action: #selector(resetSplitRatio(_:)),
+                key: "0", modifiers: [.command, .shift])
+        addItem(to: layout, title: "Split 30 / 70", action: #selector(split3070(_:)), key: "", modifiers: [])
+        addItem(to: layout, title: "Split 50 / 50", action: #selector(split5050(_:)), key: "", modifiers: [])
+        addItem(to: layout, title: "Split 70 / 30", action: #selector(split7030(_:)), key: "", modifiers: [])
+        layout.addItem(.separator())
+        addItem(to: layout, title: "Toggle Active Pane Mode (Files / Editor)", action: #selector(togglePaneMode(_:)),
+                key: "e", modifiers: [.command, .shift])
+        return layout
+    }
+
+    @objc func newTab(_: Any?) {
+        let side = workspace.activeSide
+        if workspace.paneMode(of: side) == .editor {
+            windowController?.sideController(of: side)?.editorController.newUntitledDocument()
+        } else {
+            workspace.perform(.newTab(side))
+        }
+    }
+
+    @objc func closeTab(_: Any?) {
+        let side = workspace.activeSide
+        if workspace.paneMode(of: side) == .editor,
+           let editor = windowController?.sideController(of: side)?.editorController
+        {
+            editor.closeActiveTab()
+        } else if workspace.tabCount(of: side) > 1 {
+            workspace.perform(.closeTab(side))
+        } else {
+            NSApp.keyWindow?.performClose(nil)
+        }
+    }
+
+    @objc func nextTab(_: Any?) {
+        let side = workspace.activeSide
+        if workspace.paneMode(of: side) == .editor {
+            windowController?.sideController(of: side)?.editorController.nextTab()
+        } else {
+            workspace.perform(.nextTab(side))
+        }
+    }
+
+    @objc func previousTab(_: Any?) {
+        let side = workspace.activeSide
+        if workspace.paneMode(of: side) == .editor {
+            windowController?.sideController(of: side)?.editorController.previousTab()
+        } else {
+            workspace.perform(.previousTab(side))
+        }
+    }
+
+    @objc func toggleOutputPane(_: Any?) {
+        windowController?.toggleOutputPane()
+    }
+
+    @objc func openInEditor(_: Any?) {
+        windowController?.openFileInEditorDialog()
+    }
+
+    @objc func saveDocument(_: Any?) {
+        windowController?.saveActiveEditor(saveAs: false)
+    }
+
+    @objc func saveDocumentAs(_: Any?) {
+        windowController?.saveActiveEditor(saveAs: true)
+    }
+
+    @objc func showReplace(_: Any?) {
+        windowController?.showEditorReplace()
+    }
+
+    @objc func showFilterLines(_: Any?) {
+        windowController?.showEditorFilterLines()
+    }
+
+    @objc func setDualPane(_: Any?) {
+        if workspace.splitLayout == .dual {
+            workspace.perform(.toggleSinglePane)
+        } else {
+            workspace.perform(.setSplitLayout(.dual))
+        }
+    }
+
+    @objc func toggleSinglePane(_: Any?) {
+        workspace.perform(.toggleSinglePane)
+    }
+
+    @objc func resetSplitRatio(_: Any?) {
+        workspace.perform(.resetSplitRatio)
+    }
+
+    @objc func split3070(_: Any?) {
+        workspace.perform(.setSplitLayout(.dual))
+        workspace.perform(.setSplitRatio(0.30))
+    }
+
+    @objc func split5050(_: Any?) {
+        workspace.perform(.setSplitLayout(.dual))
+        workspace.perform(.setSplitRatio(0.50))
+    }
+
+    @objc func split7030(_: Any?) {
+        workspace.perform(.setSplitLayout(.dual))
+        workspace.perform(.setSplitRatio(0.70))
+    }
+
+    @objc func togglePaneMode(_: Any?) {
+        workspace.perform(.togglePaneMode(workspace.activeSide))
+    }
+
+    func makeGitMenu() -> NSMenu {
+        let gitMenu = NSMenu(title: "Git")
+        for id in ["git-log", "git-commit", "git-sync", "git-clone", "git-clean"] {
+            addActionItem(to: gitMenu, id, key: "", modifiers: [])
+        }
+        return gitMenu
+    }
+
+    func makeHelpMenu() -> NSMenu {
+        let helpMenu = NSMenu(title: "Help")
+        addItem(to: helpMenu, title: "Blitter Manual", action: #selector(openManual(_:)), key: "", modifiers: [])
+        helpMenu.addItem(.separator())
+        addItem(to: helpMenu, title: "About Blitter…", action: #selector(showAbout(_:)), key: "", modifiers: [])
+        NSApp.helpMenu = helpMenu
+        return helpMenu
+    }
+
+    @objc func openSettingsFile(_: Any?) {
+        workspace.perform(.openSettingsFile)
+    }
+
+    @objc func openThemePicker(_: Any?) {
+        ThemePickerWindowController.show(workspace)
+    }
+
+    @objc func showAbout(_: Any?) {
+        AboutWindowController.show()
+    }
+
+    @objc func openManual(_: Any?) {
+        if let url = URL(string: "https://gersonkurz.github.io/blitter/") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     /// Rebuilds when the menus or the tools change: an item's title can come from a tool.
@@ -70,7 +252,25 @@ extension AppDelegate {
         // The File menu's own (#96), above the settings' items: a settings file of before keeps it.
         let newWindow = fileMenu.addItem(withTitle: "New Window", action: #selector(newWindow(_:)), keyEquivalent: "n")
         newWindow.target = self
+        addItem(to: fileMenu, title: "Open in Editor…", action: #selector(openInEditor(_:)),
+                key: "o", modifiers: [.command])
+        addItem(to: fileMenu, title: "Save", action: #selector(saveDocument(_:)), key: "s", modifiers: [.command])
+        addItem(to: fileMenu, title: "Save As…", action: #selector(saveDocumentAs(_:)),
+                key: "s", modifiers: [.command, .shift])
         fileMenu.addItem(.separator())
+        // Ensure existing v0.5.0 settings.toml files still expose built-in editor items in File menu.
+        let hasEditItems = menus.file.contains {
+            if case let .action(id, _, _) = $0 {
+                return id == "edit-in-other-pane" || id == "edit-in-this-pane"
+            }
+            return false
+        }
+        if !hasEditItems {
+            let f4Key = Self.keyEquivalent(Shortcut(.function(4)))
+            addActionItem(to: fileMenu, "edit-in-other-pane", key: f4Key, modifiers: [])
+            addActionItem(to: fileMenu, "edit-in-this-pane", key: f4Key, modifiers: [.shift])
+            fileMenu.addItem(.separator())
+        }
         add(menus.file, to: fileMenu)
         for item in editMenu.items where item.tag == Self.fromSettings {
             editMenu.removeItem(item)

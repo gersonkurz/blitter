@@ -8,7 +8,19 @@ import SwiftUI
 @MainActor
 final class MainWindowController: NSWindowController {
     let workspace: Workspace
-    private let sideControllers: [SideViewController]
+    let sideControllers: [SideViewController]
+    let mainSplit = MainSplitViewController()
+    let workspaceOutputHost = NSView()
+    let outputController: OutputPaneController
+    var outputLayoutConstraints: [NSLayoutConstraint] = []
+    let editorSearchState = EditorSearchState()
+    lazy var editorFindPanel = EditorFindReplacePanelController(state: editorSearchState, includesReplace: false)
+    lazy var editorReplacePanel = EditorFindReplacePanelController(state: editorSearchState, includesReplace: true)
+    lazy var editorFilterPanel = EditorFilterLinesPanelController()
+    private var lastAppliedLayout: SplitLayoutMode = .dual
+    private var lastAppliedModePair: (PaneMode, PaneMode) = (.files, .files)
+    private var lastAppliedRatio = Workspace.defaultSplitRatio(left: .files, right: .files)
+    private var isApplyingSplitLayout = false
     private let jobsController: JobsViewController
     /// The Jobs window (#112), every window's; tests give each window one of its own.
     var jobsWindow = JobsWindowController.shared
@@ -46,20 +58,29 @@ final class MainWindowController: NSWindowController {
     init(workspace: Workspace, frame: String? = nil) {
         self.workspace = workspace
         sideControllers = Side.allCases.map { SideViewController(workspace: workspace, side: $0) }
+        outputController = OutputPaneController(workspace: workspace)
         jobsController = JobsViewController(workspace: workspace)
         findController = FindPanelController(workspace: workspace)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 800),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered,
-                              defer: false)
+        let window = BlitterWindow(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 800),
+                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                   backing: .buffered,
+                                   defer: false)
         window.title = Self.title()
         window.isReleasedWhenClosed = false // its controller owns it; a closed one goes with it (#96)
         super.init(window: window)
+        window.onKeyEquivalent = { [weak self] event in
+            self?.handleWindowKeyEquivalent(event) ?? false
+        }
         jobsController.showJobs = { [weak self] in self?.jobsWindow.showByUser() } // #112
 
-        let splitViewController = NSSplitViewController()
-        splitViewController.splitView.isVertical = true
-        splitViewController.splitView.dividerStyle = .thin
+        mainSplit.splitView.isVertical = true
+        mainSplit.splitView.dividerStyle = .thin
+        mainSplit.onDividerDoubleClick = { [weak self] in
+            self?.workspace.perform(.resetSplitRatio)
+        }
+        mainSplit.onUserResize = { [weak self] ratio in
+            self?.handleUserSplitResize(ratio)
+        }
         for controller in sideControllers {
             let item = NSSplitViewItem(viewController: controller)
             // Above everything inside a side (tree and list hold at about .defaultLow): a side keeps
@@ -68,11 +89,12 @@ final class MainWindowController: NSWindowController {
             // be widened, and moving it pushed the splitter between the sides (owner's report,
             // 2026-11-01).
             item.holdingPriority = .defaultLow + 10
-            splitViewController.addSplitViewItem(item)
+            item.canCollapse = true
+            mainSplit.addSplitViewItem(item)
         }
         // Set after the items exist, so the saved divider position applies to them.
-        splitViewController.splitView.autosaveName = AppEnvironment.autosaveName("MainSplit")
-        let content = makeContent(splitViewController)
+        mainSplit.splitView.autosaveName = AppEnvironment.autosaveName("MainSplit")
+        let content = makeContent(mainSplit)
         window.contentViewController = content
         window.setContentSize(NSSize(width: 1400, height: 800))
         if let frame {
@@ -85,6 +107,7 @@ final class MainWindowController: NSWindowController {
 
         window.toolbarStyle = .unified
         toolbar = WindowToolbar(workspace: workspace, window: window)
+        wireEditorAndOutputCallbacks()
         workspace.onChange = { [weak self] in self?.render() }
         appearanceObservation = window.observe(\.effectiveAppearance) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.render() }
@@ -92,20 +115,28 @@ final class MainWindowController: NSWindowController {
         render()
     }
 
-    /// The sides, then the Find panel, then the jobs strip, each spanning the window.
+    /// The sides (+ dockable Output pane), then the Find panel, then the jobs strip, each spanning the window.
     private func makeContent(_ splitViewController: NSSplitViewController) -> NSViewController {
         let content = NSViewController()
-        let stack = NSStackView(views: [splitViewController.view, findController.view, jobsController.view])
+        workspaceOutputHost.translatesAutoresizingMaskIntoConstraints = false
+        splitViewController.view.translatesAutoresizingMaskIntoConstraints = false
+        outputController.view.translatesAutoresizingMaskIntoConstraints = false
+        workspaceOutputHost.addSubview(splitViewController.view)
+        workspaceOutputHost.addSubview(outputController.view)
+        applyOutputVisibility()
+
+        let stack = NSStackView(views: [workspaceOutputHost, findController.view, jobsController.view])
         stack.orientation = .vertical
         stack.spacing = 0
         stack.distribution = .fill
-        splitViewController.view.setContentHuggingPriority(.defaultLow, for: .vertical)
-        // A vertical stack centers its views at their natural width; both span the window.
-        for view in [splitViewController.view, findController.view, jobsController.view] {
+        workspaceOutputHost.setContentHuggingPriority(.defaultLow, for: .vertical)
+        // A vertical stack centers its views at their natural width; all span the window.
+        for view in [workspaceOutputHost, findController.view, jobsController.view] {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         content.view = stack
         content.addChild(splitViewController)
+        content.addChild(outputController)
         content.addChild(findController)
         content.addChild(jobsController)
         findController.onVisibilityChange = { [weak self] in
@@ -126,9 +157,13 @@ final class MainWindowController: NSWindowController {
         sideControllers.first { $0.side == side }?.togglePreview()
     }
 
-    /// Find… (⌘F, #48): the Find panel, for the active side.
+    /// Find… (⌘F, #48): Editor Find when active side is in Editor mode, else the file Find panel.
     @objc func showFind(_: Any?) {
-        findController.show()
+        if workspace.paneMode(of: workspace.activeSide) == .editor {
+            showEditorFind()
+        } else {
+            findController.show()
+        }
     }
 
     /// Select by Pattern… (⌥⌘A): a sheet for the active side.
@@ -139,15 +174,86 @@ final class MainWindowController: NSWindowController {
         content.presentAsSheet(PatternSelectionSheet(workspace: workspace, side: workspace.activeSide))
     }
 
+    func sideController(of side: Side) -> SideViewController? {
+        sideControllers.first { $0.side == side }
+    }
+
     func fileList(of side: Side) -> FileListViewController? {
-        sideControllers.first { $0.side == side }?.fileList
+        sideController(of: side)?.fileList
     }
 
     func focusPathField(of side: Side) {
-        sideControllers.first { $0.side == side }?.focusPathField()
+        sideController(of: side)?.focusPathField()
+    }
+
+    private func handleWindowKeyEquivalent(_ event: NSEvent) -> Bool {
+        if handleEditorKeyEquivalent(event) {
+            return true
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .command, let chars = event.charactersIgnoringModifiers, chars.count == 1,
+           let digit = Int(chars), (1 ... 9).contains(digit)
+        {
+            let side = workspace.activeSide
+            if workspace.paneMode(of: side) == .editor,
+               let editor = sideController(of: side)?.editorController, digit <= editor.tabs.count
+            {
+                editor.selectTab(at: digit - 1)
+                return true
+            }
+            if workspace.paneMode(of: side) == .files, digit <= workspace.tabCount(of: side) {
+                workspace.perform(.selectTab(side, index: digit - 1))
+                return true
+            }
+        }
+        return false
+    }
+
+    private func handleUserSplitResize(_ ratio: Double) {
+        guard !isApplyingSplitLayout, workspace.splitLayout == .dual else {
+            return
+        }
+        let clamped = min(max(ratio, Workspace.minimumSplitRatio), Workspace.maximumSplitRatio)
+        lastAppliedRatio = clamped
+        DispatchQueue.main.async { [weak self] in
+            guard let self, workspace.splitLayout == .dual else {
+                return
+            }
+            workspace.perform(.setSplitRatio(clamped))
+        }
+    }
+
+    private func applySplitLayoutIfNeeded() {
+        let layout = workspace.splitLayout
+        let modePair = (workspace.paneMode(of: .left), workspace.paneMode(of: .right))
+        let targetRatio = workspace.splitRatio
+
+        isApplyingSplitLayout = true
+        defer { isApplyingSplitLayout = false }
+
+        if layout != lastAppliedLayout {
+            lastAppliedLayout = layout
+            mainSplit.splitViewItems[0].isCollapsed = (layout == .singleRight)
+            mainSplit.splitViewItems[1].isCollapsed = (layout == .singleLeft)
+        }
+
+        guard layout == .dual else {
+            return
+        }
+        let modeChanged = modePair != lastAppliedModePair
+        let ratioChanged = abs(targetRatio - lastAppliedRatio) > 0.005
+        if modeChanged || ratioChanged {
+            lastAppliedModePair = modePair
+            lastAppliedRatio = targetRatio
+            let available = mainSplit.splitView.bounds.width - mainSplit.splitView.dividerThickness
+            if available > 100 {
+                mainSplit.splitView.setPosition((available * targetRatio).rounded(), ofDividerAt: 0)
+            }
+        }
     }
 
     private func render() {
+        applySplitLayoutIfNeeded()
         for controller in sideControllers {
             controller.render()
         }

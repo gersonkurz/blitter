@@ -39,6 +39,15 @@ settings file are actions too, named by their `[tools.<name>]`.
 | `toggle-hidden-files` | Show Hidden Files | nothing in particular: it always fits |
 | `toggle-drag-copies` | Drag and Drop Copies | nothing in particular: it always fits |
 | `refresh` | Refresh | nothing in particular: it always fits |
+| `new-tab` | New Tab | nothing in particular: it always fits |
+| `close-tab` | Close Tab | nothing in particular: it always fits |
+| `next-tab` | Next Tab | nothing in particular: it always fits |
+| `prev-tab` | Previous Tab | nothing in particular: it always fits |
+| `toggle-single-pane` | Toggle Single Pane | nothing in particular: it always fits |
+| `reset-split-ratio` | Reset Split Ratio | nothing in particular: it always fits |
+| `toggle-pane-mode` | Toggle Pane Mode | nothing in particular: it always fits |
+| `edit-in-other-pane` | Edit in Other Pane | the selected files (no folders) |
+| `edit-in-this-pane` | Edit in This Pane | the selected files (no folders) |
 | `select-differences` | Select Differences | both sides' folders |
 | `compare-folders` | Compare Folders | both sides' folders |
 

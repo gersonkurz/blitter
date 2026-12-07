@@ -23,6 +23,21 @@ public enum Command: Sendable {
     case switchActiveSide
     /// Make this side the active (source) side, e.g. when the user clicks into it.
     case activate(Side)
+    /// Per-side tabs (`pane-tabs`), pane modes (`pane-modes`), and split layout (`custom-split-ratios`).
+    case newTab(Side, path: String? = nil)
+    case closeTab(Side, index: Int? = nil)
+    case closeOtherTabs(Side, keepIndex: Int)
+    case selectTab(Side, index: Int)
+    case nextTab(Side)
+    case previousTab(Side)
+    case setPaneMode(Side, PaneMode)
+    case togglePaneMode(Side)
+    case setSplitLayout(SplitLayoutMode)
+    case toggleSinglePane
+    case setSplitRatio(Double)
+    case resetSplitRatio
+    /// Open files in Blitter's integrated Scintilla/Lexilla editor pane (`targetSide` nil = auto).
+    case editInBlitter([String], targetSide: Side? = nil)
     /// Read the side's folder again.
     case refresh(Side)
     case sort(Side, ListSort)

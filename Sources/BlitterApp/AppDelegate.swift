@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 windows.save()
                 updateMenuBar() // the settings file may have changed the menus
                 SettingsWindowController.current?.model.workspaceChanged()
+                ThemePickerWindowController.current?.model.workspaceChanged()
             }
         }
         // The last session's windows (not while isolated: BLITTER_PROFILE keeps nothing); the
@@ -158,15 +159,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         workspace.perform(.runAction(id, workspace.activeSide))
     }
 
-    @objc private func switchActiveSide(_: Any?) {
+    @objc func switchActiveSide(_: Any?) {
         workspace.perform(.switchActiveSide)
     }
 
-    @objc private func toggleHiddenFiles(_: Any?) {
+    @objc func toggleHiddenFiles(_: Any?) {
         workspace.perform(.toggleHiddenFiles)
     }
 
-    @objc private func refresh(_: Any?) {
+    @objc func refresh(_: Any?) {
         workspace.perform(.refresh(workspace.activeSide))
     }
 
@@ -194,6 +195,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         case #selector(toggleCommandLineTool(_:)):
             menuItem.title = Self.commandLineToolTitle(commandLineToolStatus)
             return true
+        case #selector(saveDocument(_:)), #selector(saveDocumentAs(_:)),
+             #selector(showReplace(_:)), #selector(showFilterLines(_:)):
+            return windowController?.targetEditorController() != nil
         default:
             return true
         }
@@ -212,20 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         fileItem.submenu = fileMenu
         mainMenu.insertItem(fileItem, at: 1) // after the app menu, before Edit
 
-        let viewMenu = NSMenu(title: "View")
-        addItem(to: viewMenu, title: "Switch Active Side", action: #selector(switchActiveSide(_:)),
-                key: "\t", modifiers: [])
-        addItem(to: viewMenu, title: "Show Hidden Files", action: #selector(toggleHiddenFiles(_:)),
-                key: ".", modifiers: [.command, .shift])
-        // #107: checked while a plain drag copies; the action, so the toolbar can show it too.
-        addActionItem(to: viewMenu, "toggle-drag-copies", key: "m", modifiers: [.command, .shift])
-        addItem(to: viewMenu, title: "Refresh", action: #selector(refresh(_:)), key: "r", modifiers: [.command])
-        viewMenu.addItem(.separator())
-        // The lists' font (#63); Ctrl+mouse wheel over a list or tree does the same.
-        addItem(to: viewMenu, title: "Zoom In", action: #selector(zoomIn(_:)), key: "+", modifiers: [.command])
-        addItem(to: viewMenu, title: "Zoom Out", action: #selector(zoomOut(_:)), key: "-", modifiers: [.command])
-        addItem(to: viewMenu, title: "Actual Size", action: #selector(actualSize(_:)), key: "0", modifiers: [.command])
-        mainMenu.addItem(submenu: viewMenu)
+        mainMenu.addItem(submenu: makeViewMenu())
 
         let goMenu = NSMenu(title: "Go")
         addItem(to: goMenu, title: "Back", action: #selector(goBack(_:)), key: "[", modifiers: [.command])
@@ -241,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         goMenu.addItem(.separator())
         goMenu.addItem(withTitle: "Favorites", action: nil, keyEquivalent: "").submenu = favoritesMenu
         mainMenu.addItem(submenu: goMenu)
+        mainMenu.addItem(submenu: makeGitMenu())
 
         // Filled from the settings' tools each time it opens, so a changed file shows at once.
         let toolsMenu = NSMenu(title: "Tools")
@@ -248,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         mainMenu.addItem(submenu: toolsMenu)
 
         mainMenu.addItem(submenu: makeWindowMenu()) // #112
+        mainMenu.addItem(submenu: makeHelpMenu())
 
         fileMenuItems = fileMenu
         editMenuItems = editMenu
@@ -278,6 +271,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         editMenu.addItem(.separator())
         // The main window's controller answers it (#48): it is in the window's responder chain.
         editMenu.addItem(withTitle: "Find…", action: #selector(MainWindowController.showFind(_:)), keyEquivalent: "f")
+        addItem(to: editMenu, title: "Replace…", action: #selector(showReplace(_:)),
+                key: "f", modifiers: [.command, .option])
+        addItem(to: editMenu, title: "Filter Lines…", action: #selector(showFilterLines(_:)),
+                key: "l", modifiers: [.command, .shift])
         return editMenu
     }
 

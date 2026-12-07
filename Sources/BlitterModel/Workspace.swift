@@ -12,7 +12,9 @@ public final class Workspace {
 
     /// What every window shares (#96).
     public let app: AppModel
-    var sides: [Side: SideState]
+    var sides: PaneStore
+    public internal(set) var splitLayout: SplitLayoutMode = .dual
+    var splitRatios = Workspace.defaultSplitRatios
     let home: String
     let lister: Lister
     let directoryCheck: DirectoryCheck
@@ -139,10 +141,11 @@ public final class Workspace {
                  watcher makeWatcher: @escaping WatcherFactory, restoring saved: WorkspaceState?)
     {
         self.app = app
-        sides = [.left: SideState(location: initialLocation), .right: SideState(location: initialLocation)]
         if let saved {
-            sides = [.left: SideState(restoring: saved.left), .right: SideState(restoring: saved.right)]
+            sides = PaneStore(left: PaneState(restoring: saved.left), right: PaneState(restoring: saved.right))
             showsHiddenFiles = saved.showsHiddenFiles
+        } else {
+            sides = PaneStore(left: SideState(location: initialLocation), right: SideState(location: initialLocation))
         }
         self.home = home
         self.lister = lister
@@ -150,6 +153,7 @@ public final class Workspace {
         self.volumes = volumes
         self.makeWatcher = makeWatcher
         treeRoots = []
+        restoreSplitLayout(from: saved)
         app.add(self)
         treeRoots = TreeRoots.favorites(favorites, home: home) // the file's, if already read
         // The settings are final (the defaults only, or already read for another window): a
@@ -198,6 +202,9 @@ public final class Workspace {
         case .refreshTreeRoots: refreshTreeRoots()
         case .switchActiveSide: activate(activeSide.opposite)
         case let .activate(side): activate(side)
+        case .newTab, .closeTab, .closeOtherTabs, .selectTab, .nextTab, .previousTab, .editInBlitter,
+             .setPaneMode, .togglePaneMode, .setSplitLayout, .toggleSinglePane, .setSplitRatio, .resetSplitRatio:
+            applyPaneCommand(command)
         case let .refresh(side): refresh(side)
         case let .sort(side, order): sort(side, order)
         case let .showColumn(side, column, shown): showColumn(side, column, shown)

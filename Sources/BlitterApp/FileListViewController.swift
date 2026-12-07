@@ -182,6 +182,12 @@ final class FileListViewController: NSViewController, NSTableViewDataSource, NST
             }
             workspace.perform(.togglePreview(side))
         }
+        tableView.onEdit = { [weak self] in
+            guard let self else {
+                return
+            }
+            workspace.perform(.runAction("edit-in-other-pane", side))
+        }
         configureDragAndDrop()
         configureContextMenu()
         tableView.onBecomeFirstResponder = { [weak self] in

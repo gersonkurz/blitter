@@ -9,8 +9,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: 0.5.0
-    CURRENT_PROJECT_VERSION: 5
+    MARKETING_VERSION: 0.6.0
+    CURRENT_PROJECT_VERSION: 6
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     DEVELOPMENT_TEAM: 9T5S26964D
@@ -85,6 +85,51 @@ targets:
         PRODUCT_NAME: blitter
         PRODUCT_MODULE_NAME: BlitterCLI
 
+  ScintillaCocoa:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: upstream/scintilla/src
+        includes:
+          - "*.cxx"
+      - path: upstream/scintilla/cocoa
+        includes:
+          - "InfoBar.mm"
+          - "PlatCocoa.mm"
+          - "ScintillaCocoa.mm"
+          - "ScintillaView.mm"
+    settings:
+      base:
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/upstream/scintilla/include"
+          - "$(SRCROOT)/upstream/scintilla/src"
+          - "$(SRCROOT)/upstream/scintilla/cocoa"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++20"
+        CLANG_CXX_LIBRARY: "libc++"
+        CLANG_ENABLE_OBJC_ARC: YES
+        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+
+  Lexilla:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: upstream/lexilla/src/Lexilla.cxx
+      - path: upstream/lexilla/lexlib
+        includes:
+          - "*.cxx"
+      - path: upstream/lexilla/lexers
+        includes:
+          - "*.cxx"
+    settings:
+      base:
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/upstream/scintilla/include"
+          - "$(SRCROOT)/upstream/lexilla/include"
+          - "$(SRCROOT)/upstream/lexilla/lexlib"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++20"
+        CLANG_CXX_LIBRARY: "libc++"
+        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+
   Blitter:
     type: application
     platform: macOS
@@ -101,13 +146,18 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
-      # Static frameworks are linked into the executable, so there is nothing to embed.
+      # Static frameworks and libraries are linked into the executable, so there is nothing to embed.
       - target: BlitterGit
         embed: false
       - target: BlitterModel
         embed: false
       - target: BlitterCore
         embed: false
+      - target: ScintillaCocoa
+        embed: false
+      - target: Lexilla
+        embed: false
+      - sdk: QuartzCore.framework
     info:
       path: Sources/BlitterApp/Info.plist
       properties:
@@ -122,6 +172,14 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.p-nand-q.blitter
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/BlitterApp/EditorBridge/BlitterEditorBridge.h
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/upstream/scintilla/include"
+          - "$(SRCROOT)/upstream/scintilla/cocoa"
+          - "$(SRCROOT)/upstream/lexilla/include"
+        CLANG_CXX_LANGUAGE_STANDARD: "c++20"
+        CLANG_CXX_LIBRARY: "libc++"
+        CLANG_ENABLE_OBJC_ARC: YES
       configs:
         # Debug builds (just run, and the test host of every just verify) are signed ad hoc, a new
         # signature each build. Under the release app's id they shared its window state

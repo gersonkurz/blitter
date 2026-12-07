@@ -27,6 +27,8 @@ struct MenuBarTests {
             }
         }
         #expect(file == [
+            "edit-in-other-pane",
+            "edit-in-this-pane",
             "new-folder",
             "rename",
             "batch-rename",

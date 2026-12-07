@@ -1,0 +1,118 @@
+#import <Cocoa/Cocoa.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Result of an async file load via Scintilla's ILoader.
+@interface BlitterEditorLoadResult : NSObject
+@property (nonatomic, assign, nullable) void *documentPointer;
+@property (nonatomic, assign) BOOL isLargeFile;
+@property (nonatomic, assign) NSInteger eolMode; // 0 = CRLF, 1 = CR, 2 = LF
+@property (nonatomic, assign) uint64_t byteCount;
+@property (nonatomic, copy, nullable) NSString *errorMessage;
+@end
+
+/// Result of in-place Filter Lines (SCI_HIDELINES).
+@interface BlitterEditorFilterResult : NSObject
+@property (nonatomic, assign) NSInteger visibleLineCount;
+@property (nonatomic, assign) NSInteger totalLineCount;
+@end
+
+/// Native Cocoa Scintilla + Lexilla editor view bridge for Swift.
+@interface BlitterScintillaHost : NSView
+
+@property (nonatomic, copy, nullable) void (^onModified)(BOOL isDirty);
+@property (nonatomic, copy, nullable) void (^onUpdateUI)(NSInteger line, NSInteger column, NSInteger lineCount, NSInteger selectionLength);
+@property (nonatomic, copy, nullable) void (^onFocus)(void);
+@property (nonatomic, copy, nullable) void (^onFilesDropped)(NSArray<NSString *> *paths);
+@property (nonatomic, copy, nullable) NSMenu * _Nullable (^contextMenuProvider)(void);
+
++ (NSString *)detectLexerForPath:(NSString *)filePath;
++ (NSString *)displayNameForLexer:(NSString *)lexerName;
+
+/// Document lifecycle (supports multi-document tabs with zero reload cost).
+- (nullable void *)createDocumentLarge:(BOOL)isLarge;
+- (void)setDocumentPointer:(void *)docPtr;
+- (void)releaseDocumentPointer:(void *)docPtr;
+
+/// Async file loading using Scintilla's ILoader on a background queue.
+- (void)loadFileAtPath:(NSString *)path
+   largeThresholdBytes:(uint64_t)thresholdBytes
+            completion:(void (^)(BlitterEditorLoadResult *result))completion;
+
+/// Writes the current document bytes (UTF-8) to disk and marks a save point.
+- (nullable NSString *)saveDocumentToPath:(NSString *)path;
+
+/// Text & navigation helpers.
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, readonly) BOOL isModified;
+@property (nonatomic, readonly) NSInteger lineCount;
+@property (nonatomic, readonly) NSInteger currentLine;   // 1-based
+@property (nonatomic, readonly) NSInteger currentColumn; // 1-based
+@property (nonatomic, readonly) NSInteger selectionLength;
+@property (nonatomic, readonly) NSString *selectedText;
+@property (nonatomic, readonly) NSInteger eolMode;       // 0 = CRLF, 1 = CR, 2 = LF
+@property (nonatomic, assign) BOOL wordWrap;
+@property (nonatomic, assign) BOOL showWhitespace;
+
+- (void)setSavePoint;
+- (void)emptyUndoBuffer;
+- (void)gotoLine:(NSInteger)oneBasedLine;
+- (void)focusEditor;
+- (void)zoomInEditor;
+- (void)zoomOutEditor;
+- (void)resetZoomEditor;
+- (void)undoEditor;
+- (void)redoEditor;
+- (void)cutEditor;
+- (void)copyEditor;
+- (void)pasteEditor;
+- (void)selectAllEditor;
+
+/// Syntax lexing & live Base16 theme sync.
+- (void)applyLexerNamed:(NSString *)lexerName;
+- (void)applyBase16Palette:(NSArray<NSNumber *> *)rgb16
+                  fontName:(NSString *)fontName
+                  fontSize:(NSInteger)fontSize
+                 lexerName:(NSString *)lexerName
+               isLargeFile:(BOOL)isLargeFile;
+
+/// SciTE-style Find / Replace / Mark All.
+- (BOOL)findNext:(NSString *)query
+       matchCase:(BOOL)matchCase
+       wholeWord:(BOOL)wholeWord
+           regex:(BOOL)regex
+       backslash:(BOOL)backslash
+            wrap:(BOOL)wrap
+     inSelection:(BOOL)inSelection
+         reverse:(BOOL)reverse;
+
+- (BOOL)replaceSelectionWith:(NSString *)replacement
+                       regex:(BOOL)regex
+                   backslash:(BOOL)backslash;
+
+- (NSInteger)replaceAll:(NSString *)query
+                   with:(NSString *)replacement
+              matchCase:(BOOL)matchCase
+              wholeWord:(BOOL)wholeWord
+                  regex:(BOOL)regex
+              backslash:(BOOL)backslash
+            inSelection:(BOOL)inSelection;
+
+- (NSInteger)markAll:(NSString *)query
+           matchCase:(BOOL)matchCase
+           wholeWord:(BOOL)wholeWord
+               regex:(BOOL)regex
+           backslash:(BOOL)backslash;
+
+- (void)clearMarks;
+
+/// In-place Filter Lines (keeps line 0 visible, hides non-matching lines via SCI_HIDELINES).
+- (BlitterEditorFilterResult *)filterLinesMatching:(NSString *)pattern
+                                         matchCase:(BOOL)matchCase
+                                             regex:(BOOL)regex
+                                            invert:(BOOL)invert;
+- (void)showAllLines;
+
+@end
+
+NS_ASSUME_NONNULL_END

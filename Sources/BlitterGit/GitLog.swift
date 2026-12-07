@@ -10,23 +10,28 @@ public struct GitHistoryAccess: Sendable {
                                     _ cancelled: CancellationFlag) -> Data?
     /// A commit's whole message (#89).
     public var message: @Sendable (_ root: String, _ hash: String, _ cancelled: CancellationFlag) -> String?
+    /// Cherry-picks one or more commits into the current branch.
+    public var cherryPick: @Sendable (_ root: String, _ hashes: [String]) -> (ok: Bool, output: String)
 
     public static let real = GitHistoryAccess(
         log: { Git.log(of: $0, path: $1, cancelled: $2) },
         changes: { Git.changes(in: $0, commit: $1, cancelled: $2) },
         contents: { Git.contents(of: $1, at: $2, in: $0, cancelled: $3) },
-        message: { Git.message(of: $1, in: $0, cancelled: $2) }
+        message: { Git.message(of: $1, in: $0, cancelled: $2) },
+        cherryPick: { Git.cherryPick($1, in: $0) }
     )
 
     public init(log: @escaping @Sendable (String, String?, CancellationFlag) -> [GitCommit]?,
                 changes: @escaping @Sendable (String, GitCommit, CancellationFlag) -> [GitChange]?,
                 contents: @escaping @Sendable (String, String, String, CancellationFlag) -> Data?,
-                message: @escaping @Sendable (String, String, CancellationFlag) -> String?)
+                message: @escaping @Sendable (String, String, CancellationFlag) -> String?,
+                cherryPick: @escaping @Sendable (String, [String]) -> (Bool, String) = { _, _ in (false, "") })
     {
         self.log = log
         self.changes = changes
         self.contents = contents
         self.message = message
+        self.cherryPick = cherryPick
     }
 }
 
@@ -44,9 +49,18 @@ public final class GitLog {
         case failed(String)
     }
 
+    public enum SortColumn: String, Equatable, Sendable {
+        case subject
+        case author
+        case date
+        case hash
+    }
+
     public enum Command: Equatable, Sendable {
-        /// Show only commits whose subject or author contains the text, or whose hash starts with it.
+        /// Show only commits matching the smart filter syntax.
         case filter(String)
+        /// Sort the displayed commits by a column.
+        case sort(SortColumn, ascending: Bool)
         /// Select a commit by hash (nil: none) and read the files it changed.
         case select(String?)
         /// Show a changed file of the selected commit, before and after, in the diff tool.
@@ -54,6 +68,8 @@ public final class GitLog {
         /// Show the selected commit as a whole in the diff tool (#89): its changed files before
         /// and after, as two folders.
         case compareCommit
+        /// Cherry-pick one or more commits into the current branch.
+        case cherryPick([String])
     }
 
     /// How many commits are read, newest first.
@@ -67,7 +83,11 @@ public final class GitLog {
     /// `commits` after the filter.
     public private(set) var shown: [GitCommit] = []
     public private(set) var filter = ""
+    public private(set) var sortColumn: SortColumn?
+    public private(set) var sortAscending = false
     public private(set) var selected: GitCommit?
+    /// Feedback from the last cherry-pick, cleared on the next action.
+    public private(set) var notice: String?
     /// The files `selected` changed; nil while they are read.
     public private(set) var changes: [GitChange]? = []
     /// `selected`'s whole message (#89); nil while it is read, or if it could not be.
@@ -109,9 +129,11 @@ public final class GitLog {
     public func perform(_ command: Command) {
         switch command {
         case let .filter(text): setFilter(text)
+        case let .sort(column, ascending): setSort(column, ascending: ascending)
         case let .select(hash): select(hash)
         case let .compare(change): compare(change)
         case .compareCommit: compareCommit()
+        case let .cherryPick(hashes): runCherryPick(hashes)
         }
     }
 
@@ -145,25 +167,42 @@ public final class GitLog {
         }
         filter = text
         let commits = commits
+        let (column, ascending) = (sortColumn, sortAscending)
         run("filter") { _ in
-            Self.matching(commits, text)
+            Self.sorted(Self.matching(commits, text), by: column, ascending: ascending)
         } then: { [weak self] shown in
             self?.shown = shown
         }
     }
 
-    /// Off the main actor: a long history takes a moment to search.
-    private nonisolated static func matching(_ commits: [GitCommit], _ text: String) -> [GitCommit] {
-        let needle = text.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else {
-            return commits
+    private func setSort(_ column: SortColumn, ascending: Bool) {
+        sortColumn = column
+        sortAscending = ascending
+        setFilter(filter, force: true)
+    }
+
+    private func runCherryPick(_ hashes: [String]) {
+        guard let root, !hashes.isEmpty else {
+            return
         }
-        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-        let hash = needle.lowercased()
-        return commits.filter {
-            $0.subject.range(of: needle, options: options) != nil || $0.author
-                .range(of: needle, options: options) != nil
-                || $0.hash.hasPrefix(hash)
+        problem = nil
+        notice = "Cherry-picking \(hashes.count) commit\(hashes.count == 1 ? "" : "s")…"
+        onChange?()
+        let access = access
+        run("cherry-pick") { _ in
+            access.cherryPick(root, hashes)
+        } then: { [weak self] result in
+            guard let self else {
+                return
+            }
+            if result.ok {
+                problem = nil
+                notice = "Cherry-picked \(hashes.count) commit\(hashes.count == 1 ? "" : "s")."
+                load()
+            } else {
+                notice = nil
+                problem = result.output.isEmpty ? "Cherry-pick failed." : "Cherry-pick failed: \(result.output)"
+            }
         }
     }
 
@@ -298,6 +337,33 @@ public final class GitLog {
         work.run(key, body) { [weak self] result in
             apply(result)
             self?.onChange?()
+        }
+    }
+}
+
+extension GitLog {
+    /// Off the main actor: a long history takes a moment to search.
+    nonisolated static func matching(_ commits: [GitCommit], _ text: String) -> [GitCommit] {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return commits
+        }
+        return commits.filter { GitLogFilter.matches($0, query: text) }
+    }
+
+    nonisolated static func sorted(_ commits: [GitCommit], by column: SortColumn?,
+                                   ascending: Bool) -> [GitCommit]
+    {
+        guard let column else {
+            return commits
+        }
+        return commits.sorted { lhs, rhs in
+            let ordered: Bool = switch column {
+            case .subject: lhs.subject.localizedCaseInsensitiveCompare(rhs.subject) == .orderedAscending
+            case .author: lhs.author.localizedCaseInsensitiveCompare(rhs.author) == .orderedAscending
+            case .date: lhs.date < rhs.date
+            case .hash: lhs.hash < rhs.hash
+            }
+            return ascending ? ordered : !ordered
         }
     }
 }

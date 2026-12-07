@@ -15,7 +15,8 @@ public struct ContextMenus: Equatable, Sendable {
 
     static let defaults = ContextMenus(
         items: [
-            .action("open"), .action("open-with"), .action("always-open-with"), .action("quick-look"),
+            .action("open"), .action("edit-in-other-pane"), .action("edit-in-this-pane"),
+            .action("open-with"), .action("always-open-with"), .action("quick-look"),
             .action("folder-sizes"), .separator,
             .action("copy-path"), .action("copy-name"), .separator,
             .action("rename"), .action("batch-rename"), .action("move-to-trash"), .action("delete-immediately"),

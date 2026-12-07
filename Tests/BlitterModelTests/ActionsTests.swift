@@ -27,6 +27,9 @@ struct ActionsTests {
         #expect(ids(sides.workspace.actions(for: .left)) == ["new-folder", "copy-folder-path", "git-clone",
                                                              "add-to-favorites", "new-window", "toggle-hidden-files",
                                                              "toggle-drag-copies", "refresh",
+                                                             "new-tab", "close-tab", "next-tab", "prev-tab",
+                                                             "toggle-single-pane", "reset-split-ratio",
+                                                             "toggle-pane-mode",
                                                              "select-differences", "compare-folders",
                                                              "open-in-terminal",
                                                              "open-in-code"])
@@ -34,6 +37,7 @@ struct ActionsTests {
         sides.workspace.perform(.select(.left, ["a.txt"]))
         let single = ids(sides.workspace.actions(for: .left))
         #expect(single.contains("open") && single.contains("rename") && single.contains("move-to-trash"))
+        #expect(single.contains("edit-in-other-pane") && single.contains("edit-in-this-pane"))
         #expect(single.contains("new-folder")) // the folder is still there to act on
 
         sides.workspace.perform(.select(.left, ["a.txt", "b.txt"]))
@@ -55,7 +59,9 @@ struct ActionsTests {
         }
         // Only what always fits (#88): Refresh tries again.
         #expect(ids(sides.workspace.actions(for: .left)) == ["new-window", "toggle-hidden-files", "toggle-drag-copies",
-                                                             "refresh"])
+                                                             "refresh", "new-tab", "close-tab", "next-tab", "prev-tab",
+                                                             "toggle-single-pane", "reset-split-ratio",
+                                                             "toggle-pane-mode"])
         var changes = 0
         sides.workspace.onChange = { changes += 1 }
         sides.workspace.perform(.runAction("new-folder", .left))
