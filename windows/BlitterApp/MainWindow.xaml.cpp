@@ -409,6 +409,21 @@ MainWindow::MainWindow()
 
     applyColumnWidths();
     applyTheme();
+
+    // Create embedded Scintilla editor panes for Left & Right sides
+    leftEditor_ = std::make_unique<blitter::editor::EditorPaneController>(LeftEditorHost(), DispatcherQueue(), hwnd_);
+    rightEditor_ = std::make_unique<blitter::editor::EditorPaneController>(RightEditorHost(), DispatcherQueue(), hwnd_);
+    auto wireEditor = [this](blitter::model::Side side, blitter::editor::EditorPaneController* ed) {
+        if (!ed) return;
+        ed->onTabsChanged = [this, side]() { renderTabBar(side); };
+        ed->onRequestFind = [this, side]() { workspace_.activate(side); showEditorFindWindow(false); };
+        ed->onRequestReplace = [this, side]() { workspace_.activate(side); showEditorFindWindow(true); };
+        ed->onRequestOutput = [this]() { toggleOutputPane(); };
+    };
+    wireEditor(blitter::model::Side::Left, leftEditor_.get());
+    wireEditor(blitter::model::Side::Right, rightEditor_.get());
+    syncEditorsThemeAndFont();
+
     FontFamily monoInit{hstring(monoFontFamilyName_)};
     LeftPathBox().FontFamily(monoInit);
     RightPathBox().FontFamily(monoInit);
@@ -425,6 +440,10 @@ MainWindow::MainWindow()
 }
 
 MainWindow::~MainWindow() {
+    closeEditorToolWindows();
+    if (outputCancel_) outputCancel_->store(true, std::memory_order_relaxed);
+    if (leftEditor_) leftEditor_->shutdown();
+    if (rightEditor_) rightEditor_->shutdown();
     automationServer_.stop();
     settingsWatcher_.stop();
     leftWatcher_.stop();
@@ -576,6 +595,7 @@ void MainWindow::applyTheme() {
     SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
 
     applyThemeToChrome();
+    syncEditorsThemeAndFont();
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
     render();
@@ -692,6 +712,7 @@ void MainWindow::setFontSize(double newSize) {
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
+    syncEditorsThemeAndFont();
     render();
 }
 
@@ -715,6 +736,7 @@ void MainWindow::setMonoFontFamily(const std::wstring& family) {
     RightQuickFilterText().FontFamily(mono);
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
+    syncEditorsThemeAndFont();
     render();
 }
 
@@ -1167,17 +1189,20 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
 
     const auto mode = workspace_.paneMode(side);
     const auto layout = workspace_.splitLayout();
-    const std::size_t count = workspace_.tabCount(side);
-    const std::size_t activeIdx = workspace_.activeTabIndex(side);
+    const bool isEditorMode = (mode == blitter::model::PaneMode::Editor);
+    auto* ed = editorForSide(side);
 
-    modeBtn.Content(box_value(mode == blitter::model::PaneMode::Editor ? L"Editor" : L"Files"));
+    const std::size_t count = (isEditorMode && ed) ? ed->tabCount() : workspace_.tabCount(side);
+    const std::size_t activeIdx = (isEditorMode && ed) ? ed->activeTabIndex() : workspace_.activeTabIndex(side);
+
+    modeBtn.Content(box_value(isEditorMode ? L"Editor" : L"Files"));
     singleIcon.Glyph(layout == blitter::model::SplitLayoutMode::Dual ? L"\uE740" : L"\uE73F");
 
     std::wostringstream sig;
     sig << static_cast<int>(mode) << L"|" << static_cast<int>(layout) << L"|"
         << (workspace_.activeSide() == side ? 1 : 0) << L"|" << activeIdx << L"|" << count;
     for (std::size_t i = 0; i < count; ++i) {
-        sig << L"|" << workspace_.tabTitle(side, i);
+        sig << L"|" << ((isEditorMode && ed) ? ed->tabTitle(i) : workspace_.tabTitle(side, i));
     }
     const std::wstring nextSig = sig.str();
     if (nextSig == prevSig) {
@@ -1193,16 +1218,18 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
 
     for (std::size_t i = 0; i < count; ++i) {
         const bool isTabActive = (i == activeIdx);
-        const std::wstring title = workspace_.tabTitle(side, i);
-        const std::wstring fullPath = workspace_.tabState(side, i).location;
+        const std::wstring title = (isEditorMode && ed) ? ed->tabTitle(i) : workspace_.tabTitle(side, i);
+        const std::wstring fullPath = (isEditorMode && ed) ? ed->tabPath(i) : workspace_.tabState(side, i).location;
 
         Border tabBorder;
         tabBorder.CornerRadius({4, 4, 0, 0});
-        tabBorder.Padding({8, 3, count > 1 ? 4.0 : 8.0, 3});
+        tabBorder.Padding({8, 3, (count > 1 || isEditorMode) ? 4.0 : 8.0, 3});
         tabBorder.Background(isTabActive && activeBg ? activeBg : transparent);
         tabBorder.BorderThickness({0, 0, 0, isTabActive ? 2.0 : 0.0});
         tabBorder.BorderBrush(isTabActive && accentBrush ? accentBrush : transparent);
-        ToolTipService::SetToolTip(tabBorder, box_value(hstring(fullPath)));
+        if (!fullPath.empty()) {
+            ToolTipService::SetToolTip(tabBorder, box_value(hstring(fullPath)));
+        }
 
         StackPanel row;
         row.Orientation(Orientation::Horizontal);
@@ -1210,7 +1237,7 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
         row.VerticalAlignment(VerticalAlignment::Center);
 
         FontIcon icon;
-        icon.Glyph(L"\uE8B7");
+        icon.Glyph(isEditorMode ? L"\uE8A5" : L"\uE8B7");
         icon.FontSize(11);
         icon.Opacity(isTabActive ? 0.95 : 0.65);
         row.Children().Append(icon);
@@ -1218,12 +1245,12 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
         TextBlock label;
         label.Text(hstring(title));
         label.FontSize(12);
-        label.MaxWidth(150);
+        label.MaxWidth(160);
         label.TextTrimming(TextTrimming::CharacterEllipsis);
         label.Opacity(isTabActive ? 1.0 : 0.72);
         row.Children().Append(label);
 
-        if (count > 1) {
+        if (count > 1 || isEditorMode) {
             Button closeBtn;
             closeBtn.Padding({3, 1, 3, 1});
             closeBtn.Background(transparent);
@@ -1253,21 +1280,30 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
             }
         });
 
-        tabBorder.ContextRequested([this, side, i](UIElement const& sender, ContextRequestedEventArgs const& args) {
+        tabBorder.ContextRequested([this, side, i, isEditorMode](UIElement const& sender, ContextRequestedEventArgs const& args) {
             MenuFlyout menu;
-            MenuFlyoutItem newItem;
-            newItem.Text(L"New Tab");
-            newItem.Click([this, side](auto&&, auto&&) { openNewTabOnSide(side); });
-            menu.Items().Append(newItem);
+            if (isEditorMode) {
+                MenuFlyoutItem newItem;
+                newItem.Text(L"New File");
+                newItem.Click([this, side](auto&&, auto&&) { openNewTabOnSide(side); });
+                menu.Items().Append(newItem);
 
-            MenuFlyoutItem dupItem;
-            dupItem.Text(L"Duplicate Tab");
-            dupItem.Click([this, side, i](auto&&, auto&&) {
-                openNewTabOnSide(side, workspace_.tabState(side, i).location);
-            });
-            menu.Items().Append(dupItem);
+                MenuFlyoutItem openItem;
+                openItem.Text(L"Open File\u2026");
+                openItem.Click([this, side](auto&&, auto&&) {
+                    workspace_.activate(side);
+                    if (auto* edCtrl = editorForSide(side)) edCtrl->openFileDialog();
+                });
+                menu.Items().Append(openItem);
 
-            if (workspace_.tabCount(side) > 1) {
+                MenuFlyoutItem saveItem;
+                saveItem.Text(L"Save");
+                saveItem.Click([this, side, i](auto&&, auto&&) {
+                    activateTabOnSide(side, i);
+                    if (auto* edCtrl = editorForSide(side)) edCtrl->saveActive();
+                });
+                menu.Items().Append(saveItem);
+
                 menu.Items().Append(MenuFlyoutSeparator{});
                 MenuFlyoutItem closeItem;
                 closeItem.Text(L"Close Tab");
@@ -1278,11 +1314,39 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
                 closeOthers.Text(L"Close Other Tabs");
                 closeOthers.Click([this, side, i](auto&&, auto&&) {
                     workspace_.activate(side);
-                    workspace_.closeOtherTabs(side, i);
-                    loadSideAsync(side, workspace_.state(side).location);
-                    saveWindowState();
+                    if (auto* edCtrl = editorForSide(side)) edCtrl->closeOtherTabs(i);
                 });
                 menu.Items().Append(closeOthers);
+            } else {
+                MenuFlyoutItem newItem;
+                newItem.Text(L"New Tab");
+                newItem.Click([this, side](auto&&, auto&&) { openNewTabOnSide(side); });
+                menu.Items().Append(newItem);
+
+                MenuFlyoutItem dupItem;
+                dupItem.Text(L"Duplicate Tab");
+                dupItem.Click([this, side, i](auto&&, auto&&) {
+                    openNewTabOnSide(side, workspace_.tabState(side, i).location);
+                });
+                menu.Items().Append(dupItem);
+
+                if (workspace_.tabCount(side) > 1) {
+                    menu.Items().Append(MenuFlyoutSeparator{});
+                    MenuFlyoutItem closeItem;
+                    closeItem.Text(L"Close Tab");
+                    closeItem.Click([this, side, i](auto&&, auto&&) { closeTabOnSide(side, i); });
+                    menu.Items().Append(closeItem);
+
+                    MenuFlyoutItem closeOthers;
+                    closeOthers.Text(L"Close Other Tabs");
+                    closeOthers.Click([this, side, i](auto&&, auto&&) {
+                        workspace_.activate(side);
+                        workspace_.closeOtherTabs(side, i);
+                        loadSideAsync(side, workspace_.state(side).location);
+                        saveWindowState();
+                    });
+                    menu.Items().Append(closeOthers);
+                }
             }
 
             Windows::Foundation::Point pt{};
@@ -1300,6 +1364,13 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
 
 void MainWindow::activateTabOnSide(blitter::model::Side side, std::size_t index) {
     workspace_.activate(side);
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) {
+            ed->selectTab(index);
+            ed->focusActiveEditor();
+        }
+        return;
+    }
     workspace_.selectTab(side, index);
     if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
         loadSideAsync(side, workspace_.state(side).location);
@@ -1309,6 +1380,14 @@ void MainWindow::activateTabOnSide(blitter::model::Side side, std::size_t index)
 
 void MainWindow::openNewTabOnSide(blitter::model::Side side, std::optional<std::wstring> path) {
     workspace_.activate(side);
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) {
+            if (path.has_value() && !path->empty()) ed->openFile(*path);
+            else ed->newDocument();
+            ed->focusActiveEditor();
+        }
+        return;
+    }
     workspace_.newTab(side, std::move(path));
     loadSideAsync(side, workspace_.state(side).location);
     saveWindowState();
@@ -1316,6 +1395,12 @@ void MainWindow::openNewTabOnSide(blitter::model::Side side, std::optional<std::
 
 void MainWindow::closeTabOnSide(blitter::model::Side side, std::size_t index) {
     workspace_.activate(side);
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) {
+            ed->closeTab(index);
+        }
+        return;
+    }
     if (workspace_.closeTab(side, index)) {
         if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
             loadSideAsync(side, workspace_.state(side).location);
@@ -1324,15 +1409,456 @@ void MainWindow::closeTabOnSide(blitter::model::Side side, std::size_t index) {
     }
 }
 
+blitter::editor::EditorPaneController* MainWindow::editorForSide(blitter::model::Side side) const noexcept {
+    return (side == blitter::model::Side::Left) ? leftEditor_.get() : rightEditor_.get();
+}
+
+blitter::editor::EditorPaneController* MainWindow::activeOrPreferredEditor() const noexcept {
+    const auto active = workspace_.activeSide();
+    if (workspace_.paneMode(active) == blitter::model::PaneMode::Editor) {
+        return editorForSide(active);
+    }
+    const auto other = blitter::model::opposite(active);
+    if (workspace_.paneMode(other) == blitter::model::PaneMode::Editor) {
+        return editorForSide(other);
+    }
+    return rightEditor_.get();
+}
+
+void MainWindow::openFileInEditor(blitter::model::Side targetSide, const std::wstring& filePath, int oneBasedLine) {
+    if (filePath.empty()) return;
+    if (workspace_.splitLayout() != blitter::model::SplitLayoutMode::Dual) {
+        workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    }
+    workspace_.setPaneMode(targetSide, blitter::model::PaneMode::Editor);
+    workspace_.activate(targetSide);
+    if (auto* ed = editorForSide(targetSide)) {
+        ed->openFile(filePath);
+        if (oneBasedLine > 0) {
+            ed->gotoLine(oneBasedLine);
+        } else {
+            ed->focusActiveEditor();
+        }
+    }
+    saveWindowState();
+}
+
+void MainWindow::syncEditorsThemeAndFont() {
+    const auto activeId = lowerStr(workspace_.settings().theme.dark);
+    const auto schemeOpt = blitter::model::ThemeCatalog::findBuiltIn(activeId);
+
+    T27::Base16Palette pal;
+    if (schemeOpt.has_value()) {
+        pal.id = wideToUtf8(schemeOpt->name);
+        pal.name = wideToUtf8(schemeOpt->title);
+        pal.isDark = schemeOpt->isDark;
+        for (std::size_t i = 0; i < 16; ++i) {
+            const auto& c = schemeOpt->base[i];
+            pal.base[i] = (static_cast<std::uint32_t>(c.r) << 16) |
+                          (static_cast<std::uint32_t>(c.g) << 8) |
+                          static_cast<std::uint32_t>(c.b);
+        }
+    } else {
+        pal = T27::FindThemeById(resolvedTheme_.isDark ? "tomorrow-night" : "tomorrow");
+    }
+
+    const std::string monoUtf8 = wideToUtf8(monoFontFamilyName_.empty() ? L"Consolas" : monoFontFamilyName_);
+    const int pt = std::clamp(static_cast<int>(std::lround(fontSize_ - 1.5)), 8, 28);
+    if (leftEditor_) leftEditor_->applyTheme(pal, monoUtf8, pt);
+    if (rightEditor_) rightEditor_->applyTheme(pal, monoUtf8, pt);
+}
+
+void MainWindow::closeEditorToolWindows() noexcept {
+    if (editorFindWindow_) {
+        auto copy = editorFindWindow_;
+        editorFindWindow_ = nullptr;
+        try { copy.Close(); } catch (...) {}
+    }
+}
+
+void MainWindow::showEditorFindWindow(bool isReplace) {
+    auto* ed = activeOrPreferredEditor();
+    if (!ed) return;
+
+    const std::string sel = ed->selectedTextUtf8();
+    if (!sel.empty() && sel.find('\n') == std::string::npos && sel.find('\r') == std::string::npos) {
+        editorFindState_.findText = sel;
+    }
+
+    if (editorFindWindow_) {
+        if (editorFindWindowIsReplace_ == isReplace) {
+            editorFindWindow_.Activate();
+            return;
+        }
+        closeEditorToolWindows();
+    }
+    editorFindWindowIsReplace_ = isReplace;
+
+    StackPanel root;
+    root.Spacing(8);
+
+    TextBox findBox;
+    findBox.Header(box_value(L"Find what:"));
+    findBox.Text(hstring(utf8ToWide(editorFindState_.findText)));
+    root.Children().Append(findBox);
+
+    TextBox replaceBox{nullptr};
+    if (isReplace) {
+        replaceBox = TextBox();
+        replaceBox.Header(box_value(L"Replace with:"));
+        replaceBox.Text(hstring(utf8ToWide(editorFindState_.replaceText)));
+        root.Children().Append(replaceBox);
+    }
+
+    // SciTE options grid (2 columns)
+    Grid optsGrid;
+    optsGrid.ColumnSpacing(12);
+    ColumnDefinition oc0, oc1;
+    oc0.Width(GridLength{1, GridUnitType::Star});
+    oc1.Width(GridLength{1, GridUnitType::Star});
+    optsGrid.ColumnDefinitions().Append(oc0);
+    optsGrid.ColumnDefinitions().Append(oc1);
+
+    StackPanel col0, col1;
+    col0.Spacing(2);
+    col1.Spacing(2);
+
+    CheckBox cbCase; cbCase.Content(box_value(L"Match case")); cbCase.IsChecked(editorFindState_.matchCase);
+    CheckBox cbWord; cbWord.Content(box_value(L"Whole word")); cbWord.IsChecked(editorFindState_.wholeWord);
+    CheckBox cbRegex; cbRegex.Content(box_value(L"Regular expression")); cbRegex.IsChecked(editorFindState_.useRegex);
+    CheckBox cbSlash; cbSlash.Content(box_value(L"Transform backslash expressions")); cbSlash.IsChecked(editorFindState_.transformBackslash);
+    col0.Children().Append(cbCase);
+    col0.Children().Append(cbWord);
+    col0.Children().Append(cbRegex);
+    col0.Children().Append(cbSlash);
+
+    CheckBox cbWrap; cbWrap.Content(box_value(L"Wrap around")); cbWrap.IsChecked(editorFindState_.wrapAround);
+    CheckBox cbInSel; cbInSel.Content(box_value(L"Search in selection")); cbInSel.IsChecked(editorFindState_.inSelection);
+    CheckBox cbRev; cbRev.Content(box_value(L"Reverse direction")); cbRev.IsChecked(editorFindState_.reverseDirection);
+    col1.Children().Append(cbWrap);
+    col1.Children().Append(cbInSel);
+    col1.Children().Append(cbRev);
+
+    Grid::SetColumn(col0, 0);
+    Grid::SetColumn(col1, 1);
+    optsGrid.Children().Append(col0);
+    optsGrid.Children().Append(col1);
+    root.Children().Append(optsGrid);
+
+    TextBlock statusLabel;
+    statusLabel.FontSize(12);
+    statusLabel.Opacity(0.8);
+
+    auto syncState = [this, findBox, replaceBox, cbCase, cbWord, cbRegex, cbSlash, cbWrap, cbInSel, cbRev]() {
+        editorFindState_.findText = wideToUtf8(findBox.Text().c_str());
+        if (replaceBox) editorFindState_.replaceText = wideToUtf8(replaceBox.Text().c_str());
+        editorFindState_.matchCase = cbCase.IsChecked().Value();
+        editorFindState_.wholeWord = cbWord.IsChecked().Value();
+        editorFindState_.useRegex = cbRegex.IsChecked().Value();
+        editorFindState_.transformBackslash = cbSlash.IsChecked().Value();
+        editorFindState_.wrapAround = cbWrap.IsChecked().Value();
+        editorFindState_.inSelection = cbInSel.IsChecked().Value();
+        editorFindState_.reverseDirection = cbRev.IsChecked().Value();
+    };
+
+    StackPanel row1;
+    row1.Orientation(Orientation::Horizontal);
+    row1.Spacing(6);
+
+    Button btnFindNext;
+    btnFindNext.Content(box_value(L"Find Next"));
+    btnFindNext.Click([this, syncState, statusLabel](auto&&, auto&&) {
+        syncState();
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->findMatch(editorFindState_, !editorFindState_.reverseDirection, &st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnFindNext);
+
+    Button btnFindPrev;
+    btnFindPrev.Content(box_value(L"Find Previous"));
+    btnFindPrev.Click([this, syncState, statusLabel](auto&&, auto&&) {
+        syncState();
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->findMatch(editorFindState_, editorFindState_.reverseDirection, &st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnFindPrev);
+
+    Button btnMarkAll;
+    btnMarkAll.Content(box_value(L"Mark All"));
+    btnMarkAll.Click([this, syncState, statusLabel](auto&&, auto&&) {
+        syncState();
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->markAllMatches(editorFindState_, &st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnMarkAll);
+
+    Button btnFilter;
+    btnFilter.Content(box_value(L"Filter Lines"));
+    btnFilter.Click([this, syncState, statusLabel](auto&&, auto&&) {
+        syncState();
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->filterMatchingLines(editorFindState_, &st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnFilter);
+
+    Button btnClearFilter;
+    btnClearFilter.Content(box_value(L"Show All"));
+    btnClearFilter.Click([this, statusLabel](auto&&, auto&&) {
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->clearLineFilter(&st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnClearFilter);
+    root.Children().Append(row1);
+
+    if (isReplace) {
+        StackPanel row2;
+        row2.Orientation(Orientation::Horizontal);
+        row2.Spacing(6);
+
+        Button btnReplace;
+        btnReplace.Content(box_value(L"Replace"));
+        btnReplace.Click([this, syncState, statusLabel](auto&&, auto&&) {
+            syncState();
+            std::wstring st;
+            if (auto* target = activeOrPreferredEditor()) {
+                target->replaceCurrent(editorFindState_, &st);
+            }
+            statusLabel.Text(hstring(st));
+        });
+        row2.Children().Append(btnReplace);
+
+        Button btnReplaceAll;
+        btnReplaceAll.Content(box_value(L"Replace All"));
+        btnReplaceAll.Click([this, syncState, statusLabel](auto&&, auto&&) {
+            syncState();
+            std::wstring st;
+            if (auto* target = activeOrPreferredEditor()) {
+                target->replaceAll(editorFindState_, &st);
+            }
+            statusLabel.Text(hstring(st));
+        });
+        row2.Children().Append(btnReplaceAll);
+        root.Children().Append(row2);
+    }
+
+    root.Children().Append(statusLabel);
+
+    Window win;
+    win.Title(isReplace ? L"Replace" : L"Find");
+    win.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop());
+
+    Border wrapper;
+    wrapper.Padding({16, 16, 16, 16});
+    wrapper.RequestedTheme(RootGrid().ActualTheme());
+    wrapper.Child(root);
+    wrapper.KeyDown([this, win, syncState, statusLabel](auto&&, KeyRoutedEventArgs const& e) {
+        if (e.Key() == Windows::System::VirtualKey::Escape) {
+            win.Close();
+            e.Handled(true);
+        } else if (e.Key() == Windows::System::VirtualKey::Enter) {
+            syncState();
+            std::wstring st;
+            const bool rev = isKeyDown(Windows::System::VirtualKey::Shift) ? !editorFindState_.reverseDirection : editorFindState_.reverseDirection;
+            if (auto* target = activeOrPreferredEditor()) {
+                target->findMatch(editorFindState_, !rev, &st);
+            }
+            statusLabel.Text(hstring(st));
+            e.Handled(true);
+        }
+    });
+    win.Content(wrapper);
+
+    const double scale = RootGrid().XamlRoot() ? RootGrid().XamlRoot().RasterizationScale() : 1.0;
+    const int pixW = static_cast<int>(std::lround(540 * scale));
+    const int pixH = static_cast<int>(std::lround((isReplace ? 420 : 340) * scale));
+    if (auto appWin = win.AppWindow()) {
+        applyAppIcon(appWin);
+        appWin.Resize({pixW, pixH});
+        if (auto presenter = appWin.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>()) {
+            presenter.IsMaximizable(false);
+            presenter.IsMinimizable(false);
+            presenter.IsAlwaysOnTop(true);
+        }
+    }
+
+    win.Closed([this](auto&&, auto&&) {
+        editorFindWindow_ = nullptr;
+    });
+    editorFindWindow_ = win;
+    win.Activate();
+    findBox.Focus(FocusState::Programmatic);
+    findBox.SelectAll();
+}
+
+void MainWindow::toggleOutputPane() {
+    const bool show = (OutputPanel().Visibility() != Visibility::Visible);
+    OutputPanel().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+    if (outputDockedRight_) {
+        RightDockOutputHost().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+        RightDockOutputCol().Width(show ? GridLength{420.0, GridUnitType::Pixel} : GridLength{0.0, GridUnitType::Pixel});
+    }
+}
+
+void MainWindow::OnToggleOutputClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    toggleOutputPane();
+}
+
+void MainWindow::OnOutputToggleDockClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    outputDockedRight_ = !outputDockedRight_;
+    auto panel = OutputPanel();
+    if (outputDockedRight_) {
+        BottomDockOutputHost().Children().Clear();
+        RightDockOutputHost().Children().Append(panel);
+        RightDockOutputHost().Visibility(Visibility::Visible);
+        RightDockOutputCol().Width(GridLength{420.0, GridUnitType::Pixel});
+        panel.BorderThickness({1, 0, 0, 0});
+        OutputListRow().Height(GridLength{1, GridUnitType::Star});
+        OutputDockButton().Content(box_value(L"Dock Bottom"));
+    } else {
+        RightDockOutputHost().Children().Clear();
+        RightDockOutputHost().Visibility(Visibility::Collapsed);
+        RightDockOutputCol().Width(GridLength{0.0, GridUnitType::Pixel});
+        BottomDockOutputHost().Children().Append(panel);
+        panel.BorderThickness({0, 1, 0, 0});
+        OutputListRow().Height(GridLength{170.0, GridUnitType::Pixel});
+        OutputDockButton().Content(box_value(L"Dock Right"));
+    }
+}
+
+void MainWindow::OnOutputStopClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (outputCancel_) {
+        outputCancel_->store(true, std::memory_order_relaxed);
+        OutputStatusText().Text(L"Cancelled.");
+    }
+}
+
+void MainWindow::OnOutputClearClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    OutputResultsList().Items().Clear();
+    OutputStatusText().Text(L"");
+}
+
+void MainWindow::OnOutputFindInFilesClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const std::string needle = wideToUtf8(OutputSearchBox().Text().c_str());
+    if (needle.empty()) return;
+
+    if (outputCancel_) outputCancel_->store(true, std::memory_order_relaxed);
+    outputCancel_ = std::make_shared<std::atomic<bool>>(false);
+    OutputResultsList().Items().Clear();
+
+    // Pick folder from active Files pane (or Left side's location)
+    const auto active = workspace_.activeSide();
+    const auto folderSide = (workspace_.paneMode(active) == blitter::model::PaneMode::Files) ? active : blitter::model::Side::Left;
+    outputBaseDir_ = workspace_.state(folderSide).location;
+    OutputStatusText().Text(hstring(L"Searching " + outputBaseDir_ + L"…"));
+
+    const bool matchCase = OutputMatchCaseCheck().IsChecked().Value();
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+
+    T27::FindInFilesAsync(
+        outputBaseDir_,
+        needle,
+        matchCase,
+        outputCancel_,
+        [dispatcher, weakSelf](T27::SearchHit hit) {
+            dispatcher.TryEnqueue([weakSelf, hit = std::move(hit)]() {
+                auto strong = weakSelf.get();
+                if (!strong) return;
+                const std::wstring line = hit.filePath + L"(" + std::to_wstring(hit.lineNumber) + L"): " + utf8ToWide(hit.preview);
+                strong->OutputResultsList().Items().Append(box_value(hstring(line)));
+            });
+        },
+        [dispatcher, weakSelf](int totalHits, int filesScanned) {
+            dispatcher.TryEnqueue([weakSelf, totalHits, filesScanned]() {
+                auto strong = weakSelf.get();
+                if (!strong) return;
+                strong->OutputStatusText().Text(hstring(std::format(L"{} hit(s) in {} file(s)", totalHits, filesScanned)));
+            });
+        });
+}
+
+void MainWindow::OnOutputRunCmdClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const std::wstring cmd = OutputCmdBox().Text().c_str();
+    if (cmd.empty()) return;
+
+    if (outputCancel_) outputCancel_->store(true, std::memory_order_relaxed);
+    outputCancel_ = std::make_shared<std::atomic<bool>>(false);
+    OutputResultsList().Items().Clear();
+
+    const auto active = workspace_.activeSide();
+    const auto folderSide = (workspace_.paneMode(active) == blitter::model::PaneMode::Files) ? active : blitter::model::Side::Left;
+    outputBaseDir_ = workspace_.state(folderSide).location;
+    OutputStatusText().Text(hstring(L"Running: " + cmd));
+
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+
+    T27::RunCommandAsync(
+        cmd,
+        outputBaseDir_,
+        outputCancel_,
+        [dispatcher, weakSelf](std::string line) {
+            dispatcher.TryEnqueue([weakSelf, line = std::move(line)]() {
+                auto strong = weakSelf.get();
+                if (!strong) return;
+                strong->OutputResultsList().Items().Append(box_value(hstring(utf8ToWide(line))));
+            });
+        },
+        [dispatcher, weakSelf](DWORD exitCode) {
+            dispatcher.TryEnqueue([weakSelf, exitCode]() {
+                auto strong = weakSelf.get();
+                if (!strong) return;
+                strong->OutputStatusText().Text(hstring(std::format(L"Exited with code {}", exitCode)));
+            });
+        });
+}
+
+void MainWindow::OnOutputResultDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {
+    if (auto sel = OutputResultsList().SelectedItem()) {
+        const std::wstring text = unbox_value_or<hstring>(sel, L"").c_str();
+        if (auto loc = T27::ParseErrorLocation(wideToUtf8(text), outputBaseDir_)) {
+            const auto targetSide = (workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor)
+                ? blitter::model::Side::Right
+                : (workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor
+                       ? blitter::model::Side::Left
+                       : blitter::model::Side::Right);
+            openFileInEditor(targetSide, loc->filePath, loc->lineNumber);
+        }
+    }
+}
+
 void MainWindow::OnNewTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
     openNewTabOnSide(workspace_.activeSide());
 }
 void MainWindow::OnCloseTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
     const auto side = workspace_.activeSide();
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) ed->closeActiveTab();
+        return;
+    }
     closeTabOnSide(side, workspace_.activeTabIndex(side));
 }
 void MainWindow::OnNextTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
     const auto side = workspace_.activeSide();
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) { ed->nextTab(); ed->focusActiveEditor(); }
+        return;
+    }
     workspace_.nextTab(side);
     if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
         loadSideAsync(side, workspace_.state(side).location);
@@ -1341,6 +1867,10 @@ void MainWindow::OnNextTabClick(Windows::Foundation::IInspectable const&, Routed
 }
 void MainWindow::OnPrevTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
     const auto side = workspace_.activeSide();
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) { ed->prevTab(); ed->focusActiveEditor(); }
+        return;
+    }
     workspace_.prevTab(side);
     if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
         loadSideAsync(side, workspace_.state(side).location);
@@ -1729,6 +2259,7 @@ void MainWindow::OnInlineRenameLostFocus(Windows::Foundation::IInspectable const
 
 void MainWindow::OnRootCharacterReceived(UIElement const&, CharacterReceivedRoutedEventArgs const& args) {
     if (editingVm_ || isTextInputFocused(RootGrid().XamlRoot())) return;
+    if (workspace_.paneMode(workspace_.activeSide()) == blitter::model::PaneMode::Editor) return;
     if (isKeyDown(Windows::System::VirtualKey::Control) || isKeyDown(Windows::System::VirtualKey::Menu)) return;
 
     const wchar_t ch = args.Character();
@@ -2013,6 +2544,12 @@ void MainWindow::showListContextMenu(blitter::model::Side side, UIElement const&
         const auto selIt = st.visibleIndex.find(selName);
         if (selIt != st.visibleIndex.end() && selIt->second < st.visibleEntries.size() && !st.visibleEntries[selIt->second].isFolder()) {
             const auto full = blitter::core::Paths::join(st.entriesLocation, selName);
+            flyout.Items().Append(makeFlyoutItem(L"Edit in Other Pane (F4)", L"\uE70F", [this, side, full]() {
+                openFileInEditor(blitter::model::opposite(side), full);
+            }));
+            flyout.Items().Append(makeFlyoutItem(L"Edit in This Pane", L"\uE943", [this, side, full]() {
+                openFileInEditor(side, full);
+            }));
             flyout.Items().Append(makeFlyoutItem(L"Open With\u2026", L"\uE7AC", [full]() {
                 const auto argsStr = L"shell32.dll,OpenAs_RunDLL \"" + full + L"\"";
                 ShellExecuteW(nullptr, L"open", L"rundll32.exe", argsStr.c_str(), nullptr, SW_SHOWNORMAL);
@@ -5617,7 +6154,80 @@ void MainWindow::OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, 
     const bool alt = isKeyDown(Windows::System::VirtualKey::Menu);
     const bool shift = isKeyDown(Windows::System::VirtualKey::Shift);
     const auto side = workspace_.activeSide();
+    const bool inEditor = (workspace_.paneMode(side) == blitter::model::PaneMode::Editor);
     const bool inTextInput = isTextInputFocused(RootGrid().XamlRoot());
+
+    // Global tab, layout, and pane-mode shortcuts (work in both Files and Editor panes)
+    if (ctrl && e.Key() == Windows::System::VirtualKey::Tab && !alt) {
+        if (shift) OnPrevTabClick(nullptr, nullptr); else OnNextTabClick(nullptr, nullptr);
+        e.Handled(true); return;
+    }
+    if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::T) {
+        OnNewTabClick(nullptr, nullptr); e.Handled(true); return;
+    }
+    if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::W) {
+        OnCloseTabClick(nullptr, nullptr); e.Handled(true); return;
+    }
+    if (ctrl && !alt && !shift && e.Key() == static_cast<Windows::System::VirtualKey>(220)) {
+        OnToggleSinglePaneClick(nullptr, nullptr); e.Handled(true); return;
+    }
+    if (ctrl && shift && !alt && e.Key() == Windows::System::VirtualKey::E) {
+        OnTogglePaneModeClick(nullptr, nullptr); e.Handled(true); return;
+    }
+    if (ctrl && shift && !alt && (e.Key() == Windows::System::VirtualKey::Number0 || e.Key() == Windows::System::VirtualKey::NumberPad0)) {
+        OnSplitResetClick(nullptr, nullptr); e.Handled(true); return;
+    }
+    if (ctrl && !alt && !shift && e.Key() >= Windows::System::VirtualKey::Number1 && e.Key() <= Windows::System::VirtualKey::Number9) {
+        const std::size_t idx = static_cast<std::size_t>(e.Key()) - static_cast<std::size_t>(Windows::System::VirtualKey::Number1);
+        const std::size_t maxTabs = inEditor && editorForSide(side) ? editorForSide(side)->tabCount() : workspace_.tabCount(side);
+        if (idx < maxTabs) {
+            activateTabOnSide(side, idx);
+            e.Handled(true); return;
+        }
+    }
+
+    // Editor-pane keyboard routing: Scintilla owns typing, Tab, Enter, Del, Ctrl+A/Z/Y, Escape.
+    if (inEditor && !inTextInput) {
+        auto* ed = editorForSide(side);
+        if (ctrl && !alt && e.Key() == Windows::System::VirtualKey::S) {
+            if (ed) { if (shift) ed->saveAsActive(); else ed->saveActive(); }
+            e.Handled(true); return;
+        }
+        if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::O) {
+            if (ed) ed->openFileDialog();
+            e.Handled(true); return;
+        }
+        if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::F) {
+            showEditorFindWindow(false); e.Handled(true); return;
+        }
+        if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::H) {
+            showEditorFindWindow(true); e.Handled(true); return;
+        }
+        if (!ctrl && !alt && e.Key() == Windows::System::VirtualKey::F3) {
+            if (ed) ed->findMatch(editorFindState_, !shift);
+            e.Handled(true); return;
+        }
+        if (alt && !ctrl && !shift && e.Key() == Windows::System::VirtualKey::Z) {
+            if (ed) ed->toggleWordWrap();
+            e.Handled(true); return;
+        }
+        if (!ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::F6) {
+            workspace_.toggleActiveSide(); e.Handled(true); return;
+        }
+        if (ctrl && (e.Key() == Windows::System::VirtualKey::Add || e.Key() == static_cast<Windows::System::VirtualKey>(187))) {
+            if (ed) ed->adjustZoom(1); e.Handled(true); return;
+        }
+        if (ctrl && (e.Key() == Windows::System::VirtualKey::Subtract || e.Key() == static_cast<Windows::System::VirtualKey>(189))) {
+            if (ed) ed->adjustZoom(-1); e.Handled(true); return;
+        }
+        if (ctrl && (e.Key() == Windows::System::VirtualKey::Number0 || e.Key() == Windows::System::VirtualKey::NumberPad0)) {
+            if (ed) ed->resetZoom(); e.Handled(true); return;
+        }
+        if (ctrl && e.Key() == static_cast<Windows::System::VirtualKey>(188)) {
+            OnSettingsClick(nullptr, nullptr); e.Handled(true); return;
+        }
+        return; // Let ScintillaControl handle all other keys natively
+    }
 
     if (!inTextInput && workspace_.state(side).quickFilter.has_value()) {
         const auto& qf = *workspace_.state(side).quickFilter;
@@ -5642,26 +6252,17 @@ void MainWindow::OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, 
         }
     }
 
-    if (ctrl && e.Key() == Windows::System::VirtualKey::Tab && !alt) {
-        if (shift) OnPrevTabClick(nullptr, nullptr); else OnNextTabClick(nullptr, nullptr);
-        e.Handled(true);
-    } else if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::T) {
-        OnNewTabClick(nullptr, nullptr); e.Handled(true);
-    } else if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::W) {
-        OnCloseTabClick(nullptr, nullptr); e.Handled(true);
-    } else if (ctrl && !alt && !shift && e.Key() == static_cast<Windows::System::VirtualKey>(220)) {
-        OnToggleSinglePaneClick(nullptr, nullptr); e.Handled(true);
-    } else if (ctrl && shift && !alt && e.Key() == Windows::System::VirtualKey::E) {
-        OnTogglePaneModeClick(nullptr, nullptr); e.Handled(true);
-    } else if (ctrl && shift && !alt && (e.Key() == Windows::System::VirtualKey::Number0 || e.Key() == Windows::System::VirtualKey::NumberPad0)) {
-        OnSplitResetClick(nullptr, nullptr); e.Handled(true);
-    } else if (ctrl && !alt && !shift && e.Key() >= Windows::System::VirtualKey::Number1 && e.Key() <= Windows::System::VirtualKey::Number9) {
-        const std::size_t idx = static_cast<std::size_t>(e.Key()) - static_cast<std::size_t>(Windows::System::VirtualKey::Number1);
-        if (idx < workspace_.tabCount(side)) {
-            activateTabOnSide(side, idx);
-            e.Handled(true);
+    if (e.Key() == Windows::System::VirtualKey::F4 && !ctrl && !alt && !shift && !inTextInput) {
+        const auto& st = workspace_.state(side);
+        if (st.selection.size() == 1) {
+            const auto selName = *st.selection.begin();
+            const auto it = st.visibleIndex.find(selName);
+            if (it != st.visibleIndex.end() && it->second < st.visibleEntries.size() && !st.visibleEntries[it->second].isFolder()) {
+                openFileInEditor(blitter::model::opposite(side), blitter::core::Paths::join(st.entriesLocation, selName));
+                e.Handled(true); return;
+            }
         }
-    } else if (e.Key() == Windows::System::VirtualKey::Tab && !ctrl && !alt && !inTextInput && workspace_.paneMode(side) == blitter::model::PaneMode::Files) {
+    } else if (e.Key() == Windows::System::VirtualKey::Tab && !ctrl && !alt && !inTextInput) {
         workspace_.toggleActiveSide(); e.Handled(true);
     } else if (e.Key() == Windows::System::VirtualKey::Enter && !ctrl && !alt && !inTextInput) {
         openSelectedOnSide(side); e.Handled(true);

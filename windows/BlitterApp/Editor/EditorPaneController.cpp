@@ -1,0 +1,1051 @@
+#include "pch.h"
+#include "Editor/EditorPaneController.h"
+
+#include "blitter/core/Paths.hpp"
+
+#include <commdlg.h>
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <sstream>
+
+#include <winrt/Windows.ApplicationModel.DataTransfer.h>
+#include <winrt/Windows.Storage.h>
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace Microsoft::UI::Xaml::Controls::Primitives;
+using namespace Microsoft::UI::Xaml::Media;
+
+namespace blitter::editor {
+
+namespace {
+
+std::wstring utf8ToWide(std::string_view utf8) {
+    if (utf8.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), n);
+    return out;
+}
+
+} // namespace
+
+std::string UnSlash(std::string_view input) {
+    std::string out;
+    out.reserve(input.size());
+    auto hexVal = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        if (input[i] == '\\' && i + 1 < input.size()) {
+            const char next = input[++i];
+            switch (next) {
+                case 'n': out.push_back('\n'); break;
+                case 'r': out.push_back('\r'); break;
+                case 't': out.push_back('\t'); break;
+                case 'a': out.push_back('\a'); break;
+                case 'b': out.push_back('\b'); break;
+                case 'f': out.push_back('\f'); break;
+                case 'v': out.push_back('\v'); break;
+                case '\\': out.push_back('\\'); break;
+                case 'x':
+                    if (i + 2 < input.size()) {
+                        const int hi = hexVal(input[i + 1]);
+                        const int lo = hexVal(input[i + 2]);
+                        if (hi >= 0 && lo >= 0) {
+                            out.push_back(static_cast<char>((hi << 4) | lo));
+                            i += 2;
+                            break;
+                        }
+                    }
+                    out.push_back('\\');
+                    out.push_back('x');
+                    break;
+                default:
+                    out.push_back('\\');
+                    out.push_back(next);
+                    break;
+            }
+        } else {
+            out.push_back(input[i]);
+        }
+    }
+    return out;
+}
+
+EditorPaneController::EditorPaneController(
+    Grid hostGrid,
+    Microsoft::UI::Dispatching::DispatcherQueue dispatcher,
+    HWND ownerHwnd)
+    : hostGrid_(std::move(hostGrid))
+    , dispatcher_(std::move(dispatcher))
+    , ownerHwnd_(ownerHwnd) {
+    buildChrome();
+    newDocument();
+}
+
+EditorPaneController::~EditorPaneController() {
+    shutdown();
+}
+
+void EditorPaneController::shutdown() noexcept {
+    if (isShutdown_) return;
+    isShutdown_ = true;
+    for (auto& tab : tabs_) {
+        if (!tab) continue;
+        if (tab->cancelLoad) tab->cancelLoad->store(true, std::memory_order_relaxed);
+        if (tab->editor) {
+            tab->editor->SetNotifyCallback(nullptr);
+            tab->editor->Shutdown();
+        }
+    }
+    tabs_.clear();
+}
+
+void EditorPaneController::buildChrome() {
+    hostGrid_.Children().Clear();
+    hostGrid_.RowDefinitions().Clear();
+
+    RowDefinition r0, r1, r2;
+    r0.Height(GridLength{0, GridUnitType::Auto});
+    r1.Height(GridLength{1, GridUnitType::Star});
+    r2.Height(GridLength{0, GridUnitType::Auto});
+    hostGrid_.RowDefinitions().Append(r0);
+    hostGrid_.RowDefinitions().Append(r1);
+    hostGrid_.RowDefinitions().Append(r2);
+
+    auto dividerBrush = Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>();
+
+    // Row 0: Compact Editor Action Bar
+    Border toolBorder;
+    toolBorder.Padding({6, 3, 6, 3});
+    toolBorder.BorderThickness({0, 0, 0, 1});
+    if (dividerBrush) toolBorder.BorderBrush(dividerBrush);
+
+    StackPanel toolbar;
+    toolbar.Orientation(Orientation::Horizontal);
+    toolbar.Spacing(4);
+
+    auto makeBtn = [](const wchar_t* glyph, const wchar_t* tip) {
+        Button b;
+        b.Padding({6, 3, 6, 3});
+        b.Background(SolidColorBrush(Windows::UI::Colors::Transparent()));
+        b.BorderThickness({0, 0, 0, 0});
+        FontIcon icon;
+        icon.Glyph(glyph);
+        icon.FontSize(12);
+        b.Content(icon);
+        ToolTipService::SetToolTip(b, box_value(tip));
+        return b;
+    };
+
+    auto btnNew = makeBtn(L"\uE7C3", L"New File (Ctrl+T)");
+    btnNew.Click([this](auto&&, auto&&) { newDocument(); focusActiveEditor(); });
+    toolbar.Children().Append(btnNew);
+
+    auto btnOpen = makeBtn(L"\uE8E5", L"Open File… (Ctrl+O)");
+    btnOpen.Click([this](auto&&, auto&&) { openFileDialog(); });
+    toolbar.Children().Append(btnOpen);
+
+    auto btnSave = makeBtn(L"\uE74E", L"Save (Ctrl+S)");
+    btnSave.Click([this](auto&&, auto&&) { saveActive(); });
+    toolbar.Children().Append(btnSave);
+
+    auto btnFind = makeBtn(L"\uE721", L"Find (Ctrl+F)");
+    btnFind.Click([this](auto&&, auto&&) { if (onRequestFind) onRequestFind(); });
+    toolbar.Children().Append(btnFind);
+
+    auto btnReplace = makeBtn(L"\uE8AC", L"Replace (Ctrl+H)");
+    btnReplace.Click([this](auto&&, auto&&) { if (onRequestReplace) onRequestReplace(); });
+    toolbar.Children().Append(btnReplace);
+
+    wrapButton_ = ToggleButton();
+    wrapButton_.Padding({6, 3, 6, 3});
+    wrapButton_.Background(SolidColorBrush(Windows::UI::Colors::Transparent()));
+    wrapButton_.BorderThickness({0, 0, 0, 0});
+    FontIcon wrapIcon;
+    wrapIcon.Glyph(L"\uE751");
+    wrapIcon.FontSize(12);
+    wrapButton_.Content(wrapIcon);
+    ToolTipService::SetToolTip(wrapButton_, box_value(L"Toggle Word Wrap (Alt+Z)"));
+    wrapButton_.Click([this](auto&&, auto&&) { toggleWordWrap(); });
+    toolbar.Children().Append(wrapButton_);
+
+    auto btnOutput = makeBtn(L"\uE756", L"Toggle Output / Find-in-Files Pane");
+    btnOutput.Click([this](auto&&, auto&&) { if (onRequestOutput) onRequestOutput(); });
+    toolbar.Children().Append(btnOutput);
+
+    clearFilterButton_ = Button();
+    clearFilterButton_.Content(box_value(L"Show All Lines"));
+    clearFilterButton_.Padding({8, 2, 8, 2});
+    clearFilterButton_.FontSize(11);
+    clearFilterButton_.Visibility(Visibility::Collapsed);
+    clearFilterButton_.Click([this](auto&&, auto&&) { clearLineFilter(); });
+    toolbar.Children().Append(clearFilterButton_);
+
+    toolBorder.Child(toolbar);
+    Grid::SetRow(toolBorder, 0);
+    hostGrid_.Children().Append(toolBorder);
+
+    // Row 1: Scintilla Viewport Host (supports file Drag & Drop)
+    viewportGrid_ = Grid();
+    viewportGrid_.AllowDrop(true);
+    viewportGrid_.DragOver([](auto&&, DragEventArgs const& e) {
+        if (e.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())) {
+            e.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
+        }
+    });
+    viewportGrid_.Drop([this](auto&&, DragEventArgs const& e) -> winrt::fire_and_forget {
+        if (!e.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())) {
+            co_return;
+        }
+        auto items = co_await e.DataView().GetStorageItemsAsync();
+        for (auto const& item : items) {
+            if (auto file = item.try_as<Windows::Storage::StorageFile>()) {
+                openFile(file.Path().c_str());
+            }
+        }
+    });
+    Grid::SetRow(viewportGrid_, 1);
+    hostGrid_.Children().Append(viewportGrid_);
+
+    // Row 2: Editor Status Bar
+    Border statusBorder;
+    statusBorder.Padding({8, 4, 8, 4});
+    statusBorder.BorderThickness({0, 1, 0, 0});
+    if (dividerBrush) statusBorder.BorderBrush(dividerBrush);
+
+    Grid statusGrid;
+    ColumnDefinition sc0, sc1, sc2, sc3;
+    sc0.Width(GridLength{1, GridUnitType::Star});
+    sc1.Width(GridLength{0, GridUnitType::Auto});
+    sc2.Width(GridLength{0, GridUnitType::Auto});
+    sc3.Width(GridLength{0, GridUnitType::Auto});
+    statusGrid.ColumnDefinitions().Append(sc0);
+    statusGrid.ColumnDefinitions().Append(sc1);
+    statusGrid.ColumnDefinitions().Append(sc2);
+    statusGrid.ColumnDefinitions().Append(sc3);
+    statusGrid.ColumnSpacing(8);
+
+    statusLeftText_ = TextBlock();
+    statusLeftText_.FontSize(12);
+    statusLeftText_.Opacity(0.85);
+    statusLeftText_.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(statusLeftText_, 0);
+    statusGrid.Children().Append(statusLeftText_);
+
+    filteredBadge_ = Border();
+    filteredBadge_.CornerRadius({3, 3, 3, 3});
+    filteredBadge_.Padding({6, 1, 6, 1});
+    filteredBadge_.Background(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, 180, 120, 20)));
+    filteredBadge_.Visibility(Visibility::Collapsed);
+    filteredBadgeText_ = TextBlock();
+    filteredBadgeText_.FontSize(11);
+    filteredBadgeText_.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    filteredBadgeText_.Foreground(SolidColorBrush(Windows::UI::Colors::White()));
+    filteredBadge_.Child(filteredBadgeText_);
+    Grid::SetColumn(filteredBadge_, 1);
+    statusGrid.Children().Append(filteredBadge_);
+
+    largeFileBadge_ = Border();
+    largeFileBadge_.CornerRadius({3, 3, 3, 3});
+    largeFileBadge_.Padding({6, 1, 6, 1});
+    largeFileBadge_.Background(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, 140, 70, 180)));
+    largeFileBadge_.Visibility(Visibility::Collapsed);
+    TextBlock lfText;
+    lfText.Text(L"LARGE FILE");
+    lfText.FontSize(11);
+    lfText.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    lfText.Foreground(SolidColorBrush(Windows::UI::Colors::White()));
+    largeFileBadge_.Child(lfText);
+    Grid::SetColumn(largeFileBadge_, 2);
+    statusGrid.Children().Append(largeFileBadge_);
+
+    statusRightText_ = TextBlock();
+    statusRightText_.FontSize(12);
+    statusRightText_.Opacity(0.85);
+    statusRightText_.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(statusRightText_, 3);
+    statusGrid.Children().Append(statusRightText_);
+
+    statusBorder.Child(statusGrid);
+    Grid::SetRow(statusBorder, 2);
+    hostGrid_.Children().Append(statusBorder);
+}
+
+std::shared_ptr<T27::DocumentTab> EditorPaneController::createTabInstance() {
+    auto tab = std::make_shared<T27::DocumentTab>();
+    tab->editor = ScintillaWinUI::ScintillaControl::Create();
+    tab->title = L"Untitled";
+    tab->lexerName = "null";
+
+    configureEditor(*tab);
+
+    std::weak_ptr<T27::DocumentTab> weakTab = tab;
+    tab->editor->SetNotifyCallback([this, weakTab](const Scintilla::NotificationData& scn) {
+        if (isShutdown_) return;
+        auto locked = weakTab.lock();
+        if (!locked) return;
+        switch (scn.nmhdr.code) {
+            case Scintilla::Notification::SavePointLeft:
+                if (!locked->isDirty) {
+                    locked->isDirty = true;
+                    if (onTabsChanged) onTabsChanged();
+                }
+                break;
+            case Scintilla::Notification::SavePointReached:
+                if (locked->isDirty) {
+                    locked->isDirty = false;
+                    if (onTabsChanged) onTabsChanged();
+                }
+                break;
+            case Scintilla::Notification::UpdateUI:
+                if (activeTab() == locked) {
+                    updateStatusBar();
+                }
+                break;
+            case Scintilla::Notification::Zoom:
+                if (locked->editor) {
+                    zoomLevel_ = locked->editor->Call().Zoom();
+                    updateLineNumberMargin(locked->editor->Call());
+                }
+                break;
+            case Scintilla::Notification::Modified:
+                if (activeTab() == locked && locked->editor) {
+                    updateLineNumberMargin(locked->editor->Call());
+                }
+                break;
+            default:
+                break;
+        }
+    });
+
+    return tab;
+}
+
+void EditorPaneController::configureEditor(T27::DocumentTab& tab) {
+    if (!tab.editor) return;
+    auto& sci = tab.editor->Call();
+    sci.SetCodePage(65001);
+    sci.SetTabWidth(4);
+    sci.SetUseTabs(false);
+    sci.SetIndent(4);
+    sci.SetCaretLineVisible(true);
+    sci.SetScrollWidthTracking(true);
+    sci.SetScrollWidth(200);
+    sci.SetWrapMode(wordWrap_ && !tab.largeFileMode ? Scintilla::Wrap::Word : Scintilla::Wrap::None);
+    sci.SetZoom(zoomLevel_);
+    sci.SetMarginTypeN(0, Scintilla::MarginType::Number);
+    sci.SetMarginWidthN(1, 0);
+    sci.SetMarginWidthN(2, 0);
+
+    if (!tab.largeFileMode) {
+        T27::AttachLexer(sci, tab.lexerName);
+    } else {
+        T27::AttachLexer(sci, "null");
+    }
+    T27::ApplyThemeToScintilla(sci, activeTheme_, fontFamily_, fontSizePt_, tab.largeFileMode ? "null" : tab.lexerName);
+    updateLineNumberMargin(sci);
+}
+
+void EditorPaneController::updateLineNumberMargin(Scintilla::ScintillaCall& sci) {
+    const Scintilla::Line lines = std::max<Scintilla::Line>(1, sci.LineCount());
+    int digits = 1;
+    for (Scintilla::Line n = lines; n >= 10; n /= 10) ++digits;
+    digits = std::max(digits, 4);
+    const std::string sample(static_cast<std::size_t>(digits), '9');
+    const int width = sci.TextWidth(static_cast<int>(Scintilla::StylesCommon::LineNumber), sample.c_str()) + 14;
+    sci.SetMarginWidthN(0, width);
+}
+
+std::shared_ptr<T27::DocumentTab> EditorPaneController::activeTab() const noexcept {
+    if (tabs_.empty() || activeIndex_ >= tabs_.size()) return nullptr;
+    return tabs_[activeIndex_];
+}
+
+std::shared_ptr<T27::DocumentTab> EditorPaneController::tabAt(std::size_t index) const noexcept {
+    if (index >= tabs_.size()) return nullptr;
+    return tabs_[index];
+}
+
+std::wstring EditorPaneController::tabTitle(std::size_t index) const {
+    auto tab = tabAt(index);
+    if (!tab) return L"Untitled";
+    return tab->isDirty ? (L"\u2022 " + tab->title) : tab->title;
+}
+
+std::wstring EditorPaneController::tabPath(std::size_t index) const {
+    auto tab = tabAt(index);
+    return tab ? tab->filePath : L"";
+}
+
+bool EditorPaneController::isTabDirty(std::size_t index) const {
+    auto tab = tabAt(index);
+    return tab ? tab->isDirty : false;
+}
+
+void EditorPaneController::mountActiveTab() {
+    viewportGrid_.Children().Clear();
+    auto tab = activeTab();
+    if (tab && tab->editor) {
+        viewportGrid_.Children().Append(tab->editor->RootElement());
+    }
+    updateStatusBar();
+}
+
+std::size_t EditorPaneController::newDocument() {
+    auto tab = createTabInstance();
+    tabs_.push_back(tab);
+    activeIndex_ = tabs_.size() - 1;
+    mountActiveTab();
+    if (onTabsChanged) onTabsChanged();
+    return activeIndex_;
+}
+
+void EditorPaneController::openFile(const std::wstring& filePath) {
+    if (filePath.empty()) return;
+    const std::wstring normalized = blitter::core::Paths::normalize(filePath);
+
+    // If already open in a tab, switch to it
+    for (std::size_t i = 0; i < tabs_.size(); ++i) {
+        if (_wcsicmp(tabs_[i]->filePath.c_str(), normalized.c_str()) == 0) {
+            selectTab(i);
+            focusActiveEditor();
+            return;
+        }
+    }
+
+    // Reuse an untouched empty Untitled tab if active
+    std::shared_ptr<T27::DocumentTab> tab = activeTab();
+    const bool reuseCurrent = tab && tab->filePath.empty() && !tab->isDirty && !tab->isLoading &&
+                              tab->editor && tab->editor->Call().Length() == 0;
+    if (!reuseCurrent) {
+        tab = createTabInstance();
+        tabs_.push_back(tab);
+        activeIndex_ = tabs_.size() - 1;
+    }
+
+    tab->filePath = normalized;
+    tab->title = blitter::core::Paths::fileName(normalized);
+    if (tab->title.empty()) tab->title = normalized;
+    tab->lexerName = T27::DetectLexerForPath(normalized);
+    tab->isLoading = true;
+    tab->isDirty = false;
+    tab->isFiltered = false;
+    tab->filteredVisibleLines = 0;
+    if (tab->cancelLoad) tab->cancelLoad->store(true, std::memory_order_relaxed);
+    tab->cancelLoad = std::make_shared<std::atomic<bool>>(false);
+
+    mountActiveTab();
+    if (onTabsChanged) onTabsChanged();
+
+    std::weak_ptr<T27::DocumentTab> weakTab = tab;
+    auto dispatcher = dispatcher_;
+
+    T27::LoadFileAsync(
+        tab->editor->Call(),
+        normalized,
+        kLargeFileThresholdBytes,
+        tab->cancelLoad,
+        [this, weakTab, dispatcher](std::uint64_t readBytes, std::uint64_t totalBytes) {
+            dispatcher.TryEnqueue([this, weakTab, readBytes, totalBytes]() {
+                if (isShutdown_) return;
+                auto locked = weakTab.lock();
+                if (!locked || activeTab() != locked) return;
+                const int pct = totalBytes > 0 ? static_cast<int>((readBytes * 100) / totalBytes) : 0;
+                statusLeftText_.Text(hstring(std::format(L"Loading {}... {}%", locked->title, pct)));
+            });
+        },
+        [this, weakTab, dispatcher](T27::FileLoadResult result) {
+            dispatcher.TryEnqueue([this, weakTab, result = std::move(result)]() mutable {
+                if (isShutdown_) {
+                    return;
+                }
+                auto locked = weakTab.lock();
+                if (!locked || !locked->editor) {
+                    return;
+                }
+                locked->isLoading = false;
+                if (!result.success) {
+                    if (result.docPointer) {
+                        locked->editor->Call().ReleaseDocument(static_cast<Scintilla::IDocumentEditable*>(result.docPointer));
+                    }
+                    statusLeftText_.Text(hstring(L"Open failed: " + result.errorMessage));
+                    return;
+                }
+
+                auto& sci = locked->editor->Call();
+                if (result.docPointer) {
+                    auto* doc = static_cast<Scintilla::IDocumentEditable*>(result.docPointer);
+                    sci.SetDocPointer(doc);
+                    sci.ReleaseDocument(doc);
+                }
+                locked->encoding = result.encoding;
+                locked->eol = result.eol;
+                locked->fileSizeBytes = result.fileSizeBytes;
+                locked->largeFileMode = result.largeFileMode;
+                locked->isDirty = false;
+
+                sci.SetEOLMode(result.eol);
+                sci.SetSavePoint();
+                sci.EmptyUndoBuffer();
+                configureEditor(*locked);
+                sci.GotoPos(0);
+                sci.ScrollCaret();
+
+                if (onTabsChanged) onTabsChanged();
+                if (activeTab() == locked) {
+                    updateStatusBar();
+                    focusActiveEditor();
+                }
+            });
+        });
+}
+
+void EditorPaneController::openFileDialog() {
+    wchar_t fileBuf[MAX_PATH * 4]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = ownerHwnd_;
+    ofn.lpstrFilter = L"All Files (*.*)\0*.*\0Text & Code\0*.txt;*.cpp;*.h;*.hpp;*.c;*.cs;*.py;*.js;*.ts;*.json;*.xml;*.yaml;*.yml;*.toml;*.md;*.ps1;*.bat;*.swift\0\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = static_cast<DWORD>(std::size(fileBuf));
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    if (GetOpenFileNameW(&ofn)) {
+        openFile(fileBuf);
+    }
+}
+
+bool EditorPaneController::saveActive() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return false;
+    if (tab->filePath.empty()) {
+        return saveAsActive();
+    }
+    std::wstring err;
+    if (!T27::SaveFileFromScintilla(tab->editor->Call(), tab->filePath, tab->encoding, err)) {
+        statusLeftText_.Text(hstring(L"Save failed: " + err));
+        return false;
+    }
+    tab->editor->Call().SetSavePoint();
+    tab->isDirty = false;
+    if (onTabsChanged) onTabsChanged();
+    updateStatusBar();
+    return true;
+}
+
+bool EditorPaneController::saveAsActive() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return false;
+
+    wchar_t fileBuf[MAX_PATH * 4]{};
+    if (!tab->filePath.empty() && tab->filePath.size() < std::size(fileBuf)) {
+        wcscpy_s(fileBuf, tab->filePath.c_str());
+    }
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = ownerHwnd_;
+    ofn.lpstrFilter = L"All Files (*.*)\0*.*\0\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = static_cast<DWORD>(std::size(fileBuf));
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    if (!GetSaveFileNameW(&ofn)) {
+        return false;
+    }
+
+    tab->filePath = blitter::core::Paths::normalize(fileBuf);
+    tab->title = blitter::core::Paths::fileName(tab->filePath);
+    if (tab->title.empty()) tab->title = tab->filePath;
+    tab->lexerName = T27::DetectLexerForPath(tab->filePath);
+
+    std::wstring err;
+    if (!T27::SaveFileFromScintilla(tab->editor->Call(), tab->filePath, tab->encoding, err)) {
+        statusLeftText_.Text(hstring(L"Save failed: " + err));
+        return false;
+    }
+    tab->editor->Call().SetSavePoint();
+    tab->isDirty = false;
+    configureEditor(*tab);
+    if (onTabsChanged) onTabsChanged();
+    updateStatusBar();
+    return true;
+}
+
+void EditorPaneController::removeTabImmediately(std::size_t index) {
+    if (index >= tabs_.size()) return;
+    auto& tab = tabs_[index];
+    if (tab) {
+        if (tab->cancelLoad) tab->cancelLoad->store(true, std::memory_order_relaxed);
+        if (tab->editor) {
+            tab->editor->SetNotifyCallback(nullptr);
+            tab->editor->Shutdown();
+        }
+    }
+    tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(index));
+    if (tabs_.empty()) {
+        newDocument();
+        return;
+    }
+    if (activeIndex_ >= tabs_.size()) {
+        activeIndex_ = tabs_.size() - 1;
+    } else if (index < activeIndex_) {
+        --activeIndex_;
+    }
+    mountActiveTab();
+    if (onTabsChanged) onTabsChanged();
+}
+
+void EditorPaneController::closeTab(std::size_t index) {
+    auto tab = tabAt(index);
+    if (!tab) return;
+    if (!tab->isDirty || !hostGrid_.XamlRoot()) {
+        removeTabImmediately(index);
+        return;
+    }
+
+    selectTab(index);
+    ContentDialog dlg;
+    dlg.XamlRoot(hostGrid_.XamlRoot());
+    dlg.Title(box_value(L"Unsaved Changes"));
+    dlg.Content(box_value(hstring(L"Save changes to \"" + tab->title + L"\" before closing?")));
+    dlg.PrimaryButtonText(L"Save");
+    dlg.SecondaryButtonText(L"Don't Save");
+    dlg.CloseButtonText(L"Cancel");
+    dlg.DefaultButton(ContentDialogButton::Primary);
+
+    auto op = dlg.ShowAsync();
+    op.Completed([this, index](auto const& asyncOp, auto const&) {
+        const auto res = asyncOp.GetResults();
+        if (res == ContentDialogResult::Primary) {
+            if (saveActive()) {
+                removeTabImmediately(index);
+            }
+        } else if (res == ContentDialogResult::Secondary) {
+            removeTabImmediately(index);
+        }
+    });
+}
+
+void EditorPaneController::closeActiveTab() {
+    closeTab(activeIndex_);
+}
+
+void EditorPaneController::closeOtherTabs(std::size_t keepIndex) {
+    if (keepIndex >= tabs_.size() || tabs_.size() <= 1) return;
+    for (std::size_t i = tabs_.size(); i-- > 0;) {
+        if (i == keepIndex) continue;
+        if (tabs_[i] && !tabs_[i]->isDirty) {
+            removeTabImmediately(i);
+            if (i < keepIndex) --keepIndex;
+        }
+    }
+}
+
+void EditorPaneController::selectTab(std::size_t index) {
+    if (index >= tabs_.size() || index == activeIndex_) return;
+    activeIndex_ = index;
+    mountActiveTab();
+    if (onTabsChanged) onTabsChanged();
+}
+
+void EditorPaneController::nextTab() {
+    if (tabs_.size() <= 1) return;
+    selectTab((activeIndex_ + 1) % tabs_.size());
+}
+
+void EditorPaneController::prevTab() {
+    if (tabs_.size() <= 1) return;
+    selectTab((activeIndex_ + tabs_.size() - 1) % tabs_.size());
+}
+
+void EditorPaneController::focusActiveEditor() {
+    if (auto tab = activeTab(); tab && tab->editor) {
+        tab->editor->Focus();
+    }
+}
+
+void EditorPaneController::applyTheme(const T27::Base16Palette& theme, const std::string& monoFontFamily, int fontSizePt) {
+    activeTheme_ = theme;
+    if (!monoFontFamily.empty()) fontFamily_ = monoFontFamily;
+    fontSizePt_ = std::clamp(fontSizePt, 8, 28);
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            T27::ApplyThemeToScintilla(
+                tab->editor->Call(),
+                activeTheme_,
+                fontFamily_,
+                fontSizePt_,
+                tab->largeFileMode ? "null" : tab->lexerName);
+            updateLineNumberMargin(tab->editor->Call());
+        }
+    }
+}
+
+void EditorPaneController::toggleWordWrap() {
+    wordWrap_ = !wordWrap_;
+    if (wrapButton_) wrapButton_.IsChecked(wordWrap_);
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            tab->editor->Call().SetWrapMode(wordWrap_ && !tab->largeFileMode ? Scintilla::Wrap::Word : Scintilla::Wrap::None);
+        }
+    }
+}
+
+void EditorPaneController::adjustZoom(int delta) {
+    zoomLevel_ = std::clamp(zoomLevel_ + delta, -8, 20);
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            tab->editor->Call().SetZoom(zoomLevel_);
+            updateLineNumberMargin(tab->editor->Call());
+        }
+    }
+}
+
+void EditorPaneController::resetZoom() {
+    zoomLevel_ = 0;
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            tab->editor->Call().SetZoom(0);
+            updateLineNumberMargin(tab->editor->Call());
+        }
+    }
+}
+
+void EditorPaneController::updateStatusBar() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) {
+        statusLeftText_.Text(L"");
+        statusRightText_.Text(L"");
+        return;
+    }
+
+    auto& sci = tab->editor->Call();
+    const Scintilla::Position pos = sci.CurrentPos();
+    const Scintilla::Line line = sci.LineFromPosition(pos) + 1;
+    const Scintilla::Position col = sci.Column(pos) + 1;
+    const Scintilla::Position selLen = sci.SelectionEnd() - sci.SelectionStart();
+
+    std::wostringstream left;
+    left << L"Ln " << line << L", Col " << col;
+    if (selLen > 0) {
+        left << L"  (" << selLen << L" selected)";
+    }
+    statusLeftText_.Text(hstring(left.str()));
+
+    if (tab->isFiltered) {
+        const Scintilla::Line totalLines = sci.LineCount();
+        filteredBadgeText_.Text(hstring(std::format(L"FILTERED ({} / {} lines)", tab->filteredVisibleLines, totalLines)));
+        filteredBadge_.Visibility(Visibility::Visible);
+        clearFilterButton_.Visibility(Visibility::Visible);
+    } else {
+        filteredBadge_.Visibility(Visibility::Collapsed);
+        clearFilterButton_.Visibility(Visibility::Collapsed);
+    }
+
+    largeFileBadge_.Visibility(tab->largeFileMode ? Visibility::Visible : Visibility::Collapsed);
+
+    const std::wstring lang = utf8ToWide(T27::DisplayNameForLexer(tab->largeFileMode ? "null" : tab->lexerName));
+    const std::wstring enc = utf8ToWide(T27::EncodingDisplayName(tab->encoding));
+    const std::wstring eol = utf8ToWide(T27::EolDisplayName(tab->eol));
+    statusRightText_.Text(hstring(lang + L"  |  " + enc + L"  |  " + eol));
+}
+
+std::string EditorPaneController::selectedTextUtf8() const {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return {};
+    auto& sci = tab->editor->Call();
+    const Scintilla::Position start = sci.SelectionStart();
+    const Scintilla::Position end = sci.SelectionEnd();
+    if (end <= start || (end - start) > 4096) return {};
+    return sci.StringOfRange(Scintilla::Span(start, end));
+}
+
+Scintilla::FindOption EditorPaneController::buildFindFlags(const EditorFindState& state) noexcept {
+    Scintilla::FindOption flags = Scintilla::FindOption::None;
+    if (state.matchCase) flags = flags | Scintilla::FindOption::MatchCase;
+    if (state.wholeWord) flags = flags | Scintilla::FindOption::WholeWord;
+    if (state.useRegex) flags = flags | Scintilla::FindOption::RegExp | Scintilla::FindOption::Cxx11RegEx;
+    return flags;
+}
+
+std::string EditorPaneController::effectivePattern(const EditorFindState& state, const std::string& raw) {
+    return state.transformBackslash ? UnSlash(raw) : raw;
+}
+
+bool EditorPaneController::findMatch(const EditorFindState& state, bool forward, std::wstring* statusOut) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return false;
+    const std::string needle = effectivePattern(state, state.findText);
+    if (needle.empty()) {
+        if (statusOut) *statusOut = L"Enter text to find";
+        return false;
+    }
+
+    auto& sci = tab->editor->Call();
+    const Scintilla::Position docLen = sci.Length();
+    const Scintilla::Position rangeStart = state.inSelection ? sci.SelectionStart() : 0;
+    const Scintilla::Position rangeEnd = state.inSelection ? sci.SelectionEnd() : docLen;
+
+    sci.SetSearchFlags(buildFindFlags(state));
+
+    Scintilla::Position startPos = rangeStart;
+    Scintilla::Position endPos = rangeEnd;
+    if (!state.inSelection) {
+        if (forward) {
+            startPos = sci.SelectionEnd();
+            endPos = docLen;
+        } else {
+            startPos = sci.SelectionStart();
+            endPos = 0;
+        }
+    } else if (!forward) {
+        startPos = rangeEnd;
+        endPos = rangeStart;
+    }
+
+    sci.SetTargetRange(startPos, endPos);
+    Scintilla::Position found = sci.SearchInTarget(needle);
+
+    if (found < 0 && state.wrapAround && !state.inSelection) {
+        sci.SetTargetRange(forward ? 0 : docLen, forward ? docLen : 0);
+        found = sci.SearchInTarget(needle);
+    }
+
+    if (found >= 0) {
+        const Scintilla::Position matchEnd = sci.TargetEnd();
+        sci.SetSel(found, matchEnd);
+        sci.ScrollCaret();
+        if (statusOut) {
+            *statusOut = std::format(L"Found at Ln {}, Col {}", sci.LineFromPosition(found) + 1, sci.Column(found) + 1);
+        }
+        return true;
+    }
+    if (statusOut) *statusOut = L"No matches found";
+    return false;
+}
+
+bool EditorPaneController::replaceCurrent(const EditorFindState& state, std::wstring* statusOut) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return false;
+    const std::string needle = effectivePattern(state, state.findText);
+    if (needle.empty()) {
+        if (statusOut) *statusOut = L"Enter text to find";
+        return false;
+    }
+    const std::string replacement = effectivePattern(state, state.replaceText);
+    auto& sci = tab->editor->Call();
+
+    const Scintilla::Position selStart = sci.SelectionStart();
+    const Scintilla::Position selEnd = sci.SelectionEnd();
+    bool replaced = false;
+    if (selEnd > selStart) {
+        sci.SetSearchFlags(buildFindFlags(state));
+        sci.SetTargetRange(selStart, selEnd);
+        if (sci.SearchInTarget(needle) == selStart && sci.TargetEnd() == selEnd) {
+            const Scintilla::Position newLen = state.useRegex
+                ? sci.ReplaceTargetRE(replacement)
+                : sci.ReplaceTarget(replacement);
+            sci.SetSel(selStart + newLen, selStart + newLen);
+            replaced = true;
+        }
+    }
+
+    const bool nextFound = findMatch(state, !state.reverseDirection, statusOut);
+    if (replaced && !nextFound && statusOut) {
+        *statusOut = L"Replaced (no more matches)";
+    }
+    return replaced;
+}
+
+int EditorPaneController::replaceAll(const EditorFindState& state, std::wstring* statusOut) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return 0;
+    const std::string needle = effectivePattern(state, state.findText);
+    if (needle.empty()) {
+        if (statusOut) *statusOut = L"Enter text to find";
+        return 0;
+    }
+    const std::string replacement = effectivePattern(state, state.replaceText);
+    auto& sci = tab->editor->Call();
+
+    Scintilla::Position startBound = 0;
+    Scintilla::Position endBound = sci.Length();
+    if (state.inSelection && sci.SelectionEnd() > sci.SelectionStart()) {
+        startBound = sci.SelectionStart();
+        endBound = sci.SelectionEnd();
+    }
+
+    sci.SetSearchFlags(buildFindFlags(state));
+    sci.BeginUndoAction();
+
+    Scintilla::Position pos = startBound;
+    int count = 0;
+    while (pos <= endBound) {
+        sci.SetTargetRange(pos, endBound);
+        const Scintilla::Position found = sci.SearchInTarget(needle);
+        if (found < 0) break;
+        const Scintilla::Position matchEnd = sci.TargetEnd();
+        const Scintilla::Position origMatchLen = matchEnd - found;
+        const Scintilla::Position replacedLen = state.useRegex
+            ? sci.ReplaceTargetRE(replacement)
+            : sci.ReplaceTarget(replacement);
+        endBound += (replacedLen - origMatchLen);
+        pos = found + std::max<Scintilla::Position>(replacedLen, (origMatchLen == 0) ? 1 : 0);
+        ++count;
+    }
+
+    sci.EndUndoAction();
+    if (statusOut) {
+        *statusOut = std::format(L"Replaced {} occurrence(s)", count);
+    }
+    return count;
+}
+
+int EditorPaneController::markAllMatches(const EditorFindState& state, std::wstring* statusOut) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return 0;
+    const std::string needle = effectivePattern(state, state.findText);
+    auto& sci = tab->editor->Call();
+
+    constexpr int kMarkIndicator = 8;
+    sci.IndicSetStyle(kMarkIndicator, Scintilla::IndicatorStyle::RoundBox);
+    sci.IndicSetFore(kMarkIndicator, T27::RgbToSci(activeTheme_.base[0x0A]));
+    sci.IndicSetAlpha(kMarkIndicator, static_cast<Scintilla::Alpha>(90));
+    sci.IndicSetOutlineAlpha(kMarkIndicator, static_cast<Scintilla::Alpha>(180));
+    sci.SetIndicatorCurrent(kMarkIndicator);
+    sci.IndicatorClearRange(0, sci.Length());
+
+    if (needle.empty()) {
+        if (statusOut) *statusOut = L"Cleared marks";
+        return 0;
+    }
+
+    sci.SetSearchFlags(buildFindFlags(state));
+    Scintilla::Position pos = 0;
+    const Scintilla::Position docLen = sci.Length();
+    int count = 0;
+    while (pos < docLen) {
+        sci.SetTargetRange(pos, docLen);
+        const Scintilla::Position found = sci.SearchInTarget(needle);
+        if (found < 0) break;
+        const Scintilla::Position matchEnd = sci.TargetEnd();
+        const Scintilla::Position len = matchEnd - found;
+        if (len > 0) {
+            sci.IndicatorFillRange(found, len);
+            ++count;
+            pos = matchEnd;
+        } else {
+            pos = found + 1;
+        }
+    }
+
+    if (statusOut) {
+        *statusOut = std::format(L"Marked {} occurrence(s)", count);
+    }
+    return count;
+}
+
+int EditorPaneController::filterMatchingLines(const EditorFindState& state, std::wstring* statusOut) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return 0;
+    const std::string needle = effectivePattern(state, state.findText);
+    if (needle.empty()) {
+        clearLineFilter(statusOut);
+        return 0;
+    }
+
+    auto& sci = tab->editor->Call();
+    const Scintilla::Line lineCount = sci.LineCount();
+    if (lineCount <= 0) return 0;
+
+    sci.ShowLines(0, lineCount - 1);
+
+    std::vector<std::uint8_t> lineMatches(static_cast<std::size_t>(lineCount), 0);
+    sci.SetSearchFlags(buildFindFlags(state));
+    const Scintilla::Position docLen = sci.Length();
+    Scintilla::Position pos = 0;
+    int matchLineCount = 0;
+    Scintilla::Line firstMatchLine = -1;
+
+    while (pos < docLen) {
+        sci.SetTargetRange(pos, docLen);
+        const Scintilla::Position found = sci.SearchInTarget(needle);
+        if (found < 0) break;
+        const Scintilla::Position matchEnd = sci.TargetEnd();
+        const Scintilla::Line startLine = sci.LineFromPosition(found);
+        const Scintilla::Line endLine = sci.LineFromPosition(matchEnd > found ? matchEnd - 1 : found);
+        for (Scintilla::Line ln = startLine; ln <= endLine && ln < lineCount; ++ln) {
+            if (!lineMatches[static_cast<std::size_t>(ln)]) {
+                lineMatches[static_cast<std::size_t>(ln)] = 1;
+                ++matchLineCount;
+                if (firstMatchLine < 0) firstMatchLine = ln;
+            }
+        }
+        const Scintilla::Position nextPos = (endLine + 1 < lineCount)
+            ? sci.PositionFromLine(endLine + 1)
+            : docLen;
+        pos = std::max<Scintilla::Position>(nextPos, matchEnd > found ? matchEnd : found + 1);
+    }
+
+    // Scintilla contract: line 0 must remain visible, so hide ranges start at line >= 1.
+    Scintilla::Line hideStart = -1;
+    for (Scintilla::Line ln = 1; ln < lineCount; ++ln) {
+        if (!lineMatches[static_cast<std::size_t>(ln)]) {
+            if (hideStart < 0) hideStart = ln;
+        } else if (hideStart >= 0) {
+            sci.HideLines(hideStart, ln - 1);
+            hideStart = -1;
+        }
+    }
+    if (hideStart >= 0) {
+        sci.HideLines(hideStart, lineCount - 1);
+    }
+
+    if (firstMatchLine >= 0) {
+        sci.GotoLine(firstMatchLine);
+        sci.ScrollCaret();
+    }
+
+    tab->isFiltered = true;
+    tab->filteredVisibleLines = matchLineCount;
+    updateStatusBar();
+
+    if (statusOut) {
+        *statusOut = std::format(L"Filtered: {} matching line(s) of {}", matchLineCount, lineCount);
+    }
+    return matchLineCount;
+}
+
+void EditorPaneController::clearLineFilter(std::wstring* statusOut) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    const Scintilla::Line lineCount = sci.LineCount();
+    if (lineCount > 0) {
+        sci.ShowLines(0, lineCount - 1);
+    }
+    tab->isFiltered = false;
+    tab->filteredVisibleLines = 0;
+    updateStatusBar();
+    if (statusOut) {
+        *statusOut = std::format(L"Showing all {} lines", lineCount);
+    }
+}
+
+void EditorPaneController::gotoLine(int oneBasedLine) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    const Scintilla::Line target = std::max<Scintilla::Line>(0, static_cast<Scintilla::Line>(oneBasedLine - 1));
+    sci.GotoLine(target);
+    sci.ScrollCaret();
+    focusActiveEditor();
+}
+
+} // namespace blitter::editor

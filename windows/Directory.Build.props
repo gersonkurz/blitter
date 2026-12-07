@@ -4,6 +4,8 @@
     <BlitterRepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</BlitterRepoRoot>
     <BlitterVersion>$([System.IO.File]::ReadAllText('$(BlitterRepoRoot)\VERSION').Trim())</BlitterVersion>
     <BlitterBuildRoot>$(MSBuildThisFileDirectory)build\</BlitterBuildRoot>
+    <UpstreamScintillaDir>$(BlitterRepoRoot)\upstream\scintilla\</UpstreamScintillaDir>
+    <UpstreamLexillaDir>$(BlitterRepoRoot)\upstream\lexilla\</UpstreamLexillaDir>
     <OutDir>$(BlitterBuildRoot)bin\$(Platform)\$(Configuration)\$(MSBuildProjectName)\</OutDir>
     <IntDir>$(BlitterBuildRoot)obj\$(Platform)\$(Configuration)\$(MSBuildProjectName)\</IntDir>
   </PropertyGroup>

@@ -55,6 +55,7 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- Integrated Title Bar (MenuBar + Icon-Only Toolbar + Elevation + Caption Inset) -->
@@ -313,8 +314,15 @@
             <Border x:Name="CaptionInset" Grid.Column="4" Width="138" />
         </Grid>
 
+        <!-- Workspace + Right-Dockable Output Container -->
+        <Grid x:Name="MainWorkspaceContainer" Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="RightDockOutputCol" Width="0" />
+            </Grid.ColumnDefinitions>
+
         <!-- Two-Sided Workspace -->
-        <Grid x:Name="SidesGrid" Grid.Row="1">
+        <Grid x:Name="SidesGrid" Grid.Column="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="LeftSideCol" Width="*" MinWidth="200" />
                 <ColumnDefinition x:Name="CenterSplitterCol" Width="6" />
@@ -476,16 +484,8 @@
                 </Border>
                     </Grid>
 
-                    <!-- Phase 1 Editor Pane Host (ScintillaControl mounts here in Phase 2) -->
-                    <Grid x:Name="LeftEditorHost" Visibility="Collapsed">
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="360">
-                            <FontIcon Glyph="&#xE943;" FontSize="28" Opacity="0.7" HorizontalAlignment="Center" />
-                            <TextBlock Text="Editor Pane" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                            <TextBlock Text="Ready for Phase 2 Scintilla/Lexilla integration. Split ratios and pane mode are saved independently for this layout."
-                                       TextWrapping="Wrap" TextAlignment="Center" Opacity="0.75" FontSize="12" />
-                            <Button Content="Switch to Files" Click="OnLeftTogglePaneModeClick" HorizontalAlignment="Center" />
-                        </StackPanel>
-                    </Grid>
+                    <!-- Embedded Scintilla Editor Host (populated by EditorPaneController) -->
+                    <Grid x:Name="LeftEditorHost" Visibility="Collapsed" />
                 </Grid>
             </Grid>
 
@@ -651,18 +651,40 @@
                 </Border>
                     </Grid>
 
-                    <!-- Phase 1 Editor Pane Host (ScintillaControl mounts here in Phase 2) -->
-                    <Grid x:Name="RightEditorHost" Visibility="Collapsed">
-                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="360">
-                            <FontIcon Glyph="&#xE943;" FontSize="28" Opacity="0.7" HorizontalAlignment="Center" />
-                            <TextBlock Text="Editor Pane" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                            <TextBlock Text="Ready for Phase 2 Scintilla/Lexilla integration. Split ratios and pane mode are saved independently for this layout."
-                                       TextWrapping="Wrap" TextAlignment="Center" Opacity="0.75" FontSize="12" />
-                            <Button Content="Switch to Files" Click="OnRightTogglePaneModeClick" HorizontalAlignment="Center" />
-                        </StackPanel>
-                    </Grid>
+                    <!-- Embedded Scintilla Editor Host (populated by EditorPaneController) -->
+                    <Grid x:Name="RightEditorHost" Visibility="Collapsed" />
                 </Grid>
             </Grid>
+        </Grid>
+            <Grid x:Name="RightDockOutputHost" Grid.Column="1" Visibility="Collapsed" />
+        </Grid>
+
+        <!-- Dockable Output / Find-in-Files Panel (default bottom; can toggle to right dock) -->
+        <Grid x:Name="BottomDockOutputHost" Grid.Row="3">
+            <Border x:Name="OutputPanel" Visibility="Collapsed" Padding="8,6"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                <Grid RowSpacing="6">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="170" x:Name="OutputListRow" />
+                    </Grid.RowDefinitions>
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6">
+                        <TextBlock Text="Output" VerticalAlignment="Center" FontWeight="SemiBold" />
+                        <TextBox x:Name="OutputSearchBox" Width="190" PlaceholderText="Find in files…" />
+                        <CheckBox x:Name="OutputMatchCaseCheck" Content="Aa" MinWidth="44" VerticalAlignment="Center" />
+                        <Button Content="Find in Files" Click="OnOutputFindInFilesClick" />
+                        <Border Width="1" Height="18" Margin="2,0" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                        <TextBox x:Name="OutputCmdBox" Width="190" PlaceholderText="Run command…" />
+                        <Button Content="Run" Click="OnOutputRunCmdClick" />
+                        <Button Content="Stop" Click="OnOutputStopClick" />
+                        <Button Content="Clear" Click="OnOutputClearClick" />
+                        <Button x:Name="OutputDockButton" Content="Dock Right" Click="OnOutputToggleDockClick" />
+                        <Button Content="Close" Click="OnToggleOutputClick" />
+                        <TextBlock x:Name="OutputStatusText" VerticalAlignment="Center" Opacity="0.8" FontSize="12" />
+                    </StackPanel>
+                    <ListView x:Name="OutputResultsList" Grid.Row="1" DoubleTapped="OnOutputResultDoubleTapped" FontFamily="Consolas" FontSize="12" />
+                </Grid>
+            </Border>
         </Grid>
 
         <!-- Collapsible Find Panel -->
@@ -686,7 +708,7 @@
         </Border>
 
         <!-- Collapsible Jobs Strip -->
-        <Border x:Name="JobsStrip" Grid.Row="3" Visibility="Collapsed" Padding="8,4"
+        <Border x:Name="JobsStrip" Grid.Row="4" Visibility="Collapsed" Padding="8,4"
                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
             <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>

@@ -13,6 +13,8 @@
 #include "blitter/model/Theme.hpp"
 #include "blitter/model/UndoJournal.hpp"
 #include "blitter/model/Workspace.hpp"
+#include "Editor/EditorPaneController.h"
+#include "Editor/WorkspaceTools.h"
 
 #include <memory>
 #include <unordered_map>
@@ -91,6 +93,15 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnLeftTogglePaneModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRightTogglePaneModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnCenterSplitterDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
+
+    // Dockable Output / Find-in-Files pane handlers
+    void OnToggleOutputClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOutputFindInFilesClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOutputRunCmdClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOutputStopClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOutputClearClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOutputToggleDockClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnOutputResultDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
 
     // Keyboard, character fast-filter, mouse wheel, splitters & inline rename
     void OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
@@ -217,6 +228,13 @@ private:
     void activateTabOnSide(blitter::model::Side side, std::size_t index);
     void openNewTabOnSide(blitter::model::Side side, std::optional<std::wstring> path = std::nullopt);
     void closeTabOnSide(blitter::model::Side side, std::size_t index);
+    blitter::editor::EditorPaneController* editorForSide(blitter::model::Side side) const noexcept;
+    blitter::editor::EditorPaneController* activeOrPreferredEditor() const noexcept;
+    void openFileInEditor(blitter::model::Side targetSide, const std::wstring& filePath, int oneBasedLine = 0);
+    void syncEditorsThemeAndFont();
+    void showEditorFindWindow(bool isReplace);
+    void closeEditorToolWindows() noexcept;
+    void toggleOutputPane();
     void renderJobsStrip();
     void openSelectedOnSide(blitter::model::Side side);
     std::vector<std::wstring> selectedFullPaths(blitter::model::Side side) const;
@@ -242,6 +260,16 @@ private:
     std::shared_ptr<blitter::core::CancellationFlag> rightCancel_;
     std::shared_ptr<blitter::core::CancellationFlag> searchCancel_;
     std::wstring searchRootFolder_;
+
+    // Embedded Scintilla editor panes & modeless Find/Replace + Output pane
+    std::unique_ptr<blitter::editor::EditorPaneController> leftEditor_;
+    std::unique_ptr<blitter::editor::EditorPaneController> rightEditor_;
+    blitter::editor::EditorFindState editorFindState_;
+    Microsoft::UI::Xaml::Window editorFindWindow_{nullptr};
+    bool editorFindWindowIsReplace_ = false;
+    std::shared_ptr<std::atomic<bool>> outputCancel_;
+    std::wstring outputBaseDir_;
+    bool outputDockedRight_ = false;
 
     double fontSize_ = 13.0;
     std::wstring fontFamilyName_ = L"Segoe UI";

@@ -34,7 +34,7 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | `window-title-version` | Version in window title | `cross-platform` | Title displays `Blitter <VERSION>` from the shared `VERSION` file. | ✓ | ✓ |
 | `splitter-holding` | Independent side splitters | `cross-platform` | Moving a side's tree/list splitter resizes only that side's tree vs. list; it does not push the center divider between left and right sides. | ✓ | ✓ |
 | `pane-tabs` | Per-side tabs | `cross-platform` | Each side (`left`, `right`) maintains an ordered list of tabs with an active tab (`Ctrl+T`/`⌘T` new tab, `Ctrl+W`/`⌘W` close tab, `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle, `Ctrl+1..9` select). Each file tab keeps independent location, history, sort, selection, and quick filter. | Planned | ✓ |
-| `pane-modes` | Pane modes (`Files` / `Editor`) | `cross-platform` | Each side has a `PaneMode` (`Files` or `Editor`) enabling `Files \| Files`, `Files \| Editor`, `Editor \| Files`, and `Editor \| Editor` workflows while keeping focus and keyboard routing cleanly separated. | Planned | WIP |
+| `pane-modes` | Pane modes (`Files` / `Editor`) | `cross-platform` | Each side has a `PaneMode` (`Files` or `Editor`) enabling `Files \| Files`, `Files \| Editor`, `Editor \| Files`, and `Editor \| Editor` workflows while keeping focus and keyboard routing cleanly separated. | Planned | ✓ |
 | `custom-split-ratios` | Customizable split layout & ratios | `cross-platform` | Supports `Dual`, `SingleLeft`, and `SingleRight` layouts (`Ctrl+\` toggles single/dual pane) and draggable center split ratio persisted independently per `(leftMode, rightMode)` pair, with presets (30/70, 50/50, 70/30) and double-click/shortcut reset. | Planned | ✓ |
 
 ## 2. Navigation & Locations
@@ -123,3 +123,14 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | `macos-notarize` | Signed & Notarized DMG | `macos-only` | Developer ID signing, notarization, and stapled DMG release. | ✓ | — |
 | `win-onedrive` | OneDrive Files On-Demand | `windows-only` | Detects `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` / `FILE_ATTRIBUTE_OFFLINE` without hydrating cloud files. | — | ✓ |
 | `win-packaging` | Windows Installer (MSI via MSIS) | `windows-only` | Self-contained unpackaged WinUI 3 + `blitter.exe` CLI packaged as a standalone x64 MSI via MSIS (`just package`, verified via `just check-msi`). | — | ✓ |
+
+## 10. Integrated Editor (Scintilla / Lexilla)
+
+| ID | Feature | Scope | Logical Behavior | macOS | Windows |
+|---|---|---|---|---|---|
+| `editor-tabs` | Multi-document editor tabs | `cross-platform` | Each Editor pane hosts multiple document tabs with dirty indicators (`•`), close confirmation, drag-and-drop opening, and `F4` / context-menu opening from file lists. | Planned | ✓ |
+| `editor-syntax-theme` | Lexilla syntax highlighting & Base16 sync | `cross-platform` | Auto-detects language by extension via Lexilla and styles Scintilla directly from Blitter's active Base16 theme and monospace font with zero-flicker live switching. | Planned | ✓ |
+| `editor-large-files` | Async loading & Large File Mode | `cross-platform` | Loads files asynchronously via Scintilla `ILoader`; files above threshold (20 MB) automatically enter Large File Mode (disabling lexing/wrap overhead for instant jump-to-end). | Planned | ✓ |
+| `editor-find-replace` | Modeless Find (`Ctrl+F`) & Replace (`Ctrl+H`) | `cross-platform` | Separate modeless always-on-top Find and Replace windows with SciTE options (Match case, Whole word, Regex, Backslash transform, Wrap around, Search in selection, Reverse, Mark All). | Planned | ✓ |
+| `editor-filter-lines` | Filter Lines | `cross-platform` | Hides non-matching lines in-place via Scintilla `HideLines` (keeping line 0 visible), displays `FILTERED (N / M lines)` badge, and restores via `Show All Lines`. | Planned | ✓ |
+| `editor-output-pane` | Dockable Output / Find-in-Files pane | `cross-platform` | Bottom or right dockable pane for background Find-in-Files and command runner output with clickable `file(line):` / `file:line:` jump-to-editor navigation. | Planned | ✓ |

@@ -59,14 +59,14 @@
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <PrecompiledHeaderOutputFile>$(IntDir)pch.pch</PrecompiledHeaderOutputFile>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)..\BlitterCore\include;$(ProjectDir)..\BlitterModel\include;$(ProjectDir)..\BlitterGit\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(ProjectDir)Editor;$(ProjectDir)..\BlitterCore\include;$(ProjectDir)..\BlitterModel\include;$(ProjectDir)..\BlitterGit\include;$(ProjectDir)..\ScintillaWinUI;$(UpstreamScintillaDir)include;$(UpstreamScintillaDir)src;$(UpstreamLexillaDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/bigobj /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>DISABLE_XAML_GENERATED_MAIN;STATIC_BUILD;SCI_LEXER;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateWindowsMetadata>false</GenerateWindowsMetadata>
-      <AdditionalDependencies>Shlwapi.lib;Shell32.lib;Advapi32.lib;Comdlg32.lib;Dwmapi.lib;Ole32.lib;Propsys.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>Shlwapi.lib;Shell32.lib;Advapi32.lib;Comdlg32.lib;Dwmapi.lib;Ole32.lib;Propsys.lib;d2d1.lib;dwrite.lib;d3d11.lib;dxgi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -83,6 +83,12 @@
     </ProjectReference>
     <ProjectReference Include="..\BlitterGit\BlitterGit.vcxproj">
       <Project>{11111111-1111-4111-8111-111111111103}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\Lexilla\Lexilla.vcxproj">
+      <Project>{6A8E4B52-9E41-4D2C-B3E7-1A4F8C2D9011}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\ScintillaWinUI\ScintillaWinUI.vcxproj">
+      <Project>{7B9F5C63-AF52-4E3D-C4F8-2B5E9D3E0122}</Project>
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
@@ -109,6 +115,12 @@
     <ClInclude Include="FolderNodeViewModel.h">
       <DependentUpon>FolderNodeViewModel.idl</DependentUpon>
     </ClInclude>
+    <ClInclude Include="Editor\DocumentTab.h" />
+    <ClInclude Include="Editor\EditorPaneController.h" />
+    <ClInclude Include="Editor\FileLoader.h" />
+    <ClInclude Include="Editor\LexerRegistry.h" />
+    <ClInclude Include="Editor\Theme.h" />
+    <ClInclude Include="Editor\WorkspaceTools.h" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml" />
@@ -130,6 +142,11 @@
     <ClCompile Include="FolderNodeViewModel.cpp">
       <DependentUpon>FolderNodeViewModel.idl</DependentUpon>
     </ClCompile>
+    <ClCompile Include="Editor\EditorPaneController.cpp" />
+    <ClCompile Include="Editor\FileLoader.cpp" />
+    <ClCompile Include="Editor\LexerRegistry.cpp" />
+    <ClCompile Include="Editor\Theme.cpp" />
+    <ClCompile Include="Editor\WorkspaceTools.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>
