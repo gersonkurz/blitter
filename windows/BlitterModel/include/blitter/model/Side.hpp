@@ -21,6 +21,17 @@ constexpr Side opposite(Side side) noexcept {
     return side == Side::Left ? Side::Right : Side::Left;
 }
 
+enum class PaneMode {
+    Files,
+    Editor,
+};
+
+enum class SplitLayoutMode {
+    Dual,
+    SingleLeft,
+    SingleRight,
+};
+
 enum class LoadStatus {
     Loading,
     Loaded,
@@ -90,6 +101,15 @@ struct SideState {
     bool canGoForward() const noexcept { return !forwardStack.empty(); }
     bool canGoToParent() const;
     EntryTotals selectedTotals() const;
+};
+
+struct PaneState {
+    PaneMode mode = PaneMode::Files;
+    std::vector<SideState> tabs;
+    std::size_t activeTabIndex = 0;
+
+    const SideState& activeTab() const noexcept { return tabs[activeTabIndex]; }
+    SideState& mutableActiveTab() noexcept { return tabs[activeTabIndex]; }
 };
 
 } // namespace blitter::model

@@ -72,11 +72,12 @@ BlitterCore (file system, jobs, FSEvents, automation socket; no AppKit)
 
 | What | Why |
 |---|---|
-| Tabs | Two sides, several windows, and the recent folders in the path field's menu. |
 | Archives as folders | The owner doesn't trust it and never uses it. |
 | A built-in scripting language | Automation goes through the socket: AI assistants, the CLI, Python. |
 | App Store, sandbox | A sandboxed file manager isn't practical. |
 | A Markdown viewer of its own | Quick Look extensions (QLMarkdown) preview in place with Space; a viewer app can be a tool. |
+
+> **Architecture evolution (Tabs, Pane Modes & Integrated Editor):** Blitter originally deferred tabs, but now supports per-side tabs, pane modes (`Files` and `Editor`), and customizable per-mode split ratios so the same workspace seamlessly serves dual-pane file management (`Files | Files`), navigator + editor (`Files | Editor`), side-by-side editing (`Editor | Editor`), and single-pane full-width layouts.
 
 ## Manual
 

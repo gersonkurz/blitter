@@ -157,6 +157,27 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
+                    <MenuFlyoutItem Text="New Tab" Click="OnNewTabClick" KeyboardAcceleratorTextOverride="Ctrl+T">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE710;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Close Tab" Click="OnCloseTabClick" KeyboardAcceleratorTextOverride="Ctrl+W">
+                        <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon>
+                    </MenuFlyoutItem>
+                    <MenuFlyoutItem Text="Next Tab" Click="OnNextTabClick" KeyboardAcceleratorTextOverride="Ctrl+Tab" />
+                    <MenuFlyoutItem Text="Previous Tab" Click="OnPrevTabClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+Tab" />
+                    <MenuFlyoutSubItem Text="Layout">
+                        <MenuFlyoutSubItem.Icon><FontIcon Glyph="&#xE8A9;" /></MenuFlyoutSubItem.Icon>
+                        <MenuFlyoutItem Text="Dual Pane" Click="OnLayoutDualClick" KeyboardAcceleratorTextOverride="Ctrl+\" />
+                        <MenuFlyoutItem Text="Single Pane (Active Side)" Click="OnToggleSinglePaneClick" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="Reset Split Ratio" Click="OnSplitResetClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+0" />
+                        <MenuFlyoutItem Text="Split 30 / 70" Click="OnSplit3070Click" />
+                        <MenuFlyoutItem Text="Split 50 / 50" Click="OnSplit5050Click" />
+                        <MenuFlyoutItem Text="Split 70 / 30" Click="OnSplit7030Click" />
+                        <MenuFlyoutSeparator />
+                        <MenuFlyoutItem Text="Toggle Active Pane Mode (Files / Editor)" Click="OnTogglePaneModeClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+E" />
+                    </MenuFlyoutSubItem>
+                    <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="Select Theme…" Click="OnSelectThemeClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE790;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -295,9 +316,9 @@
         <!-- Two-Sided Workspace -->
         <Grid x:Name="SidesGrid" Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="LeftSideCol" Width="*" MinWidth="240" />
-                <ColumnDefinition Width="6" />
-                <ColumnDefinition x:Name="RightSideCol" Width="*" MinWidth="240" />
+                <ColumnDefinition x:Name="LeftSideCol" Width="*" MinWidth="200" />
+                <ColumnDefinition x:Name="CenterSplitterCol" Width="6" />
+                <ColumnDefinition x:Name="RightSideCol" Width="*" MinWidth="200" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT SIDE -->
@@ -306,13 +327,45 @@
                     <RowDefinition Height="3" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <Border x:Name="LeftActiveBar" Grid.Row="0" Background="{ThemeResource AccentFillColorDefaultBrush}" />
 
-                <Grid Grid.Row="1" Padding="6,4" ColumnSpacing="4">
+                <!-- Left Tab Strip & Pane Mode Bar -->
+                <Border x:Name="LeftTabBarBorder" Grid.Row="1" Padding="4,3"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                        <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                      HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <StackPanel x:Name="LeftTabStrip" Orientation="Horizontal" Spacing="2" />
+                                <Button Click="OnLeftNewTabClick" Padding="6,2" Background="Transparent" BorderThickness="0"
+                                        ToolTipService.ToolTip="New Tab (Ctrl+T)">
+                                    <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                </Button>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <Button x:Name="LeftPaneModeButton" Grid.Column="1" Click="OnLeftTogglePaneModeClick"
+                                Padding="8,2" FontSize="11" Background="Transparent"
+                                ToolTipService.ToolTip="Switch pane mode: Files / Editor (Ctrl+Shift+E)" />
+                        <Button x:Name="LeftSinglePaneButton" Grid.Column="2" Click="OnLeftToggleSinglePaneClick"
+                                Padding="6,2" Background="Transparent" BorderThickness="0"
+                                ToolTipService.ToolTip="Toggle single / dual pane (Ctrl+\)">
+                            <FontIcon x:Name="LeftSinglePaneIcon" Glyph="&#xE740;" FontSize="11" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="2">
+                    <Grid x:Name="LeftFilesHost">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Padding="6,4" ColumnSpacing="4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -332,7 +385,7 @@
                               FontFamily="Consolas" TextSubmitted="OnLeftPathSubmitted" SelectionChanged="OnLeftPathSelectionChanged" />
                 </Grid>
 
-                <Grid Grid.Row="2">
+                <Grid Grid.Row="1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="LeftTreeCol" Width="210" MinWidth="100" MaxWidth="600" />
                         <ColumnDefinition Width="7" />
@@ -408,7 +461,7 @@
                 </Grid>
 
                 <!-- Fast Filter Bar (type directly in list: letters = Highlight, * = Filter; Esc to clear) -->
-                <Border x:Name="LeftQuickFilterBar" Grid.Row="3" Visibility="Collapsed" Padding="8,3"
+                <Border x:Name="LeftQuickFilterBar" Grid.Row="2" Visibility="Collapsed" Padding="8,3"
                         Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                         BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
@@ -418,13 +471,27 @@
                     </Grid>
                 </Border>
 
-                <Border Grid.Row="4" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                <Border Grid.Row="3" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <TextBlock x:Name="LeftStatusText" FontSize="12" Opacity="0.85" />
                 </Border>
+                    </Grid>
+
+                    <!-- Phase 1 Editor Pane Host (ScintillaControl mounts here in Phase 2) -->
+                    <Grid x:Name="LeftEditorHost" Visibility="Collapsed">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="360">
+                            <FontIcon Glyph="&#xE943;" FontSize="28" Opacity="0.7" HorizontalAlignment="Center" />
+                            <TextBlock Text="Editor Pane" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <TextBlock Text="Ready for Phase 2 Scintilla/Lexilla integration. Split ratios and pane mode are saved independently for this layout."
+                                       TextWrapping="Wrap" TextAlignment="Center" Opacity="0.75" FontSize="12" />
+                            <Button Content="Switch to Files" Click="OnLeftTogglePaneModeClick" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
             </Grid>
 
             <!-- Draggable Center Divider between Left & Right Sides -->
             <Border x:Name="CenterSideSplitter" Grid.Column="1" Background="Transparent"
+                    DoubleTapped="OnCenterSplitterDoubleTapped"
                     PointerEntered="OnResizeSplitterEntered" PointerExited="OnResizeSplitterExited"
                     PointerPressed="OnCenterSplitterPressed" PointerMoved="OnCenterSplitterMoved" PointerReleased="OnCenterSplitterReleased">
                 <Border Width="2" HorizontalAlignment="Center" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
@@ -436,13 +503,45 @@
                     <RowDefinition Height="3" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <Border x:Name="RightActiveBar" Grid.Row="0" Background="Transparent" />
 
-                <Grid Grid.Row="1" Padding="6,4" ColumnSpacing="4">
+                <!-- Right Tab Strip & Pane Mode Bar -->
+                <Border x:Name="RightTabBarBorder" Grid.Row="1" Padding="4,3"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                        <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                      HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
+                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                <StackPanel x:Name="RightTabStrip" Orientation="Horizontal" Spacing="2" />
+                                <Button Click="OnRightNewTabClick" Padding="6,2" Background="Transparent" BorderThickness="0"
+                                        ToolTipService.ToolTip="New Tab (Ctrl+T)">
+                                    <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                </Button>
+                            </StackPanel>
+                        </ScrollViewer>
+                        <Button x:Name="RightPaneModeButton" Grid.Column="1" Click="OnRightTogglePaneModeClick"
+                                Padding="8,2" FontSize="11" Background="Transparent"
+                                ToolTipService.ToolTip="Switch pane mode: Files / Editor (Ctrl+Shift+E)" />
+                        <Button x:Name="RightSinglePaneButton" Grid.Column="2" Click="OnRightToggleSinglePaneClick"
+                                Padding="6,2" Background="Transparent" BorderThickness="0"
+                                ToolTipService.ToolTip="Toggle single / dual pane (Ctrl+\)">
+                            <FontIcon x:Name="RightSinglePaneIcon" Glyph="&#xE740;" FontSize="11" />
+                        </Button>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="2">
+                    <Grid x:Name="RightFilesHost">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Padding="6,4" ColumnSpacing="4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
@@ -462,7 +561,7 @@
                               FontFamily="Consolas" TextSubmitted="OnRightPathSubmitted" SelectionChanged="OnRightPathSelectionChanged" />
                 </Grid>
 
-                <Grid Grid.Row="2">
+                <Grid Grid.Row="1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition x:Name="RightTreeCol" Width="210" MinWidth="100" MaxWidth="600" />
                         <ColumnDefinition Width="7" />
@@ -537,7 +636,7 @@
                 </Grid>
 
                 <!-- Fast Filter Bar -->
-                <Border x:Name="RightQuickFilterBar" Grid.Row="3" Visibility="Collapsed" Padding="8,3"
+                <Border x:Name="RightQuickFilterBar" Grid.Row="2" Visibility="Collapsed" Padding="8,3"
                         Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                         BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
@@ -547,9 +646,22 @@
                     </Grid>
                 </Border>
 
-                <Border Grid.Row="4" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
+                <Border Grid.Row="3" Padding="8,4" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,1,0,0">
                     <TextBlock x:Name="RightStatusText" FontSize="12" Opacity="0.85" />
                 </Border>
+                    </Grid>
+
+                    <!-- Phase 1 Editor Pane Host (ScintillaControl mounts here in Phase 2) -->
+                    <Grid x:Name="RightEditorHost" Visibility="Collapsed">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="360">
+                            <FontIcon Glyph="&#xE943;" FontSize="28" Opacity="0.7" HorizontalAlignment="Center" />
+                            <TextBlock Text="Editor Pane" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <TextBlock Text="Ready for Phase 2 Scintilla/Lexilla integration. Split ratios and pane mode are saved independently for this layout."
+                                       TextWrapping="Wrap" TextAlignment="Center" Opacity="0.75" FontSize="12" />
+                            <Button Content="Switch to Files" Click="OnRightTogglePaneModeClick" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
             </Grid>
         </Grid>
 

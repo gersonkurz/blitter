@@ -33,6 +33,9 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | `multi-window` | Multiple windows | `cross-platform` | Each window owns an independent `Workspace`; all windows share one `AppModel` (settings, job queue, undo journal, notices). Window layouts restore on launch. | ✓ | ✓ |
 | `window-title-version` | Version in window title | `cross-platform` | Title displays `Blitter <VERSION>` from the shared `VERSION` file. | ✓ | ✓ |
 | `splitter-holding` | Independent side splitters | `cross-platform` | Moving a side's tree/list splitter resizes only that side's tree vs. list; it does not push the center divider between left and right sides. | ✓ | ✓ |
+| `pane-tabs` | Per-side tabs | `cross-platform` | Each side (`left`, `right`) maintains an ordered list of tabs with an active tab (`Ctrl+T`/`⌘T` new tab, `Ctrl+W`/`⌘W` close tab, `Ctrl+Tab`/`Ctrl+Shift+Tab` cycle, `Ctrl+1..9` select). Each file tab keeps independent location, history, sort, selection, and quick filter. | Planned | ✓ |
+| `pane-modes` | Pane modes (`Files` / `Editor`) | `cross-platform` | Each side has a `PaneMode` (`Files` or `Editor`) enabling `Files \| Files`, `Files \| Editor`, `Editor \| Files`, and `Editor \| Editor` workflows while keeping focus and keyboard routing cleanly separated. | Planned | WIP |
+| `custom-split-ratios` | Customizable split layout & ratios | `cross-platform` | Supports `Dual`, `SingleLeft`, and `SingleRight` layouts (`Ctrl+\` toggles single/dual pane) and draggable center split ratio persisted independently per `(leftMode, rightMode)` pair, with presets (30/70, 50/50, 70/30) and double-click/shortcut reset. | Planned | ✓ |
 
 ## 2. Navigation & Locations
 

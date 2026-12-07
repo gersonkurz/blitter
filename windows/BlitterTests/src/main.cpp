@@ -373,6 +373,127 @@ on = "folder"
     CHECK(!syncDetails.localBranches.empty());
 }
 
+void testTabsPaneModesAndSplitLayout() {
+    using namespace blitter::model;
+
+    Workspace ws(L"C:\\Users", L"C:\\Windows");
+    CHECK(ws.tabCount(Side::Left) == 1);
+    CHECK(ws.tabCount(Side::Right) == 1);
+    CHECK(ws.activeTabIndex(Side::Left) == 0);
+    CHECK(ws.tabTitle(Side::Left, 0) == L"Users");
+
+    // Cannot close the last remaining tab on a side
+    CHECK(!ws.closeActiveTab(Side::Left));
+    CHECK(ws.tabCount(Side::Left) == 1);
+
+    // Open new tabs on Left, verify independent navigation & titles
+    const auto idx1 = ws.newTab(Side::Left, L"C:\\Projects");
+    CHECK(idx1 == 1);
+    CHECK(ws.tabCount(Side::Left) == 2);
+    CHECK(ws.activeTabIndex(Side::Left) == 1);
+    CHECK(ws.state(Side::Left).location == L"C:\\Projects");
+    CHECK(ws.tabTitle(Side::Left, 1) == L"Projects");
+
+    // Duplicate active tab when path is omitted
+    const auto idx2 = ws.newTab(Side::Left);
+    CHECK(idx2 == 2);
+    CHECK(ws.state(Side::Left).location == L"C:\\Projects");
+    ws.navigate(Side::Left, L"C:\\");
+    CHECK(ws.tabTitle(Side::Left, 2) == L"C:\\");
+
+    // Tab cycling & selection
+    ws.nextTab(Side::Left);
+    CHECK(ws.activeTabIndex(Side::Left) == 0);
+    CHECK(ws.state(Side::Left).location == L"C:\\Users");
+    ws.prevTab(Side::Left);
+    CHECK(ws.activeTabIndex(Side::Left) == 2);
+    CHECK(ws.state(Side::Left).location == L"C:\\");
+
+    // Close middle tab and verify active index shifts properly
+    CHECK(ws.closeTab(Side::Left, 1));
+    CHECK(ws.tabCount(Side::Left) == 2);
+    CHECK(ws.activeTabIndex(Side::Left) == 1);
+    CHECK(ws.state(Side::Left).location == L"C:\\");
+
+    // Close other tabs
+    ws.closeOtherTabs(Side::Left, 0);
+    CHECK(ws.tabCount(Side::Left) == 1);
+    CHECK(ws.activeTabIndex(Side::Left) == 0);
+    CHECK(ws.state(Side::Left).location == L"C:\\Users");
+
+    // Pane modes and per-mode split ratios
+    CHECK(ws.paneMode(Side::Left) == PaneMode::Files);
+    CHECK(ws.paneMode(Side::Right) == PaneMode::Files);
+    CHECK(ws.splitRatio() > 0.49 && ws.splitRatio() < 0.51);
+
+    ws.setSplitRatio(0.62);
+    CHECK(ws.splitRatio() > 0.61 && ws.splitRatio() < 0.63);
+
+    // Switch right pane to Editor -> uses independent Files|Editor ratio (default 0.28)
+    ws.setPaneMode(Side::Right, PaneMode::Editor);
+    CHECK(ws.paneMode(Side::Right) == PaneMode::Editor);
+    CHECK(ws.splitRatio() > 0.27 && ws.splitRatio() < 0.29);
+    ws.setSplitRatio(0.35);
+    CHECK(ws.splitRatio() > 0.34 && ws.splitRatio() < 0.36);
+
+    // Clamping bounds [0.15, 0.85]
+    ws.setSplitRatio(0.01);
+    CHECK(ws.splitRatio() >= 0.149 && ws.splitRatio() <= 0.151);
+    ws.setSplitRatio(0.99);
+    CHECK(ws.splitRatio() >= 0.849 && ws.splitRatio() <= 0.851);
+    ws.resetSplitRatio();
+    CHECK(ws.splitRatio() > 0.27 && ws.splitRatio() < 0.29);
+
+    // Switch back to Files|Files -> remembers 0.62!
+    ws.setPaneMode(Side::Right, PaneMode::Files);
+    CHECK(ws.splitRatio() > 0.61 && ws.splitRatio() < 0.63);
+
+    // Single-pane toggle & active side clamping
+    ws.activate(Side::Right);
+    ws.toggleSinglePane();
+    CHECK(ws.splitLayout() == SplitLayoutMode::SingleRight);
+    CHECK(ws.activeSide() == Side::Right);
+    ws.toggleActiveSide(); // no-op in single-pane mode
+    CHECK(ws.activeSide() == Side::Right);
+    ws.toggleSinglePane();
+    CHECK(ws.splitLayout() == SplitLayoutMode::Dual);
+
+    // Built-in actions registered
+    CHECK(ActionRegistry::find("new-tab") != nullptr);
+    CHECK(ActionRegistry::find("close-tab") != nullptr);
+    CHECK(ActionRegistry::find("toggle-single-pane") != nullptr);
+    CHECK(ActionRegistry::find("toggle-pane-mode") != nullptr);
+
+    // StateStore round-trip persistence for tabs, pane modes, and per-mode split ratios
+    const auto tmpState = std::filesystem::temp_directory_path() / L"blitter_phase1_state_test.ini";
+    blitter::core::AppWindowState outSt;
+    outSt.leftTabs = {L"C:\\Users", L"C:\\Projects"};
+    outSt.rightTabs = {L"C:\\Windows"};
+    outSt.leftActiveTab = 1;
+    outSt.rightActiveTab = 0;
+    outSt.leftPaneMode = L"files";
+    outSt.rightPaneMode = L"editor";
+    outSt.splitLayout = L"dual";
+    outSt.splitRatioFilesFiles = 0.60;
+    outSt.splitRatioFilesEditor = 0.30;
+    outSt.splitRatioEditorFiles = 0.70;
+    outSt.splitRatioEditorEditor = 0.45;
+    CHECK(blitter::core::StateStore::save(outSt, tmpState.wstring()));
+
+    const auto inSt = blitter::core::StateStore::load(tmpState.wstring());
+    CHECK(inSt.leftTabs.size() == 2);
+    CHECK(inSt.leftTabs[1] == L"C:\\Projects");
+    CHECK(inSt.leftActiveTab == 1);
+    CHECK(inSt.rightPaneMode == L"editor");
+    CHECK(inSt.splitLayout == L"dual");
+    CHECK(inSt.splitRatioFilesFiles > 0.59 && inSt.splitRatioFilesFiles < 0.61);
+    CHECK(inSt.splitRatioFilesEditor > 0.29 && inSt.splitRatioFilesEditor < 0.31);
+    CHECK(inSt.splitRatioEditorFiles > 0.69 && inSt.splitRatioEditorFiles < 0.71);
+    CHECK(inSt.splitRatioEditorEditor > 0.44 && inSt.splitRatioEditorEditor < 0.46);
+    std::error_code ec;
+    std::filesystem::remove(tmpState, ec);
+}
+
 } // namespace
 
 int main() {
@@ -383,6 +504,7 @@ int main() {
     testBatchRenameAndCompare();
     testFileOpsJobsUndoAndSearch();
     testGitRepositoryAndAutomationPipe();
+    testTabsPaneModesAndSplitLayout();
 
     if (gFailures == 0) {
         std::cout << "All Blitter Windows C++ unit tests & spec conformance fixtures passed!\n";

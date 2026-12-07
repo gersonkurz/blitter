@@ -29,6 +29,13 @@ const std::vector<ActionDescriptor>& ActionRegistry::builtIn() {
         {"toggle-hidden-files", L"Show Hidden Files", L"Ctrl+H", ActionEffect::View},
         {"toggle-drag-copies", L"Drag and Drop Copies", L"Ctrl+Shift+M", ActionEffect::View},
         {"refresh", L"Refresh", L"Ctrl+R", ActionEffect::View},
+        {"new-tab", L"New Tab", L"Ctrl+T", ActionEffect::View},
+        {"close-tab", L"Close Tab", L"Ctrl+W", ActionEffect::View},
+        {"next-tab", L"Next Tab", L"Ctrl+Tab", ActionEffect::View},
+        {"prev-tab", L"Previous Tab", L"Ctrl+Shift+Tab", ActionEffect::View},
+        {"toggle-single-pane", L"Toggle Single Pane", L"Ctrl+\\", ActionEffect::View},
+        {"reset-split-ratio", L"Reset Split Ratio", L"Ctrl+Shift+0", ActionEffect::View},
+        {"toggle-pane-mode", L"Toggle Pane Mode", L"Ctrl+Shift+E", ActionEffect::View},
     };
     return actions;
 }

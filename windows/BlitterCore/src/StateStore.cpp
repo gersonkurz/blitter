@@ -77,6 +77,17 @@ AppWindowState StateStore::load(const std::wstring& path) {
             else if (key == "col_git_width") st.colGitWidth = std::clamp(std::stod(val), 48.0, 300.0);
             else if (key == "left_recent" && !val.empty()) st.leftRecent.push_back(utf8ToWide(val));
             else if (key == "right_recent" && !val.empty()) st.rightRecent.push_back(utf8ToWide(val));
+            else if (key == "left_tab" && !val.empty()) st.leftTabs.push_back(utf8ToWide(val));
+            else if (key == "right_tab" && !val.empty()) st.rightTabs.push_back(utf8ToWide(val));
+            else if (key == "left_active_tab") st.leftActiveTab = std::max(0, std::stoi(val));
+            else if (key == "right_active_tab") st.rightActiveTab = std::max(0, std::stoi(val));
+            else if (key == "left_pane_mode" && !val.empty()) st.leftPaneMode = utf8ToWide(val);
+            else if (key == "right_pane_mode" && !val.empty()) st.rightPaneMode = utf8ToWide(val);
+            else if (key == "split_layout" && !val.empty()) st.splitLayout = utf8ToWide(val);
+            else if (key == "split_ratio_files_files") st.splitRatioFilesFiles = std::clamp(std::stod(val), 0.15, 0.85);
+            else if (key == "split_ratio_files_editor") st.splitRatioFilesEditor = std::clamp(std::stod(val), 0.15, 0.85);
+            else if (key == "split_ratio_editor_files") st.splitRatioEditorFiles = std::clamp(std::stod(val), 0.15, 0.85);
+            else if (key == "split_ratio_editor_editor") st.splitRatioEditorEditor = std::clamp(std::stod(val), 0.15, 0.85);
         } catch (...) {
         }
     }
@@ -116,6 +127,21 @@ bool StateStore::save(const AppWindowState& state, const std::wstring& path) {
     for (const auto& p : state.rightRecent) {
         out << "right_recent=" << wideToUtf8(p) << "\n";
     }
+    for (const auto& p : state.leftTabs) {
+        out << "left_tab=" << wideToUtf8(p) << "\n";
+    }
+    for (const auto& p : state.rightTabs) {
+        out << "right_tab=" << wideToUtf8(p) << "\n";
+    }
+    out << "left_active_tab=" << state.leftActiveTab << "\n"
+        << "right_active_tab=" << state.rightActiveTab << "\n"
+        << "left_pane_mode=" << wideToUtf8(state.leftPaneMode) << "\n"
+        << "right_pane_mode=" << wideToUtf8(state.rightPaneMode) << "\n"
+        << "split_layout=" << wideToUtf8(state.splitLayout) << "\n"
+        << "split_ratio_files_files=" << state.splitRatioFilesFiles << "\n"
+        << "split_ratio_files_editor=" << state.splitRatioFilesEditor << "\n"
+        << "split_ratio_editor_files=" << state.splitRatioEditorFiles << "\n"
+        << "split_ratio_editor_editor=" << state.splitRatioEditorEditor << "\n";
     return out.good();
 }
 

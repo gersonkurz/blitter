@@ -72,6 +72,26 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnZoomOutClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnZoomResetClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
 
+    // Tabs, pane modes & split layout
+    void OnNewTabClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCloseTabClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnNextTabClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnPrevTabClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnLeftNewTabClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRightNewTabClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnLayoutDualClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnToggleSinglePaneClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnLeftToggleSinglePaneClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRightToggleSinglePaneClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSplitResetClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSplit3070Click(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSplit5050Click(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnSplit7030Click(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnTogglePaneModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnLeftTogglePaneModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRightTogglePaneModeClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnCenterSplitterDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
+
     // Keyboard, character fast-filter, mouse wheel, splitters & inline rename
     void OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
     void OnRootCharacterReceived(Microsoft::UI::Xaml::UIElement const&, Microsoft::UI::Xaml::Input::CharacterReceivedRoutedEventArgs const&);
@@ -192,6 +212,11 @@ private:
     void openGitCloneInPath(const std::wstring& folder);
     void render();
     void renderSide(blitter::model::Side side);
+    void renderTabBar(blitter::model::Side side);
+    void applySplitLayout();
+    void activateTabOnSide(blitter::model::Side side, std::size_t index);
+    void openNewTabOnSide(blitter::model::Side side, std::optional<std::wstring> path = std::nullopt);
+    void closeTabOnSide(blitter::model::Side side, std::size_t index);
     void renderJobsStrip();
     void openSelectedOnSide(blitter::model::Side side);
     std::vector<std::wstring> selectedFullPaths(blitter::model::Side side) const;
@@ -262,6 +287,10 @@ private:
     std::wstring rightRenderedLocation_;
     std::uint64_t leftRenderedVersion_ = 0;
     std::uint64_t rightRenderedVersion_ = 0;
+    std::size_t leftRenderedTabIndex_ = 0;
+    std::size_t rightRenderedTabIndex_ = 0;
+    std::wstring leftTabStripSignature_;
+    std::wstring rightTabStripSignature_;
     bool leftForceRefresh_ = false;
     bool rightForceRefresh_ = false;
     bool updatingSelection_ = false;

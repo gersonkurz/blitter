@@ -344,8 +344,38 @@ MainWindow::MainWindow()
     workspace_.mutableState(blitter::model::Side::Right).recentFolders = saved.rightRecent;
 
     if (saved.showHidden && !workspace_.showsHiddenFiles()) workspace_.toggleHiddenFiles();
-    if (!saved.leftPath.empty() && std::filesystem::exists(saved.leftPath)) workspace_.navigate(blitter::model::Side::Left, saved.leftPath, false);
-    if (!saved.rightPath.empty() && std::filesystem::exists(saved.rightPath)) workspace_.navigate(blitter::model::Side::Right, saved.rightPath, false);
+
+    // Restore tabs (backward-compatible fallback to leftPath / rightPath)
+    auto filterExistingPaths = [](const std::vector<std::wstring>& raw, const std::wstring& fallback) {
+        std::vector<std::wstring> out;
+        for (const auto& p : raw) {
+            if (!p.empty() && std::filesystem::exists(p)) out.push_back(p);
+        }
+        if (out.empty() && !fallback.empty() && std::filesystem::exists(fallback)) {
+            out.push_back(fallback);
+        }
+        return out;
+    };
+    const auto leftTabs = filterExistingPaths(saved.leftTabs, saved.leftPath);
+    const auto rightTabs = filterExistingPaths(saved.rightTabs, saved.rightPath);
+    if (!leftTabs.empty()) {
+        workspace_.restoreTabs(blitter::model::Side::Left, leftTabs, static_cast<std::size_t>(std::max(0, saved.leftActiveTab)));
+    }
+    if (!rightTabs.empty()) {
+        workspace_.restoreTabs(blitter::model::Side::Right, rightTabs, static_cast<std::size_t>(std::max(0, saved.rightActiveTab)));
+    }
+
+    // Restore pane modes, per-mode split ratios, and split layout
+    workspace_.setSplitRatioFor(blitter::model::PaneMode::Files, blitter::model::PaneMode::Files, saved.splitRatioFilesFiles);
+    workspace_.setSplitRatioFor(blitter::model::PaneMode::Files, blitter::model::PaneMode::Editor, saved.splitRatioFilesEditor);
+    workspace_.setSplitRatioFor(blitter::model::PaneMode::Editor, blitter::model::PaneMode::Files, saved.splitRatioEditorFiles);
+    workspace_.setSplitRatioFor(blitter::model::PaneMode::Editor, blitter::model::PaneMode::Editor, saved.splitRatioEditorEditor);
+    if (saved.leftPaneMode == L"editor") workspace_.setPaneMode(blitter::model::Side::Left, blitter::model::PaneMode::Editor);
+    if (saved.rightPaneMode == L"editor") workspace_.setPaneMode(blitter::model::Side::Right, blitter::model::PaneMode::Editor);
+    if (saved.splitLayout == L"single_left") workspace_.setSplitLayout(blitter::model::SplitLayoutMode::SingleLeft);
+    else if (saved.splitLayout == L"single_right") workspace_.setSplitLayout(blitter::model::SplitLayoutMode::SingleRight);
+    else workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+
     if (saved.activeSide == L"right") workspace_.activate(blitter::model::Side::Right);
 
     if (auto appWindow = AppWindow()) {
@@ -476,6 +506,25 @@ void MainWindow::saveWindowState() {
     st.colGitWidth = colGitWidth_;
     st.leftRecent = workspace_.state(blitter::model::Side::Left).recentFolders;
     st.rightRecent = workspace_.state(blitter::model::Side::Right).recentFolders;
+    for (std::size_t i = 0; i < workspace_.tabCount(blitter::model::Side::Left); ++i) {
+        st.leftTabs.push_back(workspace_.tabState(blitter::model::Side::Left, i).location);
+    }
+    for (std::size_t i = 0; i < workspace_.tabCount(blitter::model::Side::Right); ++i) {
+        st.rightTabs.push_back(workspace_.tabState(blitter::model::Side::Right, i).location);
+    }
+    st.leftActiveTab = static_cast<int>(workspace_.activeTabIndex(blitter::model::Side::Left));
+    st.rightActiveTab = static_cast<int>(workspace_.activeTabIndex(blitter::model::Side::Right));
+    st.leftPaneMode = (workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor) ? L"editor" : L"files";
+    st.rightPaneMode = (workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor) ? L"editor" : L"files";
+    switch (workspace_.splitLayout()) {
+        case blitter::model::SplitLayoutMode::SingleLeft: st.splitLayout = L"single_left"; break;
+        case blitter::model::SplitLayoutMode::SingleRight: st.splitLayout = L"single_right"; break;
+        default: st.splitLayout = L"dual"; break;
+    }
+    st.splitRatioFilesFiles = workspace_.splitRatioFor(blitter::model::PaneMode::Files, blitter::model::PaneMode::Files);
+    st.splitRatioFilesEditor = workspace_.splitRatioFor(blitter::model::PaneMode::Files, blitter::model::PaneMode::Editor);
+    st.splitRatioEditorFiles = workspace_.splitRatioFor(blitter::model::PaneMode::Editor, blitter::model::PaneMode::Files);
+    st.splitRatioEditorEditor = workspace_.splitRatioFor(blitter::model::PaneMode::Editor, blitter::model::PaneMode::Editor);
     blitter::core::StateStore::save(st);
 }
 
@@ -1060,9 +1109,304 @@ void MainWindow::render() {
     LeftActiveBar().Background(leftActive && accent ? accent : transparent);
     RightActiveBar().Background(!leftActive && accent ? accent : transparent);
 
+    applySplitLayout();
+    renderTabBar(blitter::model::Side::Left);
+    renderTabBar(blitter::model::Side::Right);
+
+    const bool leftEditor = (workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor);
+    const bool rightEditor = (workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor);
+    LeftFilesHost().Visibility(leftEditor ? Visibility::Collapsed : Visibility::Visible);
+    LeftEditorHost().Visibility(leftEditor ? Visibility::Visible : Visibility::Collapsed);
+    RightFilesHost().Visibility(rightEditor ? Visibility::Collapsed : Visibility::Visible);
+    RightEditorHost().Visibility(rightEditor ? Visibility::Visible : Visibility::Collapsed);
+
     renderSide(blitter::model::Side::Left);
     renderSide(blitter::model::Side::Right);
     renderJobsStrip();
+}
+
+void MainWindow::applySplitLayout() {
+    const auto layout = workspace_.splitLayout();
+    if (layout == blitter::model::SplitLayoutMode::Dual) {
+        const double ratio = workspace_.splitRatio();
+        LeftPaneGrid().Visibility(Visibility::Visible);
+        RightPaneGrid().Visibility(Visibility::Visible);
+        CenterSideSplitter().Visibility(Visibility::Visible);
+        CenterSplitterCol().Width(GridLength{6.0, GridUnitType::Pixel});
+        LeftSideCol().MinWidth(200.0);
+        RightSideCol().MinWidth(200.0);
+        LeftSideCol().Width(GridLength{ratio, GridUnitType::Star});
+        RightSideCol().Width(GridLength{1.0 - ratio, GridUnitType::Star});
+    } else if (layout == blitter::model::SplitLayoutMode::SingleLeft) {
+        LeftPaneGrid().Visibility(Visibility::Visible);
+        RightPaneGrid().Visibility(Visibility::Collapsed);
+        CenterSideSplitter().Visibility(Visibility::Collapsed);
+        CenterSplitterCol().Width(GridLength{0.0, GridUnitType::Pixel});
+        LeftSideCol().MinWidth(200.0);
+        RightSideCol().MinWidth(0.0);
+        LeftSideCol().Width(GridLength{1.0, GridUnitType::Star});
+        RightSideCol().Width(GridLength{0.0, GridUnitType::Pixel});
+    } else {
+        LeftPaneGrid().Visibility(Visibility::Collapsed);
+        RightPaneGrid().Visibility(Visibility::Visible);
+        CenterSideSplitter().Visibility(Visibility::Collapsed);
+        CenterSplitterCol().Width(GridLength{0.0, GridUnitType::Pixel});
+        LeftSideCol().MinWidth(0.0);
+        RightSideCol().MinWidth(200.0);
+        LeftSideCol().Width(GridLength{0.0, GridUnitType::Pixel});
+        RightSideCol().Width(GridLength{1.0, GridUnitType::Star});
+    }
+}
+
+void MainWindow::renderTabBar(blitter::model::Side side) {
+    const bool isLeft = (side == blitter::model::Side::Left);
+    auto strip = isLeft ? LeftTabStrip() : RightTabStrip();
+    auto modeBtn = isLeft ? LeftPaneModeButton() : RightPaneModeButton();
+    auto singleIcon = isLeft ? LeftSinglePaneIcon() : RightSinglePaneIcon();
+    auto& prevSig = isLeft ? leftTabStripSignature_ : rightTabStripSignature_;
+
+    const auto mode = workspace_.paneMode(side);
+    const auto layout = workspace_.splitLayout();
+    const std::size_t count = workspace_.tabCount(side);
+    const std::size_t activeIdx = workspace_.activeTabIndex(side);
+
+    modeBtn.Content(box_value(mode == blitter::model::PaneMode::Editor ? L"Editor" : L"Files"));
+    singleIcon.Glyph(layout == blitter::model::SplitLayoutMode::Dual ? L"\uE740" : L"\uE73F");
+
+    std::wostringstream sig;
+    sig << static_cast<int>(mode) << L"|" << static_cast<int>(layout) << L"|"
+        << (workspace_.activeSide() == side ? 1 : 0) << L"|" << activeIdx << L"|" << count;
+    for (std::size_t i = 0; i < count; ++i) {
+        sig << L"|" << workspace_.tabTitle(side, i);
+    }
+    const std::wstring nextSig = sig.str();
+    if (nextSig == prevSig) {
+        return;
+    }
+    prevSig = nextSig;
+
+    strip.Children().Clear();
+
+    auto accentBrush = Application::Current().Resources().Lookup(box_value(L"AccentFillColorDefaultBrush")).try_as<Brush>();
+    auto activeBg = Application::Current().Resources().Lookup(box_value(L"SubtleFillColorSecondaryBrush")).try_as<Brush>();
+    auto transparent = SolidColorBrush(Windows::UI::Colors::Transparent());
+
+    for (std::size_t i = 0; i < count; ++i) {
+        const bool isTabActive = (i == activeIdx);
+        const std::wstring title = workspace_.tabTitle(side, i);
+        const std::wstring fullPath = workspace_.tabState(side, i).location;
+
+        Border tabBorder;
+        tabBorder.CornerRadius({4, 4, 0, 0});
+        tabBorder.Padding({8, 3, count > 1 ? 4.0 : 8.0, 3});
+        tabBorder.Background(isTabActive && activeBg ? activeBg : transparent);
+        tabBorder.BorderThickness({0, 0, 0, isTabActive ? 2.0 : 0.0});
+        tabBorder.BorderBrush(isTabActive && accentBrush ? accentBrush : transparent);
+        ToolTipService::SetToolTip(tabBorder, box_value(hstring(fullPath)));
+
+        StackPanel row;
+        row.Orientation(Orientation::Horizontal);
+        row.Spacing(6);
+        row.VerticalAlignment(VerticalAlignment::Center);
+
+        FontIcon icon;
+        icon.Glyph(L"\uE8B7");
+        icon.FontSize(11);
+        icon.Opacity(isTabActive ? 0.95 : 0.65);
+        row.Children().Append(icon);
+
+        TextBlock label;
+        label.Text(hstring(title));
+        label.FontSize(12);
+        label.MaxWidth(150);
+        label.TextTrimming(TextTrimming::CharacterEllipsis);
+        label.Opacity(isTabActive ? 1.0 : 0.72);
+        row.Children().Append(label);
+
+        if (count > 1) {
+            Button closeBtn;
+            closeBtn.Padding({3, 1, 3, 1});
+            closeBtn.Background(transparent);
+            closeBtn.BorderThickness({0, 0, 0, 0});
+            FontIcon xIcon;
+            xIcon.Glyph(L"\uE711");
+            xIcon.FontSize(9);
+            closeBtn.Content(xIcon);
+            ToolTipService::SetToolTip(closeBtn, box_value(L"Close Tab (Ctrl+W)"));
+            closeBtn.Click([this, side, i](auto&&, auto&&) {
+                closeTabOnSide(side, i);
+            });
+            row.Children().Append(closeBtn);
+        }
+
+        tabBorder.Child(row);
+        tabBorder.PointerPressed([this, side, i](auto&&, PointerRoutedEventArgs const& e) {
+            const auto props = e.GetCurrentPoint(nullptr).Properties();
+            if (props.IsMiddleButtonPressed()) {
+                closeTabOnSide(side, i);
+                e.Handled(true);
+                return;
+            }
+            if (props.IsLeftButtonPressed()) {
+                activateTabOnSide(side, i);
+                e.Handled(true);
+            }
+        });
+
+        tabBorder.ContextRequested([this, side, i](UIElement const& sender, ContextRequestedEventArgs const& args) {
+            MenuFlyout menu;
+            MenuFlyoutItem newItem;
+            newItem.Text(L"New Tab");
+            newItem.Click([this, side](auto&&, auto&&) { openNewTabOnSide(side); });
+            menu.Items().Append(newItem);
+
+            MenuFlyoutItem dupItem;
+            dupItem.Text(L"Duplicate Tab");
+            dupItem.Click([this, side, i](auto&&, auto&&) {
+                openNewTabOnSide(side, workspace_.tabState(side, i).location);
+            });
+            menu.Items().Append(dupItem);
+
+            if (workspace_.tabCount(side) > 1) {
+                menu.Items().Append(MenuFlyoutSeparator{});
+                MenuFlyoutItem closeItem;
+                closeItem.Text(L"Close Tab");
+                closeItem.Click([this, side, i](auto&&, auto&&) { closeTabOnSide(side, i); });
+                menu.Items().Append(closeItem);
+
+                MenuFlyoutItem closeOthers;
+                closeOthers.Text(L"Close Other Tabs");
+                closeOthers.Click([this, side, i](auto&&, auto&&) {
+                    workspace_.activate(side);
+                    workspace_.closeOtherTabs(side, i);
+                    loadSideAsync(side, workspace_.state(side).location);
+                    saveWindowState();
+                });
+                menu.Items().Append(closeOthers);
+            }
+
+            Windows::Foundation::Point pt{};
+            if (args.TryGetPosition(sender, pt)) {
+                menu.ShowAt(sender, pt);
+            } else {
+                menu.ShowAt(sender.as<FrameworkElement>());
+            }
+            args.Handled(true);
+        });
+
+        strip.Children().Append(tabBorder);
+    }
+}
+
+void MainWindow::activateTabOnSide(blitter::model::Side side, std::size_t index) {
+    workspace_.activate(side);
+    workspace_.selectTab(side, index);
+    if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
+        loadSideAsync(side, workspace_.state(side).location);
+    }
+    saveWindowState();
+}
+
+void MainWindow::openNewTabOnSide(blitter::model::Side side, std::optional<std::wstring> path) {
+    workspace_.activate(side);
+    workspace_.newTab(side, std::move(path));
+    loadSideAsync(side, workspace_.state(side).location);
+    saveWindowState();
+}
+
+void MainWindow::closeTabOnSide(blitter::model::Side side, std::size_t index) {
+    workspace_.activate(side);
+    if (workspace_.closeTab(side, index)) {
+        if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
+            loadSideAsync(side, workspace_.state(side).location);
+        }
+        saveWindowState();
+    }
+}
+
+void MainWindow::OnNewTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    openNewTabOnSide(workspace_.activeSide());
+}
+void MainWindow::OnCloseTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    closeTabOnSide(side, workspace_.activeTabIndex(side));
+}
+void MainWindow::OnNextTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    workspace_.nextTab(side);
+    if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
+        loadSideAsync(side, workspace_.state(side).location);
+    }
+    saveWindowState();
+}
+void MainWindow::OnPrevTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    workspace_.prevTab(side);
+    if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
+        loadSideAsync(side, workspace_.state(side).location);
+    }
+    saveWindowState();
+}
+void MainWindow::OnLeftNewTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    openNewTabOnSide(blitter::model::Side::Left);
+}
+void MainWindow::OnRightNewTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    openNewTabOnSide(blitter::model::Side::Right);
+}
+void MainWindow::OnLayoutDualClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    saveWindowState();
+}
+void MainWindow::OnToggleSinglePaneClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.toggleSinglePane();
+    saveWindowState();
+}
+void MainWindow::OnLeftToggleSinglePaneClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Left);
+    workspace_.toggleSinglePane();
+    saveWindowState();
+}
+void MainWindow::OnRightToggleSinglePaneClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Right);
+    workspace_.toggleSinglePane();
+    saveWindowState();
+}
+void MainWindow::OnSplitResetClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.resetSplitRatio();
+    saveWindowState();
+}
+void MainWindow::OnSplit3070Click(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    workspace_.setSplitRatio(0.30);
+    saveWindowState();
+}
+void MainWindow::OnSplit5050Click(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    workspace_.setSplitRatio(0.50);
+    saveWindowState();
+}
+void MainWindow::OnSplit7030Click(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    workspace_.setSplitRatio(0.70);
+    saveWindowState();
+}
+void MainWindow::OnTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.togglePaneMode(workspace_.activeSide());
+    saveWindowState();
+}
+void MainWindow::OnLeftTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Left);
+    workspace_.togglePaneMode(blitter::model::Side::Left);
+    saveWindowState();
+}
+void MainWindow::OnRightTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Right);
+    workspace_.togglePaneMode(blitter::model::Side::Right);
+    saveWindowState();
+}
+void MainWindow::OnCenterSplitterDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {
+    workspace_.resetSplitRatio();
+    saveWindowState();
 }
 
 void MainWindow::renderSide(blitter::model::Side side) {
@@ -1080,8 +1424,14 @@ void MainWindow::renderSide(blitter::model::Side side) {
     auto qfText = isLeft ? LeftQuickFilterText() : RightQuickFilterText();
     auto& renderedVersion = isLeft ? leftRenderedVersion_ : rightRenderedVersion_;
     auto& renderedLocation = isLeft ? leftRenderedLocation_ : rightRenderedLocation_;
+    auto& renderedTabIndex = isLeft ? leftRenderedTabIndex_ : rightRenderedTabIndex_;
     auto& forceRefresh = isLeft ? leftForceRefresh_ : rightForceRefresh_;
     auto items = isLeft ? leftItems_ : rightItems_;
+
+    if (renderedTabIndex != workspace_.activeTabIndex(side)) {
+        renderedTabIndex = workspace_.activeTabIndex(side);
+        forceRefresh = true;
+    }
 
     updateSortHeaders(side);
 
@@ -1505,11 +1855,10 @@ void MainWindow::OnCenterSplitterMoved(Windows::Foundation::IInspectable const&,
     if (!draggingCenter_) return;
     SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
     const double totalW = SidesGrid().ActualWidth() - 6.0;
-    if (totalW <= 480.0) return;
+    if (totalW <= 400.0) return;
     const double curX = e.GetCurrentPoint(RootGrid()).Position().X;
-    const double leftW = std::clamp(dragStartWidth_ + (curX - dragStartX_), 240.0, totalW - 240.0);
-    LeftSideCol().Width(GridLength{leftW, GridUnitType::Star});
-    RightSideCol().Width(GridLength{totalW - leftW, GridUnitType::Star});
+    const double leftW = std::clamp(dragStartWidth_ + (curX - dragStartX_), 200.0, totalW - 200.0);
+    workspace_.setSplitRatio(leftW / totalW);
     e.Handled(true);
 }
 
@@ -1518,6 +1867,7 @@ void MainWindow::OnCenterSplitterReleased(Windows::Foundation::IInspectable cons
     draggingCenter_ = false;
     if (auto border = sender.try_as<Border>()) border.ReleasePointerCapture(e.Pointer());
     SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    saveWindowState();
     e.Handled(true);
 }
 
@@ -5083,14 +5433,27 @@ std::string MainWindow::handleAutomationRequest(const std::string& requestLine) 
             const std::string active = (workspace_.activeSide() == blitter::model::Side::Left) ? "left" : "right";
             const auto& l = workspace_.state(blitter::model::Side::Left);
             const auto& r = workspace_.state(blitter::model::Side::Right);
+            const char* layoutStr = "dual";
+            if (workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleLeft) layoutStr = "single_left";
+            else if (workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleRight) layoutStr = "single_right";
+            const char* lMode = (workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor) ? "editor" : "files";
+            const char* rMode = (workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor) ? "editor" : "files";
             std::ostringstream ss;
             ss << R"({"jsonrpc":"2.0","id":1,"result":{"activeSide":")" << active
                << R"(","showsHiddenFiles":)" << (workspace_.showsHiddenFiles() ? "true" : "false")
+               << R"(,"splitLayout":")" << layoutStr
+               << R"(","splitRatio":)" << workspace_.splitRatio()
                << R"(,"sides":{"left":{"location":")" << jsonEscape(wideToUtf8(l.location))
-               << R"(","items":)" << l.visibleEntries.size()
+               << R"(","paneMode":")" << lMode
+               << R"(","tabs":)" << workspace_.tabCount(blitter::model::Side::Left)
+               << R"(,"activeTab":)" << workspace_.activeTabIndex(blitter::model::Side::Left)
+               << R"(,"items":)" << l.visibleEntries.size()
                << R"(,"selected":)" << l.selection.size()
                << R"(},"right":{"location":")" << jsonEscape(wideToUtf8(r.location))
-               << R"(","items":)" << r.visibleEntries.size()
+               << R"(","paneMode":")" << rMode
+               << R"(","tabs":)" << workspace_.tabCount(blitter::model::Side::Right)
+               << R"(,"activeTab":)" << workspace_.activeTabIndex(blitter::model::Side::Right)
+               << R"(,"items":)" << r.visibleEntries.size()
                << R"(,"selected":)" << r.selection.size() << R"(}}}})";
             resultJson = ss.str();
             SetEvent(done);
@@ -5279,7 +5642,26 @@ void MainWindow::OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, 
         }
     }
 
-    if (e.Key() == Windows::System::VirtualKey::Tab && !ctrl && !alt && !inTextInput) {
+    if (ctrl && e.Key() == Windows::System::VirtualKey::Tab && !alt) {
+        if (shift) OnPrevTabClick(nullptr, nullptr); else OnNextTabClick(nullptr, nullptr);
+        e.Handled(true);
+    } else if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::T) {
+        OnNewTabClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::W) {
+        OnCloseTabClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && !alt && !shift && e.Key() == static_cast<Windows::System::VirtualKey>(220)) {
+        OnToggleSinglePaneClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && shift && !alt && e.Key() == Windows::System::VirtualKey::E) {
+        OnTogglePaneModeClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && shift && !alt && (e.Key() == Windows::System::VirtualKey::Number0 || e.Key() == Windows::System::VirtualKey::NumberPad0)) {
+        OnSplitResetClick(nullptr, nullptr); e.Handled(true);
+    } else if (ctrl && !alt && !shift && e.Key() >= Windows::System::VirtualKey::Number1 && e.Key() <= Windows::System::VirtualKey::Number9) {
+        const std::size_t idx = static_cast<std::size_t>(e.Key()) - static_cast<std::size_t>(Windows::System::VirtualKey::Number1);
+        if (idx < workspace_.tabCount(side)) {
+            activateTabOnSide(side, idx);
+            e.Handled(true);
+        }
+    } else if (e.Key() == Windows::System::VirtualKey::Tab && !ctrl && !alt && !inTextInput && workspace_.paneMode(side) == blitter::model::PaneMode::Files) {
         workspace_.toggleActiveSide(); e.Handled(true);
     } else if (e.Key() == Windows::System::VirtualKey::Enter && !ctrl && !alt && !inTextInput) {
         openSelectedOnSide(side); e.Handled(true);

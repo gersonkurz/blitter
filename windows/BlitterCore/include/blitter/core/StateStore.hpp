@@ -28,6 +28,17 @@ struct AppWindowState {
     double colGitWidth = 84.0;
     std::vector<std::wstring> leftRecent;
     std::vector<std::wstring> rightRecent;
+    std::vector<std::wstring> leftTabs;
+    std::vector<std::wstring> rightTabs;
+    int leftActiveTab = 0;
+    int rightActiveTab = 0;
+    std::wstring leftPaneMode = L"files";
+    std::wstring rightPaneMode = L"files";
+    std::wstring splitLayout = L"dual";
+    double splitRatioFilesFiles = 0.50;
+    double splitRatioFilesEditor = 0.28;
+    double splitRatioEditorFiles = 0.72;
+    double splitRatioEditorEditor = 0.50;
 };
 
 struct StateStore {
