@@ -235,6 +235,7 @@ private:
     void showEditorFindWindow(bool isReplace);
     void closeEditorToolWindows() noexcept;
     void toggleOutputPane();
+    void runSelfTest();
     void renderJobsStrip();
     void openSelectedOnSide(blitter::model::Side side);
     std::vector<std::wstring> selectedFullPaths(blitter::model::Side side) const;

@@ -437,6 +437,11 @@ MainWindow::MainWindow()
     startAutomationServer();
     updateWindowTitle();
     render();
+    if (App::selfTestMode()) {
+        DispatcherQueue().TryEnqueue([weakSelf]() {
+            if (auto strong = weakSelf.get()) strong->runSelfTest();
+        });
+    }
 }
 
 MainWindow::~MainWindow() {
@@ -499,6 +504,7 @@ void MainWindow::selectThemeScheme(const std::wstring& schemeId) {
 }
 
 void MainWindow::saveWindowState() {
+    if (App::selfTestMode()) return;
     blitter::core::AppWindowState st;
     if (auto appWindow = AppWindow()) {
         if (auto presenter = appWindow.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>()) {
@@ -1712,6 +1718,95 @@ void MainWindow::toggleOutputPane() {
         RightDockOutputHost().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
         RightDockOutputCol().Width(show ? GridLength{420.0, GridUnitType::Pixel} : GridLength{0.0, GridUnitType::Pixel});
     }
+}
+
+void MainWindow::runSelfTest() {
+    int failures = 0;
+    std::ostringstream log;
+    auto check = [&](bool cond, const char* name) {
+        if (cond) {
+            log << "PASS: " << name << "\n";
+        } else {
+            ++failures;
+            log << "FAIL: " << name << "\n";
+        }
+    };
+
+    // 1. Switch Right pane to Editor mode and verify split layout & visibility
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    workspace_.setPaneMode(blitter::model::Side::Left, blitter::model::PaneMode::Files);
+    workspace_.setPaneMode(blitter::model::Side::Right, blitter::model::PaneMode::Editor);
+    workspace_.activate(blitter::model::Side::Right);
+    check(RightEditorHost().Visibility() == Visibility::Visible, "right_editor_host_visible");
+    check(RightFilesHost().Visibility() == Visibility::Collapsed, "right_files_host_collapsed");
+    check(rightEditor_ && rightEditor_->activeTab() && rightEditor_->activeTab()->editor, "right_scintilla_created");
+
+    if (rightEditor_ && rightEditor_->activeTab() && rightEditor_->activeTab()->editor) {
+        auto tab = rightEditor_->activeTab();
+        auto& sci = tab->editor->Call();
+        const std::string sample =
+            "// Header line 0\n"
+            "int alpha = 1;\n"
+            "int beta_match = 2;\n"
+            "int gamma = 3;\n"
+            "int delta_match = 4;\n";
+        sci.SetText(sample.c_str());
+        T27::AttachLexer(sci, "cpp");
+        check(sci.LineCount() >= 5, "scintilla_text_loaded");
+        check(sci.Length() == static_cast<Scintilla::Position>(sample.size()), "scintilla_length_matches");
+
+        // 2. Find (regex + case)
+        blitter::editor::EditorFindState fs;
+        fs.findText = "[a-z]+_match";
+        fs.useRegex = true;
+        fs.matchCase = true;
+        std::wstring st;
+        check(rightEditor_->findMatch(fs, true, &st), "find_regex_match");
+
+        // 3. Mark All
+        check(rightEditor_->markAllMatches(fs, &st) == 2, "mark_all_two_matches");
+
+        // 4. Filter Lines & Clear Line Filter
+        check(rightEditor_->filterMatchingLines(fs, &st) == 2, "filter_lines_count");
+        check(tab->isFiltered && tab->filteredVisibleLines == 2, "filter_lines_state");
+        rightEditor_->clearLineFilter(&st);
+        check(!tab->isFiltered, "clear_line_filter_state");
+
+        // 5. Replace All
+        fs.findText = "_match";
+        fs.replaceText = "_hit";
+        fs.useRegex = false;
+        check(rightEditor_->replaceAll(fs, &st) == 2, "replace_all_two_occurrences");
+
+        // 6. UnSlash helper
+        check(blitter::editor::UnSlash("a\\nb\\tc") == "a\nb\tc", "unslash_transform");
+
+        // 7. Zoom & Word Wrap
+        rightEditor_->adjustZoom(2);
+        check(sci.Zoom() == 2, "editor_zoom_in");
+        rightEditor_->resetZoom();
+        check(sci.Zoom() == 0, "editor_zoom_reset");
+        rightEditor_->toggleWordWrap();
+        check(sci.WrapMode() == Scintilla::Wrap::Word, "editor_word_wrap_on");
+        rightEditor_->toggleWordWrap();
+
+        // 8. Editor tabs & single-pane toggle
+        const std::size_t beforeTabs = rightEditor_->tabCount();
+        rightEditor_->newDocument();
+        check(rightEditor_->tabCount() == beforeTabs + 1, "editor_new_tab");
+        workspace_.toggleSinglePane();
+        check(workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleRight, "single_pane_toggle");
+        workspace_.toggleSinglePane();
+        check(workspace_.splitLayout() == blitter::model::SplitLayoutMode::Dual, "dual_pane_restore");
+    }
+
+    const auto logPath = std::filesystem::temp_directory_path() / L"blitter-selftest.log";
+    std::ofstream out(logPath, std::ios::trunc);
+    out << log.str() << (failures == 0 ? "BLITTER SELFTEST PASS\n" : "BLITTER SELFTEST FAIL\n");
+    out.close();
+
+    App::selfTestExitCode() = (failures == 0 ? 0 : 1);
+    Close();
 }
 
 void MainWindow::OnToggleOutputClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {

@@ -15,6 +15,16 @@ std::vector<Window>& App::openWindows() {
     return windows;
 }
 
+bool& App::selfTestMode() noexcept {
+    static bool flag = false;
+    return flag;
+}
+
+int& App::selfTestExitCode() noexcept {
+    static int code = 1;
+    return code;
+}
+
 App::App() {
     InitializeComponent();
 }
@@ -39,6 +49,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
     // Handle Windows Taskbar Jump List clicks: "--focus-window <key>" forwards over the Named Pipe
     if (lpCmdLine && lpCmdLine[0] != L'\0') {
         std::wstring cmd(lpCmdLine);
+        if (cmd.find(L"--selftest") != std::wstring::npos) {
+            ::winrt::BlitterApp::implementation::App::selfTestMode() = true;
+        }
         const std::wstring flag = L"--focus-window ";
         if (const auto pos = cmd.find(flag); pos != std::wstring::npos) {
             std::wstring key = cmd.substr(pos + flag.size());
@@ -71,5 +84,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR lpCmdLine, int) {
         [](auto&&) {
             ::winrt::make<::winrt::BlitterApp::implementation::App>();
         });
-    return 0;
+    return ::winrt::BlitterApp::implementation::App::selfTestMode()
+        ? ::winrt::BlitterApp::implementation::App::selfTestExitCode()
+        : 0;
 }

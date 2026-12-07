@@ -10,6 +10,8 @@ struct App : AppT<App> {
     App();
     void OnLaunched(Microsoft::UI::Xaml::LaunchActivatedEventArgs const&);
     static void OpenNewWindow();
+    static bool& selfTestMode() noexcept;
+    static int& selfTestExitCode() noexcept;
 
 private:
     static std::vector<Microsoft::UI::Xaml::Window>& openWindows();
