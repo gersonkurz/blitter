@@ -159,11 +159,16 @@ void JobQueue::workerLoop() {
     }
 }
 
+void JobQueue::setOnChange(std::function<void()> callback) {
+    std::lock_guard lock(mutex_);
+    onChange_ = std::move(callback);
+}
+
 void JobQueue::notify() {
     std::function<void()> cb;
     {
         std::lock_guard lock(mutex_);
-        cb = onChange;
+        cb = onChange_;
     }
     if (cb) {
         cb();

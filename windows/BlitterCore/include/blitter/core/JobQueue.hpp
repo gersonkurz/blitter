@@ -52,7 +52,7 @@ public:
     std::vector<JobSnapshot> snapshots() const;
     bool hasActiveJobs() const;
 
-    std::function<void()> onChange;
+    void setOnChange(std::function<void()> callback);
 
 private:
     struct Entry {
@@ -71,6 +71,7 @@ private:
     std::uint64_t nextId_ = 1;
     std::vector<std::shared_ptr<Entry>> jobs_;
     std::deque<std::shared_ptr<Entry>> pending_;
+    std::function<void()> onChange_;
     std::thread worker_;
 };
 

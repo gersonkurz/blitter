@@ -105,6 +105,8 @@ void FolderWatcher::watch(const std::wstring& folderPath, std::function<void(con
             const DWORD wait = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
             if (wait == WAIT_OBJECT_0) {
                 CancelIoEx(dir, &ov);
+                DWORD transferred = 0;
+                GetOverlappedResult(dir, &ov, &transferred, TRUE);
                 break;
             }
             if (wait == WAIT_OBJECT_0 + 1) {
@@ -119,6 +121,9 @@ void FolderWatcher::watch(const std::wstring& folderPath, std::function<void(con
                     }
                 }
             } else {
+                CancelIoEx(dir, &ov);
+                DWORD transferred = 0;
+                GetOverlappedResult(dir, &ov, &transferred, TRUE);
                 break;
             }
         }

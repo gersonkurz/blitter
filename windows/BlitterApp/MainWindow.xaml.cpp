@@ -398,9 +398,9 @@ MainWindow::MainWindow()
 
     auto dispatcher = DispatcherQueue();
     auto weakSelf = get_weak();
-    jobQueue_.onChange = [weakSelf, dispatcher]() {
+    jobQueue_.setOnChange([weakSelf, dispatcher]() {
         dispatcher.TryEnqueue([weakSelf]() { if (auto strong = weakSelf.get()) strong->renderJobsStrip(); });
-    };
+    });
 
     leftItems_ = single_threaded_observable_vector<Windows::Foundation::IInspectable>();
     rightItems_ = single_threaded_observable_vector<Windows::Foundation::IInspectable>();

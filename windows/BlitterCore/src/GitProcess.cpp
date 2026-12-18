@@ -2,7 +2,10 @@
 
 #include <Windows.h>
 
+#include <cwchar>
+#include <string_view>
 #include <thread>
+#include <vector>
 
 namespace blitter::core {
 
@@ -41,6 +44,35 @@ void drainPipe(HANDLE pipe, std::string& target) {
     while (ReadFile(pipe, buf, sizeof(buf), &read, nullptr) && read > 0) {
         target.append(buf, read);
     }
+}
+
+/// Builds a child Unicode environment block with GIT_TERMINAL_PROMPT=0 without
+/// mutating the process-wide environment from background threads.
+std::vector<wchar_t> buildGitEnvironmentBlock() {
+    std::vector<wchar_t> block;
+    LPWCH env = GetEnvironmentStringsW();
+    if (env != nullptr) {
+        const wchar_t* p = env;
+        while (*p != L'\0') {
+            const std::wstring_view entry(p);
+            const std::size_t eq = entry.find(L'=');
+            bool isGitTerminalPrompt = false;
+            if (eq != std::wstring_view::npos && eq == 19) {
+                isGitTerminalPrompt = (_wcsnicmp(entry.data(), L"GIT_TERMINAL_PROMPT", 19) == 0);
+            }
+            if (!isGitTerminalPrompt) {
+                block.insert(block.end(), entry.begin(), entry.end());
+                block.push_back(L'\0');
+            }
+            p += entry.size() + 1;
+        }
+        FreeEnvironmentStringsW(env);
+    }
+    constexpr std::wstring_view kPrompt = L"GIT_TERMINAL_PROMPT=0";
+    block.insert(block.end(), kPrompt.begin(), kPrompt.end());
+    block.push_back(L'\0');
+    block.push_back(L'\0');
+    return block;
 }
 
 } // namespace
@@ -103,8 +135,8 @@ GitCommandResult GitProcess::run(
         cmdLine.append(quoteArg(arg));
     }
 
-    // Ensure git never hangs waiting for terminal credentials.
-    SetEnvironmentVariableW(L"GIT_TERMINAL_PROMPT", L"0");
+    // Ensure git never hangs waiting for terminal credentials, without mutating process env.
+    auto envBlock = buildGitEnvironmentBlock();
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -121,8 +153,8 @@ GitCommandResult GitProcess::run(
         nullptr,
         nullptr,
         TRUE,
-        CREATE_NO_WINDOW,
-        nullptr,
+        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+        envBlock.data(),
         workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
         &si,
         &pi);
@@ -145,6 +177,7 @@ GitCommandResult GitProcess::run(
     while (WaitForSingleObject(pi.hProcess, 50) == WAIT_TIMEOUT) {
         if (cancel && cancel->isCancelled()) {
             TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 5000);
             result.cancelled = true;
             break;
         }
@@ -153,6 +186,11 @@ GitCommandResult GitProcess::run(
     DWORD exitCode = 0;
     GetExitCodeProcess(pi.hProcess, &exitCode);
     result.exitCode = static_cast<int>(exitCode);
+
+    if (result.cancelled) {
+        CancelSynchronousIo(static_cast<HANDLE>(outThread.native_handle()));
+        CancelSynchronousIo(static_cast<HANDLE>(errThread.native_handle()));
+    }
 
     outThread.join();
     errThread.join();

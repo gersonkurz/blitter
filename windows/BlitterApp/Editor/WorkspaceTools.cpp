@@ -232,12 +232,40 @@ namespace T27
 
             std::string pending;
             char buf[4096];
-            DWORD readBytes = 0;
-            while (::ReadFile(hRead, buf, sizeof(buf), &readBytes, nullptr) && readBytes > 0)
+            while (true)
             {
                 if (cancelFlag && cancelFlag->load(std::memory_order_relaxed))
                 {
                     ::TerminateProcess(pi.hProcess, 1);
+                    break;
+                }
+
+                DWORD avail = 0;
+                if (!::PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr))
+                {
+                    break;
+                }
+
+                if (avail == 0)
+                {
+                    if (::WaitForSingleObject(pi.hProcess, 50) != WAIT_TIMEOUT)
+                    {
+                        // Drain any final bytes written right before process exit.
+                        if (!::PeekNamedPipe(hRead, nullptr, 0, nullptr, &avail, nullptr) || avail == 0)
+                        {
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
+
+                DWORD readBytes = 0;
+                const DWORD toRead = (avail < sizeof(buf)) ? avail : static_cast<DWORD>(sizeof(buf));
+                if (!::ReadFile(hRead, buf, toRead, &readBytes, nullptr) || readBytes == 0)
+                {
                     break;
                 }
                 pending.append(buf, readBytes);
@@ -288,17 +316,24 @@ namespace T27
         std::string rawPath;
         int lineNum = 0;
 
-        if (std::regex_search(s, m, msvcRe))
+        try
         {
-            rawPath = m[1].str();
-            lineNum = std::stoi(m[2].str());
+            if (std::regex_search(s, m, msvcRe))
+            {
+                rawPath = m[1].str();
+                lineNum = std::stoi(m[2].str());
+            }
+            else if (std::regex_search(s, m, unixRe))
+            {
+                rawPath = m[1].str();
+                lineNum = std::stoi(m[2].str());
+            }
+            else
+            {
+                return std::nullopt;
+            }
         }
-        else if (std::regex_search(s, m, unixRe))
-        {
-            rawPath = m[1].str();
-            lineNum = std::stoi(m[2].str());
-        }
-        else
+        catch (const std::exception &)
         {
             return std::nullopt;
         }
