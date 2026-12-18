@@ -218,6 +218,40 @@ void testFileOpsJobsUndoAndSearch() {
     }
     CHECK(doneCount.load() == 1);
 
+    // Safety edge cases (#126):
+    // 1. Copy into same path (case-insensitive on NTFS) must fail.
+    const auto upperDstDir = std::filesystem::path(tempRoot / L"DST");
+    const auto sameCopyRes = blitter::core::FileOperations::copyItems({(dstDir / L"hello.txt").wstring()}, upperDstDir.wstring());
+    CHECK(!sameCopyRes.ok());
+
+    // 2. Copy/move a folder into itself or a descendant must fail without recursing.
+    const auto nestedDir = srcDir / L"nested";
+    std::filesystem::create_directories(nestedDir);
+    const auto selfCopyRes = blitter::core::FileOperations::copyItems({srcDir.wstring()}, nestedDir.wstring());
+    CHECK(!selfCopyRes.ok());
+    const auto selfMoveRes = blitter::core::FileOperations::moveItems({srcDir.wstring()}, nestedDir.wstring());
+    CHECK(!selfMoveRes.ok());
+
+    // 3. Move onto an existing destination must NOT silently overwrite destination or delete source.
+    const auto collideSrc = srcDir / L"collide.txt";
+    const auto collideDst = dstDir / L"collide.txt";
+    {
+        std::ofstream f1(collideSrc);
+        f1 << "source-data";
+        std::ofstream f2(collideDst);
+        f2 << "existing-dest-data";
+    }
+    const auto collideMoveRes = blitter::core::FileOperations::moveItems({collideSrc.wstring()}, dstDir.wstring());
+    CHECK(!collideMoveRes.ok());
+    CHECK(std::filesystem::exists(collideSrc));
+    CHECK(std::filesystem::exists(collideDst));
+    {
+        std::ifstream f2(collideDst);
+        std::string content;
+        std::getline(f2, content);
+        CHECK(content == "existing-dest-data");
+    }
+
     const auto delRes = blitter::core::FileOperations::deleteImmediately({tempRoot.wstring()});
     CHECK(delRes.ok());
     CHECK(!std::filesystem::exists(tempRoot));

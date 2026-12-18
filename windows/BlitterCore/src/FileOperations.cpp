@@ -2,6 +2,7 @@
 #include "blitter/core/Paths.hpp"
 
 #include <Windows.h>
+#include <objbase.h>
 #include <shellapi.h>
 
 #include <filesystem>
@@ -9,6 +10,39 @@
 namespace blitter::core {
 
 namespace {
+
+bool pathsEqualInsensitive(const std::wstring& a, const std::wstring& b) {
+    return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
+bool isSameOrDescendant(const std::wstring& ancestor, const std::wstring& candidate) {
+    if (pathsEqualInsensitive(ancestor, candidate)) {
+        return true;
+    }
+    std::wstring prefix = ancestor;
+    if (!prefix.empty() && prefix.back() != L'\\') {
+        prefix.push_back(L'\\');
+    }
+    if (candidate.size() < prefix.size()) {
+        return false;
+    }
+    return CompareStringOrdinal(
+               candidate.c_str(),
+               static_cast<int>(prefix.size()),
+               prefix.c_str(),
+               static_cast<int>(prefix.size()),
+               TRUE) == CSTR_EQUAL;
+}
+
+DWORD CALLBACK copyCancelRoutine(
+    LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGER, LARGE_INTEGER,
+    DWORD, DWORD, HANDLE, HANDLE, LPVOID lpData) noexcept {
+    const auto* cancel = static_cast<const CancellationFlag*>(lpData);
+    if (cancel && cancel->isCancelled()) {
+        return PROGRESS_CANCEL;
+    }
+    return PROGRESS_CONTINUE;
+}
 
 std::wstring formatLastError(DWORD code) {
     LPWSTR buf = nullptr;
@@ -69,8 +103,17 @@ bool copyRecursive(const std::wstring& src, const std::wstring& dst, const Cance
         return true;
     }
 
-    if (!CopyFileExW(src.c_str(), dst.c_str(), nullptr, nullptr, nullptr, 0)) {
-        errorOut = formatLastError(GetLastError());
+    if (!CopyFileExW(
+            src.c_str(),
+            dst.c_str(),
+            cancel ? &copyCancelRoutine : nullptr,
+            const_cast<CancellationFlag*>(cancel),
+            nullptr,
+            0)) {
+        const DWORD err = GetLastError();
+        if (err != ERROR_REQUEST_ABORTED) {
+            errorOut = formatLastError(err);
+        }
         return false;
     }
     return true;
@@ -144,8 +187,13 @@ FileOpResult FileOperations::copyItems(
         prog.currentItem = name;
         if (onProgress) onProgress(prog);
 
-        if (src == dst) {
+        if (pathsEqualInsensitive(src, dst)) {
             result.errors.push_back({src, L"Source and destination are the same"});
+            ++prog.completedItems;
+            continue;
+        }
+        if (isSameOrDescendant(src, destNorm)) {
+            result.errors.push_back({src, L"Cannot copy a folder into itself"});
             ++prog.completedItems;
             continue;
         }
@@ -186,7 +234,12 @@ FileOpResult FileOperations::moveItems(
         prog.currentItem = name;
         if (onProgress) onProgress(prog);
 
-        if (src == dst) {
+        if (pathsEqualInsensitive(src, dst)) {
+            ++prog.completedItems;
+            continue;
+        }
+        if (isSameOrDescendant(src, destNorm)) {
+            result.errors.push_back({src, L"Cannot move a folder into itself"});
             ++prog.completedItems;
             continue;
         }
@@ -195,20 +248,24 @@ FileOpResult FileOperations::moveItems(
             result.affectedPairs.emplace_back(src, dst);
         } else {
             const DWORD errCode = GetLastError();
-            // Cross-volume directory move fallback: copy then delete.
-            std::wstring err;
-            if (copyRecursive(src, dst, cancel, err)) {
-                std::wstring delErr;
-                if (deleteRecursive(src, cancel, delErr)) {
-                    result.affectedPairs.emplace_back(src, dst);
+            if (errCode == ERROR_NOT_SAME_DEVICE) {
+                // Cross-volume directory move fallback: copy then delete.
+                std::wstring err;
+                if (copyRecursive(src, dst, cancel, err)) {
+                    std::wstring delErr;
+                    if (deleteRecursive(src, cancel, delErr)) {
+                        result.affectedPairs.emplace_back(src, dst);
+                    } else {
+                        result.errors.push_back({src, delErr});
+                    }
+                } else if (cancel && cancel->isCancelled()) {
+                    result.cancelled = true;
+                    break;
                 } else {
-                    result.errors.push_back({src, delErr});
+                    result.errors.push_back({src, err.empty() ? formatLastError(errCode) : err});
                 }
-            } else if (cancel && cancel->isCancelled()) {
-                result.cancelled = true;
-                break;
             } else {
-                result.errors.push_back({src, err.empty() ? formatLastError(errCode) : err});
+                result.errors.push_back({src, formatLastError(errCode)});
             }
         }
         ++prog.completedItems;
@@ -271,7 +328,11 @@ FileOpResult FileOperations::moveToRecycleBin(const std::vector<std::wstring>& p
     op.pFrom = doubleNull.c_str();
     op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
 
+    const HRESULT hrCom = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     const int rc = SHFileOperationW(&op);
+    if (SUCCEEDED(hrCom)) {
+        CoUninitialize();
+    }
     if (rc != 0) {
         result.errors.push_back({paths.front(), L"Recycle Bin operation failed (code " + std::to_wstring(rc) + L")"});
     } else if (op.fAnyOperationsAborted) {
