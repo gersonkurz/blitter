@@ -1,0 +1,164 @@
+#pragma once
+
+#include "MainWindow.xaml.h"
+#include "blitter/core/Paths.hpp"
+#include "blitter/core/StringUtil.hpp"
+
+#include <cstring>
+#include <ctime>
+#include <functional>
+#include <iomanip>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+namespace winrt::BlitterApp::implementation {
+
+inline std::wstring lowerStr(std::wstring_view s) { return blitter::core::toLower(s); }
+inline std::wstring utf8ToWide(std::string_view utf8) { return blitter::core::utf8ToWide(utf8); }
+inline std::string wideToUtf8(std::wstring_view w) { return blitter::core::wideToUtf8(w); }
+inline std::string jsonEscape(std::string_view s) { return blitter::core::jsonEscape(s); }
+inline std::string extractJsonStringField(const std::string& json, const std::string& field) {
+    return blitter::core::extractJsonStringField(json, field);
+}
+inline std::string extractJsonIdLiteral(const std::string& json) {
+    return blitter::core::extractJsonIdLiteral(json, "null");
+}
+
+inline std::wstring formatBytes(std::int64_t bytes) {
+    static constexpr const wchar_t* kUnits[] = {L"B", L"KB", L"MB", L"GB", L"TB"};
+    double value = static_cast<double>(bytes);
+    std::size_t unit = 0;
+    while (value >= 1024.0 && unit + 1 < std::size(kUnits)) {
+        value /= 1024.0;
+        ++unit;
+    }
+    std::wostringstream ss;
+    if (unit == 0) ss << bytes << L" B";
+    else ss << std::fixed << std::setprecision(1) << value << L" " << kUnits[unit];
+    return ss.str();
+}
+
+inline std::wstring formatTimestamp(std::int64_t epochSeconds) {
+    if (epochSeconds <= 0) return {};
+    const std::time_t tt = static_cast<std::time_t>(epochSeconds);
+    std::tm localTm{};
+    if (localtime_s(&localTm, &tt) != 0) return {};
+    wchar_t buf[32]{};
+    wcsftime(buf, std::size(buf), L"%d.%m.%Y %H:%M", &localTm);
+    return buf;
+}
+
+inline std::wstring formatAttributes(std::uint32_t attrs) {
+    std::wstring out;
+    out.push_back((attrs & FILE_ATTRIBUTE_READONLY) ? L'R' : L'-');
+    out.push_back((attrs & FILE_ATTRIBUTE_HIDDEN) ? L'H' : L'-');
+    out.push_back((attrs & FILE_ATTRIBUTE_SYSTEM) ? L'S' : L'-');
+    out.push_back((attrs & FILE_ATTRIBUTE_ARCHIVE) ? L'A' : L'-');
+    out.push_back((attrs & FILE_ATTRIBUTE_COMPRESSED) ? L'C' : L'-');
+    return out;
+}
+
+inline bool isKeyDown(Windows::System::VirtualKey key) {
+    const auto state = Microsoft::UI::Input::InputKeyboardSource::GetKeyStateForCurrentThread(key);
+    return (state & Windows::UI::Core::CoreVirtualKeyStates::Down) == Windows::UI::Core::CoreVirtualKeyStates::Down;
+}
+
+inline Microsoft::UI::Xaml::Media::SolidColorBrush makeBrush(blitter::model::RgbColor c) {
+    return Microsoft::UI::Xaml::Media::SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, c.r, c.g, c.b));
+}
+
+inline void applyAppIcon(Microsoft::UI::Windowing::AppWindow const& aw) {
+    if (!aw) return;
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0) return;
+    const auto icoPath = blitter::core::Paths::join(blitter::core::Paths::parent(exePath), L"BlitterApp.ico");
+    if (GetFileAttributesW(icoPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        aw.SetIcon(hstring(icoPath));
+    }
+}
+
+inline bool gitStatusEqual(const blitter::git::FolderGitStatus& a, const blitter::git::FolderGitStatus& b) {
+    if (a.isWorkingCopy != b.isWorkingCopy || a.repoRoot != b.repoRoot || a.branch != b.branch ||
+        a.ahead != b.ahead || a.behind != b.behind || a.entryStates.size() != b.entryStates.size()) {
+        return false;
+    }
+    for (const auto& [k, v] : a.entryStates) {
+        const auto it = b.entryStates.find(k);
+        if (it == b.entryStates.end() || it->second.state != v.state ||
+            it->second.ahead != v.ahead || it->second.behind != v.behind) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline void copyTextToClipboard(const std::wstring& text) {
+    if (!OpenClipboard(nullptr)) return;
+    EmptyClipboard();
+    const std::size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (mem) {
+        void* dst = GlobalLock(mem);
+        if (dst) {
+            std::memcpy(dst, text.c_str(), bytes);
+            GlobalUnlock(mem);
+        }
+        SetClipboardData(CF_UNICODETEXT, mem);
+    }
+    CloseClipboard();
+}
+
+inline Microsoft::UI::Xaml::Controls::MenuFlyoutItem makeFlyoutItem(
+    const wchar_t* text,
+    const wchar_t* glyph,
+    std::function<void()> onClick) {
+    Microsoft::UI::Xaml::Controls::MenuFlyoutItem item;
+    item.Text(text);
+    if (glyph != nullptr && glyph[0] != L'\0') {
+        Microsoft::UI::Xaml::Controls::FontIcon icon;
+        icon.Glyph(glyph);
+        item.Icon(icon);
+    }
+    item.Click([cb = std::move(onClick)](auto&&, auto&&) { if (cb) cb(); });
+    return item;
+}
+
+template <typename T>
+inline T findDataContextInAncestors(Microsoft::UI::Xaml::DependencyObject start) {
+    Microsoft::UI::Xaml::DependencyObject cur = start;
+    while (cur) {
+        if (auto fe = cur.try_as<Microsoft::UI::Xaml::FrameworkElement>()) {
+            if (auto dc = fe.DataContext()) {
+                if (auto typed = dc.try_as<T>()) return typed;
+            }
+        }
+        cur = Microsoft::UI::Xaml::Media::VisualTreeHelper::GetParent(cur);
+    }
+    return nullptr;
+}
+
+inline Microsoft::UI::Xaml::Controls::TextBox findDescendantTextBox(Microsoft::UI::Xaml::DependencyObject parent) {
+    if (!parent) return nullptr;
+    const int count = Microsoft::UI::Xaml::Media::VisualTreeHelper::GetChildrenCount(parent);
+    for (int i = 0; i < count; ++i) {
+        auto child = Microsoft::UI::Xaml::Media::VisualTreeHelper::GetChild(parent, i);
+        if (auto tb = child.try_as<Microsoft::UI::Xaml::Controls::TextBox>()) return tb;
+        if (auto found = findDescendantTextBox(child)) return found;
+    }
+    return nullptr;
+}
+
+inline bool isTextInputFocused(Microsoft::UI::Xaml::XamlRoot const& xamlRoot) {
+    if (!xamlRoot) return false;
+    auto focused = Microsoft::UI::Xaml::Input::FocusManager::GetFocusedElement(xamlRoot);
+    if (!focused) return false;
+    if (focused.try_as<Microsoft::UI::Xaml::Controls::TextBox>() ||
+        focused.try_as<Microsoft::UI::Xaml::Controls::ComboBox>() ||
+        focused.try_as<Microsoft::UI::Xaml::Controls::RichEditBox>()) {
+        return true;
+    }
+    return false;
+}
+
+} // namespace winrt::BlitterApp::implementation

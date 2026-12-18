@@ -1,0 +1,654 @@
+#include "pch.h"
+#include "App.xaml.h"
+#include "MainWindow.xaml.h"
+#include "MainWindowHelpers.h"
+
+#include "blitter/core/ContentSearch.hpp"
+#include "blitter/core/DiffTools.hpp"
+#include "blitter/core/FileOperations.hpp"
+#include "blitter/core/Paths.hpp"
+#include "blitter/core/Volumes.hpp"
+#include "blitter/model/BatchRename.hpp"
+#include "blitter/model/CompareAndSelect.hpp"
+#include "blitter/model/Settings.hpp"
+#include "blitter/model/Sorting.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <ctime>
+#include <cwctype>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+
+using namespace winrt;
+using namespace Microsoft::UI::Xaml;
+using namespace Microsoft::UI::Xaml::Controls;
+using namespace Microsoft::UI::Xaml::Controls::Primitives;
+using namespace Microsoft::UI::Xaml::Input;
+using namespace Microsoft::UI::Xaml::Media;
+
+namespace winrt::BlitterApp::implementation {
+
+blitter::editor::EditorPaneController* MainWindow::editorForSide(blitter::model::Side side) const noexcept {
+    return (side == blitter::model::Side::Left) ? leftEditor_.get() : rightEditor_.get();
+}
+
+blitter::editor::EditorPaneController* MainWindow::activeOrPreferredEditor() const noexcept {
+    const auto active = workspace_.activeSide();
+    if (workspace_.paneMode(active) == blitter::model::PaneMode::Editor) {
+        return editorForSide(active);
+    }
+    const auto other = blitter::model::opposite(active);
+    if (workspace_.paneMode(other) == blitter::model::PaneMode::Editor) {
+        return editorForSide(other);
+    }
+    return rightEditor_.get();
+}
+
+void MainWindow::openFileInEditor(blitter::model::Side targetSide, const std::wstring& filePath, int oneBasedLine) {
+    if (filePath.empty()) return;
+    if (workspace_.splitLayout() != blitter::model::SplitLayoutMode::Dual) {
+        workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    }
+    workspace_.setPaneMode(targetSide, blitter::model::PaneMode::Editor);
+    workspace_.activate(targetSide);
+    if (auto* ed = editorForSide(targetSide)) {
+        ed->openFile(filePath);
+        if (oneBasedLine > 0) {
+            ed->gotoLine(oneBasedLine);
+        } else {
+            ed->focusActiveEditor();
+        }
+    }
+    saveWindowState();
+}
+
+void MainWindow::syncEditorsThemeAndFont() {
+    const auto activeId = lowerStr(workspace_.settings().theme.dark);
+    const auto schemeOpt = blitter::model::ThemeCatalog::findBuiltIn(activeId);
+
+    T27::Base16Palette pal;
+    if (schemeOpt.has_value()) {
+        pal.id = wideToUtf8(schemeOpt->name);
+        pal.name = wideToUtf8(schemeOpt->title);
+        pal.isDark = schemeOpt->isDark;
+        for (std::size_t i = 0; i < 16; ++i) {
+            const auto& c = schemeOpt->base[i];
+            pal.base[i] = (static_cast<std::uint32_t>(c.r) << 16) |
+                          (static_cast<std::uint32_t>(c.g) << 8) |
+                          static_cast<std::uint32_t>(c.b);
+        }
+    } else {
+        pal = T27::FindThemeById(resolvedTheme_.isDark ? "tomorrow-night" : "tomorrow");
+    }
+
+    const std::string monoUtf8 = wideToUtf8(monoFontFamilyName_.empty() ? L"Consolas" : monoFontFamilyName_);
+    const int pt = std::clamp(static_cast<int>(std::lround(fontSize_ - 1.5)), 8, 28);
+    if (leftEditor_) leftEditor_->applyTheme(pal, monoUtf8, pt);
+    if (rightEditor_) rightEditor_->applyTheme(pal, monoUtf8, pt);
+}
+
+void MainWindow::closeEditorToolWindows() noexcept {
+    if (editorFindWindow_) {
+        auto copy = editorFindWindow_;
+        editorFindWindow_ = nullptr;
+        try { copy.Close(); } catch (...) {}
+    }
+}
+
+void MainWindow::showEditorFindWindow(bool isReplace) {
+    auto* ed = activeOrPreferredEditor();
+    if (!ed) return;
+
+    const std::string sel = ed->selectedTextUtf8();
+    if (!sel.empty() && sel.find('\n') == std::string::npos && sel.find('\r') == std::string::npos) {
+        editorFindState_.findText = sel;
+    }
+
+    if (editorFindWindow_) {
+        if (editorFindWindowIsReplace_ == isReplace) {
+            editorFindWindow_.Activate();
+            return;
+        }
+        closeEditorToolWindows();
+    }
+    editorFindWindowIsReplace_ = isReplace;
+
+    StackPanel root;
+    root.Spacing(8);
+
+    TextBox findBox;
+    findBox.Header(box_value(L"Find what:"));
+    findBox.Text(hstring(utf8ToWide(editorFindState_.findText)));
+    root.Children().Append(findBox);
+
+    TextBox replaceBox{nullptr};
+    if (isReplace) {
+        replaceBox = TextBox();
+        replaceBox.Header(box_value(L"Replace with:"));
+        replaceBox.Text(hstring(utf8ToWide(editorFindState_.replaceText)));
+        root.Children().Append(replaceBox);
+    }
+
+    // SciTE options grid (2 columns)
+    Grid optsGrid;
+    optsGrid.ColumnSpacing(12);
+    ColumnDefinition oc0, oc1;
+    oc0.Width(GridLength{1, GridUnitType::Star});
+    oc1.Width(GridLength{1, GridUnitType::Star});
+    optsGrid.ColumnDefinitions().Append(oc0);
+    optsGrid.ColumnDefinitions().Append(oc1);
+
+    StackPanel col0, col1;
+    col0.Spacing(2);
+    col1.Spacing(2);
+
+    CheckBox cbCase; cbCase.Content(box_value(L"Match case")); cbCase.IsChecked(editorFindState_.matchCase);
+    CheckBox cbWord; cbWord.Content(box_value(L"Whole word")); cbWord.IsChecked(editorFindState_.wholeWord);
+    CheckBox cbRegex; cbRegex.Content(box_value(L"Regular expression")); cbRegex.IsChecked(editorFindState_.useRegex);
+    CheckBox cbSlash; cbSlash.Content(box_value(L"Transform backslash expressions")); cbSlash.IsChecked(editorFindState_.transformBackslash);
+    col0.Children().Append(cbCase);
+    col0.Children().Append(cbWord);
+    col0.Children().Append(cbRegex);
+    col0.Children().Append(cbSlash);
+
+    CheckBox cbWrap; cbWrap.Content(box_value(L"Wrap around")); cbWrap.IsChecked(editorFindState_.wrapAround);
+    CheckBox cbInSel; cbInSel.Content(box_value(L"Search in selection")); cbInSel.IsChecked(editorFindState_.inSelection);
+    CheckBox cbRev; cbRev.Content(box_value(L"Reverse direction")); cbRev.IsChecked(editorFindState_.reverseDirection);
+    col1.Children().Append(cbWrap);
+    col1.Children().Append(cbInSel);
+    col1.Children().Append(cbRev);
+
+    Grid::SetColumn(col0, 0);
+    Grid::SetColumn(col1, 1);
+    optsGrid.Children().Append(col0);
+    optsGrid.Children().Append(col1);
+    root.Children().Append(optsGrid);
+
+    TextBlock statusLabel;
+    statusLabel.FontSize(12);
+    statusLabel.Opacity(0.8);
+
+    auto syncState = [this, findBox, replaceBox, cbCase, cbWord, cbRegex, cbSlash, cbWrap, cbInSel, cbRev]() {
+        editorFindState_.findText = wideToUtf8(findBox.Text().c_str());
+        if (replaceBox) editorFindState_.replaceText = wideToUtf8(replaceBox.Text().c_str());
+        editorFindState_.matchCase = cbCase.IsChecked().Value();
+        editorFindState_.wholeWord = cbWord.IsChecked().Value();
+        editorFindState_.useRegex = cbRegex.IsChecked().Value();
+        editorFindState_.transformBackslash = cbSlash.IsChecked().Value();
+        editorFindState_.wrapAround = cbWrap.IsChecked().Value();
+        editorFindState_.inSelection = cbInSel.IsChecked().Value();
+        editorFindState_.reverseDirection = cbRev.IsChecked().Value();
+    };
+
+    StackPanel row1;
+    row1.Orientation(Orientation::Horizontal);
+    row1.Spacing(6);
+
+    Button btnFindNext;
+    btnFindNext.Content(box_value(L"Find Next"));
+    btnFindNext.Click([this, syncState, statusLabel](auto&&, auto&&) {
+        syncState();
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->findMatch(editorFindState_, !editorFindState_.reverseDirection, &st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnFindNext);
+
+    Button btnFindPrev;
+    btnFindPrev.Content(box_value(L"Find Previous"));
+    btnFindPrev.Click([this, syncState, statusLabel](auto&&, auto&&) {
+        syncState();
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->findMatch(editorFindState_, editorFindState_.reverseDirection, &st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnFindPrev);
+
+    Button btnMarkAll;
+    btnMarkAll.Content(box_value(L"Mark All"));
+    btnMarkAll.Click([this, syncState, statusLabel](auto&&, auto&&) {
+        syncState();
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->markAllMatches(editorFindState_, &st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnMarkAll);
+
+    Button btnFilter;
+    btnFilter.Content(box_value(L"Filter Lines"));
+    btnFilter.Click([this, syncState, statusLabel](auto&&, auto&&) {
+        syncState();
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->filterMatchingLines(editorFindState_, &st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnFilter);
+
+    Button btnClearFilter;
+    btnClearFilter.Content(box_value(L"Show All"));
+    btnClearFilter.Click([this, statusLabel](auto&&, auto&&) {
+        std::wstring st;
+        if (auto* target = activeOrPreferredEditor()) {
+            target->clearLineFilter(&st);
+        }
+        statusLabel.Text(hstring(st));
+    });
+    row1.Children().Append(btnClearFilter);
+    root.Children().Append(row1);
+
+    if (isReplace) {
+        StackPanel row2;
+        row2.Orientation(Orientation::Horizontal);
+        row2.Spacing(6);
+
+        Button btnReplace;
+        btnReplace.Content(box_value(L"Replace"));
+        btnReplace.Click([this, syncState, statusLabel](auto&&, auto&&) {
+            syncState();
+            std::wstring st;
+            if (auto* target = activeOrPreferredEditor()) {
+                target->replaceCurrent(editorFindState_, &st);
+            }
+            statusLabel.Text(hstring(st));
+        });
+        row2.Children().Append(btnReplace);
+
+        Button btnReplaceAll;
+        btnReplaceAll.Content(box_value(L"Replace All"));
+        btnReplaceAll.Click([this, syncState, statusLabel](auto&&, auto&&) {
+            syncState();
+            std::wstring st;
+            if (auto* target = activeOrPreferredEditor()) {
+                target->replaceAll(editorFindState_, &st);
+            }
+            statusLabel.Text(hstring(st));
+        });
+        row2.Children().Append(btnReplaceAll);
+        root.Children().Append(row2);
+    }
+
+    root.Children().Append(statusLabel);
+
+    Window win;
+    win.Title(isReplace ? L"Replace" : L"Find");
+    win.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop());
+
+    Border wrapper;
+    wrapper.Padding({16, 16, 16, 16});
+    wrapper.RequestedTheme(RootGrid().ActualTheme());
+    wrapper.Child(root);
+    wrapper.KeyDown([this, win, syncState, statusLabel](auto&&, KeyRoutedEventArgs const& e) {
+        if (e.Key() == Windows::System::VirtualKey::Escape) {
+            win.Close();
+            e.Handled(true);
+        } else if (e.Key() == Windows::System::VirtualKey::Enter) {
+            syncState();
+            std::wstring st;
+            const bool rev = isKeyDown(Windows::System::VirtualKey::Shift) ? !editorFindState_.reverseDirection : editorFindState_.reverseDirection;
+            if (auto* target = activeOrPreferredEditor()) {
+                target->findMatch(editorFindState_, !rev, &st);
+            }
+            statusLabel.Text(hstring(st));
+            e.Handled(true);
+        }
+    });
+    win.Content(wrapper);
+
+    const double scale = RootGrid().XamlRoot() ? RootGrid().XamlRoot().RasterizationScale() : 1.0;
+    const int pixW = static_cast<int>(std::lround(540 * scale));
+    const int pixH = static_cast<int>(std::lround((isReplace ? 420 : 340) * scale));
+    if (auto appWin = win.AppWindow()) {
+        applyAppIcon(appWin);
+        appWin.Resize({pixW, pixH});
+        if (auto presenter = appWin.Presenter().try_as<Microsoft::UI::Windowing::OverlappedPresenter>()) {
+            presenter.IsMaximizable(false);
+            presenter.IsMinimizable(false);
+            presenter.IsAlwaysOnTop(true);
+        }
+    }
+
+    win.Closed([this](auto&&, auto&&) {
+        editorFindWindow_ = nullptr;
+    });
+    editorFindWindow_ = win;
+    win.Activate();
+    findBox.Focus(FocusState::Programmatic);
+    findBox.SelectAll();
+}
+
+void MainWindow::toggleOutputPane() {
+    const bool show = (OutputPanel().Visibility() != Visibility::Visible);
+    OutputPanel().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+    if (outputDockedRight_) {
+        RightDockOutputHost().Visibility(show ? Visibility::Visible : Visibility::Collapsed);
+        RightDockOutputCol().Width(show ? GridLength{420.0, GridUnitType::Pixel} : GridLength{0.0, GridUnitType::Pixel});
+    }
+}
+
+void MainWindow::runSelfTest() {
+    int failures = 0;
+    std::ostringstream log;
+    auto check = [&](bool cond, const char* name) {
+        if (cond) {
+            log << "PASS: " << name << "\n";
+        } else {
+            ++failures;
+            log << "FAIL: " << name << "\n";
+        }
+    };
+
+    // 1. Switch Right pane to Editor mode and verify split layout & visibility
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    workspace_.setPaneMode(blitter::model::Side::Left, blitter::model::PaneMode::Files);
+    workspace_.setPaneMode(blitter::model::Side::Right, blitter::model::PaneMode::Editor);
+    workspace_.activate(blitter::model::Side::Right);
+    check(RightEditorHost().Visibility() == Visibility::Visible, "right_editor_host_visible");
+    check(RightFilesHost().Visibility() == Visibility::Collapsed, "right_files_host_collapsed");
+    check(rightEditor_ && rightEditor_->activeTab() && rightEditor_->activeTab()->editor, "right_scintilla_created");
+
+    if (rightEditor_ && rightEditor_->activeTab() && rightEditor_->activeTab()->editor) {
+        auto tab = rightEditor_->activeTab();
+        auto& sci = tab->editor->Call();
+        const std::string sample =
+            "// Header line 0\n"
+            "int alpha = 1;\n"
+            "int beta_match = 2;\n"
+            "int gamma = 3;\n"
+            "int delta_match = 4;\n";
+        sci.SetText(sample.c_str());
+        T27::AttachLexer(sci, "cpp");
+        check(sci.LineCount() >= 5, "scintilla_text_loaded");
+        check(sci.Length() == static_cast<Scintilla::Position>(sample.size()), "scintilla_length_matches");
+
+        // 2. Find (regex + case)
+        blitter::editor::EditorFindState fs;
+        fs.findText = "[a-z]+_match";
+        fs.useRegex = true;
+        fs.matchCase = true;
+        std::wstring st;
+        check(rightEditor_->findMatch(fs, true, &st), "find_regex_match");
+
+        // 3. Mark All
+        check(rightEditor_->markAllMatches(fs, &st) == 2, "mark_all_two_matches");
+
+        // 4. Filter Lines & Clear Line Filter
+        check(rightEditor_->filterMatchingLines(fs, &st) == 2, "filter_lines_count");
+        check(tab->isFiltered && tab->filteredVisibleLines == 2, "filter_lines_state");
+        rightEditor_->clearLineFilter(&st);
+        check(!tab->isFiltered, "clear_line_filter_state");
+
+        // 5. Replace All
+        fs.findText = "_match";
+        fs.replaceText = "_hit";
+        fs.useRegex = false;
+        check(rightEditor_->replaceAll(fs, &st) == 2, "replace_all_two_occurrences");
+
+        // 6. UnSlash helper
+        check(blitter::editor::UnSlash("a\\nb\\tc") == "a\nb\tc", "unslash_transform");
+
+        // 7. Zoom & Word Wrap
+        rightEditor_->adjustZoom(2);
+        check(sci.Zoom() == 2, "editor_zoom_in");
+        rightEditor_->resetZoom();
+        check(sci.Zoom() == 0, "editor_zoom_reset");
+        rightEditor_->toggleWordWrap();
+        check(sci.WrapMode() == Scintilla::Wrap::Word, "editor_word_wrap_on");
+        rightEditor_->toggleWordWrap();
+
+        // 8. Editor tabs & single-pane toggle
+        const std::size_t beforeTabs = rightEditor_->tabCount();
+        rightEditor_->newDocument();
+        check(rightEditor_->tabCount() == beforeTabs + 1, "editor_new_tab");
+        workspace_.toggleSinglePane();
+        check(workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleRight, "single_pane_toggle");
+        workspace_.toggleSinglePane();
+        check(workspace_.splitLayout() == blitter::model::SplitLayoutMode::Dual, "dual_pane_restore");
+    }
+
+    const auto logPath = std::filesystem::temp_directory_path() / L"blitter-selftest.log";
+    std::ofstream out(logPath, std::ios::trunc);
+    out << log.str() << (failures == 0 ? "BLITTER SELFTEST PASS\n" : "BLITTER SELFTEST FAIL\n");
+    out.close();
+
+    App::selfTestExitCode() = (failures == 0 ? 0 : 1);
+    Close();
+}
+
+void MainWindow::OnToggleOutputClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    toggleOutputPane();
+}
+
+void MainWindow::OnOutputToggleDockClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    outputDockedRight_ = !outputDockedRight_;
+    auto panel = OutputPanel();
+    if (outputDockedRight_) {
+        BottomDockOutputHost().Children().Clear();
+        RightDockOutputHost().Children().Append(panel);
+        RightDockOutputHost().Visibility(Visibility::Visible);
+        RightDockOutputCol().Width(GridLength{420.0, GridUnitType::Pixel});
+        panel.BorderThickness({1, 0, 0, 0});
+        OutputListRow().Height(GridLength{1, GridUnitType::Star});
+        OutputDockButton().Content(box_value(L"Dock Bottom"));
+    } else {
+        RightDockOutputHost().Children().Clear();
+        RightDockOutputHost().Visibility(Visibility::Collapsed);
+        RightDockOutputCol().Width(GridLength{0.0, GridUnitType::Pixel});
+        BottomDockOutputHost().Children().Append(panel);
+        panel.BorderThickness({0, 1, 0, 0});
+        OutputListRow().Height(GridLength{170.0, GridUnitType::Pixel});
+        OutputDockButton().Content(box_value(L"Dock Right"));
+    }
+}
+
+void MainWindow::OnOutputStopClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (outputCancel_) {
+        outputCancel_->store(true, std::memory_order_relaxed);
+        OutputStatusText().Text(L"Cancelled.");
+    }
+}
+
+void MainWindow::OnOutputClearClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    OutputResultsList().Items().Clear();
+    OutputStatusText().Text(L"");
+}
+
+void MainWindow::OnOutputFindInFilesClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const std::string needle = wideToUtf8(OutputSearchBox().Text().c_str());
+    if (needle.empty()) return;
+
+    if (outputCancel_) outputCancel_->store(true, std::memory_order_relaxed);
+    outputCancel_ = std::make_shared<std::atomic<bool>>(false);
+    OutputResultsList().Items().Clear();
+
+    // Pick folder from active Files pane (or Left side's location)
+    const auto active = workspace_.activeSide();
+    const auto folderSide = (workspace_.paneMode(active) == blitter::model::PaneMode::Files) ? active : blitter::model::Side::Left;
+    outputBaseDir_ = workspace_.state(folderSide).location;
+    OutputStatusText().Text(hstring(L"Searching " + outputBaseDir_ + L"…"));
+
+    const bool matchCase = OutputMatchCaseCheck().IsChecked().Value();
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+
+    T27::FindInFilesAsync(
+        outputBaseDir_,
+        needle,
+        matchCase,
+        outputCancel_,
+        [dispatcher, weakSelf](T27::SearchHit hit) {
+            dispatcher.TryEnqueue([weakSelf, hit = std::move(hit)]() {
+                auto strong = weakSelf.get();
+                if (!strong) return;
+                const std::wstring line = hit.filePath + L"(" + std::to_wstring(hit.lineNumber) + L"): " + utf8ToWide(hit.preview);
+                strong->OutputResultsList().Items().Append(box_value(hstring(line)));
+            });
+        },
+        [dispatcher, weakSelf](int totalHits, int filesScanned) {
+            dispatcher.TryEnqueue([weakSelf, totalHits, filesScanned]() {
+                auto strong = weakSelf.get();
+                if (!strong) return;
+                strong->OutputStatusText().Text(hstring(std::format(L"{} hit(s) in {} file(s)", totalHits, filesScanned)));
+            });
+        });
+}
+
+void MainWindow::OnOutputRunCmdClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const std::wstring cmd = OutputCmdBox().Text().c_str();
+    if (cmd.empty()) return;
+
+    if (outputCancel_) outputCancel_->store(true, std::memory_order_relaxed);
+    outputCancel_ = std::make_shared<std::atomic<bool>>(false);
+    OutputResultsList().Items().Clear();
+
+    const auto active = workspace_.activeSide();
+    const auto folderSide = (workspace_.paneMode(active) == blitter::model::PaneMode::Files) ? active : blitter::model::Side::Left;
+    outputBaseDir_ = workspace_.state(folderSide).location;
+    OutputStatusText().Text(hstring(L"Running: " + cmd));
+
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+
+    T27::RunCommandAsync(
+        cmd,
+        outputBaseDir_,
+        outputCancel_,
+        [dispatcher, weakSelf](std::string line) {
+            dispatcher.TryEnqueue([weakSelf, line = std::move(line)]() {
+                auto strong = weakSelf.get();
+                if (!strong) return;
+                strong->OutputResultsList().Items().Append(box_value(hstring(utf8ToWide(line))));
+            });
+        },
+        [dispatcher, weakSelf](DWORD exitCode) {
+            dispatcher.TryEnqueue([weakSelf, exitCode]() {
+                auto strong = weakSelf.get();
+                if (!strong) return;
+                strong->OutputStatusText().Text(hstring(std::format(L"Exited with code {}", exitCode)));
+            });
+        });
+}
+
+void MainWindow::OnOutputResultDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {
+    if (auto sel = OutputResultsList().SelectedItem()) {
+        const std::wstring text = unbox_value_or<hstring>(sel, L"").c_str();
+        if (auto loc = T27::ParseErrorLocation(wideToUtf8(text), outputBaseDir_)) {
+            const auto targetSide = (workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor)
+                ? blitter::model::Side::Right
+                : (workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor
+                       ? blitter::model::Side::Left
+                       : blitter::model::Side::Right);
+            openFileInEditor(targetSide, loc->filePath, loc->lineNumber);
+        }
+    }
+}
+
+void MainWindow::OnNewTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    openNewTabOnSide(workspace_.activeSide());
+}
+void MainWindow::OnCloseTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) ed->closeActiveTab();
+        return;
+    }
+    closeTabOnSide(side, workspace_.activeTabIndex(side));
+}
+void MainWindow::OnNextTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) { ed->nextTab(); ed->focusActiveEditor(); }
+        return;
+    }
+    workspace_.nextTab(side);
+    if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
+        loadSideAsync(side, workspace_.state(side).location);
+    }
+    saveWindowState();
+}
+void MainWindow::OnPrevTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    const auto side = workspace_.activeSide();
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        if (auto* ed = editorForSide(side)) { ed->prevTab(); ed->focusActiveEditor(); }
+        return;
+    }
+    workspace_.prevTab(side);
+    if (workspace_.state(side).status != blitter::model::LoadStatus::Loaded) {
+        loadSideAsync(side, workspace_.state(side).location);
+    }
+    saveWindowState();
+}
+void MainWindow::OnLeftNewTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    openNewTabOnSide(blitter::model::Side::Left);
+}
+void MainWindow::OnRightNewTabClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    openNewTabOnSide(blitter::model::Side::Right);
+}
+void MainWindow::OnLayoutDualClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    saveWindowState();
+}
+void MainWindow::OnToggleSinglePaneClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.toggleSinglePane();
+    saveWindowState();
+}
+void MainWindow::OnLeftToggleSinglePaneClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Left);
+    workspace_.toggleSinglePane();
+    saveWindowState();
+}
+void MainWindow::OnRightToggleSinglePaneClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Right);
+    workspace_.toggleSinglePane();
+    saveWindowState();
+}
+void MainWindow::OnSplitResetClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.resetSplitRatio();
+    saveWindowState();
+}
+void MainWindow::OnSplit3070Click(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    workspace_.setSplitRatio(0.30);
+    saveWindowState();
+}
+void MainWindow::OnSplit5050Click(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    workspace_.setSplitRatio(0.50);
+    saveWindowState();
+}
+void MainWindow::OnSplit7030Click(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.setSplitLayout(blitter::model::SplitLayoutMode::Dual);
+    workspace_.setSplitRatio(0.70);
+    saveWindowState();
+}
+void MainWindow::OnTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.togglePaneMode(workspace_.activeSide());
+    saveWindowState();
+}
+void MainWindow::OnLeftTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Left);
+    workspace_.togglePaneMode(blitter::model::Side::Left);
+    saveWindowState();
+}
+void MainWindow::OnRightTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Right);
+    workspace_.togglePaneMode(blitter::model::Side::Right);
+    saveWindowState();
+}
+void MainWindow::OnCenterSplitterDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {
+    workspace_.resetSplitRatio();
+    saveWindowState();
+}
+
+
+} // namespace winrt::BlitterApp::implementation

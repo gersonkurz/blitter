@@ -1,5 +1,6 @@
 #include "blitter/core/AutomationPipe.hpp"
 #include "blitter/core/Paths.hpp"
+#include "blitter/core/StringUtil.hpp"
 
 #include <Windows.h>
 
@@ -9,27 +10,9 @@
 
 namespace {
 
-std::string wideToUtf8(std::wstring_view w) {
-    if (w.empty()) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
-    std::string out(static_cast<std::size_t>(n), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), n, nullptr, nullptr);
-    return out;
-}
-
-std::string jsonEscape(std::string_view s) {
-    std::string out;
-    out.reserve(s.size() + 8);
-    for (char c : s) {
-        if (c == '\\') out += "\\\\";
-        else if (c == '"') out += "\\\"";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else out.push_back(c);
-    }
-    return out;
-}
+using blitter::core::extractJsonStringField;
+using blitter::core::jsonEscape;
+using blitter::core::wideToUtf8;
 
 std::wstring resolveAbsolute(const std::wstring& input) {
     try {
@@ -49,71 +32,12 @@ int sendAndPrint(const std::string& jsonRpc) {
     return 0;
 }
 
-std::string extractJsonStringField(const std::string& json, const std::string& key) {
-    const std::string needle = "\"" + key + "\"";
-    std::size_t pos = json.find(needle);
-    while (pos != std::string::npos) {
-        const auto colon = json.find(':', pos + needle.size());
-        if (colon == std::string::npos) return {};
-        std::size_t i = colon + 1;
-        while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) ++i;
-        if (i < json.size() && json[i] == '"') {
-            std::string out;
-            ++i;
-            while (i < json.size()) {
-                if (json[i] == '\\' && i + 1 < json.size()) {
-                    const char esc = json[++i];
-                    if (esc == 'n') out.push_back('\n');
-                    else if (esc == 'r') out.push_back('\r');
-                    else if (esc == 't') out.push_back('\t');
-                    else out.push_back(esc);
-                } else if (json[i] == '"') {
-                    return out;
-                } else {
-                    out.push_back(json[i]);
-                }
-                ++i;
-            }
-            return out;
-        }
-        pos = json.find(needle, pos + needle.size());
-    }
-    return {};
-}
-
-std::string extractJsonIdLiteral(const std::string& json) {
-    const auto keyPos = json.find("\"id\"");
-    if (keyPos == std::string::npos) return {};
-    const auto colon = json.find(':', keyPos + 4);
-    if (colon == std::string::npos) return {};
-    std::size_t i = colon + 1;
-    while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) ++i;
-    if (i >= json.size()) return {};
-    if (json[i] == '"') {
-        std::size_t end = i + 1;
-        while (end < json.size()) {
-            if (json[end] == '\\' && end + 1 < json.size()) {
-                end += 2;
-                continue;
-            }
-            if (json[end] == '"') return json.substr(i, end - i + 1);
-            ++end;
-        }
-        return {};
-    }
-    std::size_t end = i;
-    while (end < json.size() && json[end] != ',' && json[end] != '}' && json[end] != ' ' && json[end] != '\t' && json[end] != '\r' && json[end] != '\n') {
-        ++end;
-    }
-    return json.substr(i, end - i);
-}
-
 int runMcpServer() {
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line.empty()) continue;
         const std::string method = extractJsonStringField(line, "method");
-        const std::string idLit = extractJsonIdLiteral(line);
+        const std::string idLit = blitter::core::extractJsonIdLiteral(line, "");
         // JSON-RPC notifications (no "id") must not receive a response.
         if (idLit.empty()) {
             continue;

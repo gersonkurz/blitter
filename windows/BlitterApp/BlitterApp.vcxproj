@@ -118,6 +118,7 @@
     <ClInclude Include="MainWindow.xaml.h">
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </ClInclude>
+    <ClInclude Include="MainWindowHelpers.h" />
     <ClInclude Include="FileEntryViewModel.h">
       <DependentUpon>FileEntryViewModel.idl</DependentUpon>
     </ClInclude>
@@ -145,6 +146,11 @@
     <ClCompile Include="MainWindow.xaml.cpp">
       <DependentUpon>MainWindow.xaml</DependentUpon>
     </ClCompile>
+    <ClCompile Include="MainWindow.Automation.cpp" />
+    <ClCompile Include="MainWindow.Editor.cpp" />
+    <ClCompile Include="MainWindow.FileOps.cpp" />
+    <ClCompile Include="MainWindow.Git.cpp" />
+    <ClCompile Include="MainWindow.Settings.cpp" />
     <ClCompile Include="FileEntryViewModel.cpp">
       <DependentUpon>FileEntryViewModel.idl</DependentUpon>
     </ClCompile>
