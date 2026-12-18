@@ -78,6 +78,8 @@ AppWindowState StateStore::load(const std::wstring& path) {
             else if (key == "col_git_width") st.colGitWidth = std::clamp(std::stod(val), 48.0, 300.0);
             else if (key == "left_recent" && !val.empty()) st.leftRecent.push_back(utf8ToWide(val));
             else if (key == "right_recent" && !val.empty()) st.rightRecent.push_back(utf8ToWide(val));
+            else if (key == "has_saved_favorites") st.hasSavedFavorites = (val == "1" || val == "true");
+            else if (key == "favorite_folder" && !val.empty()) { st.hasSavedFavorites = true; st.favoriteFolders.push_back(utf8ToWide(val)); }
             else if (key == "left_tab" && !val.empty()) st.leftTabs.push_back(utf8ToWide(val));
             else if (key == "right_tab" && !val.empty()) st.rightTabs.push_back(utf8ToWide(val));
             else if (key == "left_active_tab") st.leftActiveTab = std::max(0, std::stoi(val));
@@ -128,6 +130,12 @@ bool StateStore::save(const AppWindowState& state, const std::wstring& path) {
     }
     for (const auto& p : state.rightRecent) {
         out << "right_recent=" << wideToUtf8(p) << "\n";
+    }
+    if (state.hasSavedFavorites) {
+        out << "has_saved_favorites=1\n";
+        for (const auto& f : state.favoriteFolders) {
+            out << "favorite_folder=" << wideToUtf8(f) << "\n";
+        }
     }
     for (const auto& p : state.leftTabs) {
         out << "left_tab=" << wideToUtf8(p) << "\n";

@@ -312,6 +312,10 @@ void MainWindow::chooseFontDialog(bool fixedPitchOnly) {
 }
 
 void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    openSettingsWindow(0);
+}
+
+void MainWindow::openSettingsWindow(int initialTab) {
     const std::wstring winKey = L"settings";
     if (focusChildWindowIfOpen(winKey)) return;
 
@@ -324,6 +328,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
         std::wstring themeDark;
         std::wstring dateFormat;
         std::wstring dragDrop;
+        std::vector<std::wstring> favoriteFolders;
         bool confirmDelete = true;
         bool gitColors = true;
         bool showHidden = false;
@@ -344,6 +349,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
         s.themeDark = workspace_.settings().theme.dark;
         s.dateFormat = workspace_.settings().files.dateFormat;
         s.dragDrop = workspace_.settings().files.dragDrop;
+        s.favoriteFolders = workspace_.settings().favoriteFolders;
         s.confirmDelete = workspace_.settings().files.confirmDelete;
         s.gitColors = workspace_.settings().files.gitColors;
         s.showHidden = workspace_.showsHiddenFiles();
@@ -448,6 +454,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     };
     const std::vector<CategoryDef> categories = {
         {L"General & Files", L"\uE8B7"},
+        {L"Favorites",       L"\uE734"},
         {L"Appearance",      L"\uE790"},
         {L"Editor",          L"\uE70F"},
         {L"Tools & Diff",    L"\uE756"},
@@ -467,7 +474,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
         row.Children().Append(lbl);
         navList.Items().Append(row);
     }
-    navList.SelectedIndex(0);
+    navList.SelectedIndex(std::clamp(initialTab, 0, static_cast<int>(categories.size()) - 1));
     Grid::SetRow(navList, 1);
     sidebarGrid.Children().Append(navList);
     sidebarBorder.Child(sidebarGrid);
@@ -568,6 +575,9 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
         strong->setMonoFontFamily(snap.monoFontFamily);
         strong->setFontSize(snap.fontSize);
         strong->setRowSpacing(snap.rowSpacing);
+        if (strong->workspace_.settings().favoriteFolders != snap.favoriteFolders) {
+            strong->setFavoriteFolders(snap.favoriteFolders, false);
+        }
         strong->applyTheme();
 
         if (persist) {
@@ -715,7 +725,145 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     });
     addCard(0, L"Date Format", L"Format pattern for modified timestamps (e.g. dd.MM.yyyy HH:mm).", L"date time timestamp modified format", dateFormatBox);
 
-    // ---- Tab 1: Appearance ----
+    // ---- Tab 1: Favorites ----
+    {
+        Border favCard;
+        favCard.CornerRadius({6, 6, 6, 6});
+        favCard.Padding({14, 12, 14, 12});
+        favCard.BorderThickness({1, 1, 1, 1});
+        if (cardBg) favCard.Background(cardBg);
+        if (cardBorder) favCard.BorderBrush(cardBorder);
+
+        StackPanel favLayout;
+        favLayout.Spacing(10);
+
+        TextBlock favHdr; favHdr.Text(L"Favorite Folders"); favHdr.FontSize(13.5); favHdr.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+        TextBlock favSub; favSub.Text(L"Favorites appear at the top of both folder trees and in every path dropdown. Reorder, add, or remove folders below.");
+        favSub.FontSize(12); favSub.Opacity(0.75); favSub.TextWrapping(TextWrapping::Wrap);
+        favLayout.Children().Append(favHdr);
+        favLayout.Children().Append(favSub);
+
+        ListView favList;
+        favList.Height(220);
+        favList.SelectionMode(ListViewSelectionMode::Single);
+        favList.BorderThickness({1, 1, 1, 1});
+        if (cardBorder) favList.BorderBrush(cardBorder);
+        favList.CornerRadius({4, 4, 4, 4});
+
+        auto rebuildFavList = [draft, favList](int selectIdx = -1) {
+            favList.Items().Clear();
+            for (const auto& f : draft->favoriteFolders) {
+                const auto expanded = blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(f));
+                const auto name = blitter::core::Paths::fileName(expanded);
+                StackPanel row;
+                row.Orientation(Orientation::Horizontal);
+                row.Spacing(8);
+                row.Padding({4, 2, 4, 2});
+                FontIcon ic; ic.Glyph(L"\uE735"); ic.FontSize(12); ic.VerticalAlignment(VerticalAlignment::Center);
+                TextBlock title; title.Text(hstring(name.empty() ? expanded : name));
+                title.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); title.VerticalAlignment(VerticalAlignment::Center);
+                TextBlock pathTxt; pathTxt.Text(hstring(expanded)); pathTxt.Opacity(0.7); pathTxt.FontSize(11.5); pathTxt.VerticalAlignment(VerticalAlignment::Center);
+                row.Children().Append(ic);
+                row.Children().Append(title);
+                row.Children().Append(pathTxt);
+                favList.Items().Append(row);
+            }
+            if (selectIdx >= 0 && selectIdx < static_cast<int>(draft->favoriteFolders.size())) {
+                favList.SelectedIndex(selectIdx);
+            }
+        };
+        rebuildFavList();
+        favLayout.Children().Append(favList);
+
+        // Quick add bar: Add Left / Add Right / Move Up / Move Down / Remove
+        StackPanel actionRow;
+        actionRow.Orientation(Orientation::Horizontal);
+        actionRow.Spacing(6);
+
+        auto addFavoritePath = [draft, rebuildFavList, markDirty](const std::wstring& rawPath) {
+            const auto norm = blitter::core::Paths::normalize(rawPath);
+            if (norm.empty()) return;
+            const auto normLow = lowerStr(norm);
+            for (const auto& existing : draft->favoriteFolders) {
+                if (lowerStr(blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(existing))) == normLow) return;
+            }
+            draft->favoriteFolders.push_back(norm);
+            rebuildFavList(static_cast<int>(draft->favoriteFolders.size()) - 1);
+            markDirty();
+        };
+
+        Button addLeftBtn; addLeftBtn.Content(box_value(L"+ Current Left"));
+        addLeftBtn.Click([weakSelf, addFavoritePath](auto&&, auto&&) {
+            if (auto s = weakSelf.get()) addFavoritePath(s->workspace_.state(blitter::model::Side::Left).location);
+        });
+        Button addRightBtn; addRightBtn.Content(box_value(L"+ Current Right"));
+        addRightBtn.Click([weakSelf, addFavoritePath](auto&&, auto&&) {
+            if (auto s = weakSelf.get()) addFavoritePath(s->workspace_.state(blitter::model::Side::Right).location);
+        });
+        Button upBtn; upBtn.Content(box_value(L"Move Up"));
+        upBtn.Click([draft, favList, rebuildFavList, markDirty](auto&&, auto&&) {
+            const int idx = favList.SelectedIndex();
+            if (idx <= 0 || idx >= static_cast<int>(draft->favoriteFolders.size())) return;
+            std::swap(draft->favoriteFolders[static_cast<std::size_t>(idx)], draft->favoriteFolders[static_cast<std::size_t>(idx - 1)]);
+            rebuildFavList(idx - 1);
+            markDirty();
+        });
+        Button downBtn; downBtn.Content(box_value(L"Move Down"));
+        downBtn.Click([draft, favList, rebuildFavList, markDirty](auto&&, auto&&) {
+            const int idx = favList.SelectedIndex();
+            if (idx < 0 || idx + 1 >= static_cast<int>(draft->favoriteFolders.size())) return;
+            std::swap(draft->favoriteFolders[static_cast<std::size_t>(idx)], draft->favoriteFolders[static_cast<std::size_t>(idx + 1)]);
+            rebuildFavList(idx + 1);
+            markDirty();
+        });
+        Button removeBtn; removeBtn.Content(box_value(L"Remove"));
+        removeBtn.Click([draft, favList, rebuildFavList, markDirty](auto&&, auto&&) {
+            const int idx = favList.SelectedIndex();
+            if (idx < 0 || idx >= static_cast<int>(draft->favoriteFolders.size())) return;
+            draft->favoriteFolders.erase(draft->favoriteFolders.begin() + idx);
+            rebuildFavList(std::min(idx, static_cast<int>(draft->favoriteFolders.size()) - 1));
+            markDirty();
+        });
+        actionRow.Children().Append(addLeftBtn);
+        actionRow.Children().Append(addRightBtn);
+        actionRow.Children().Append(upBtn);
+        actionRow.Children().Append(downBtn);
+        actionRow.Children().Append(removeBtn);
+        favLayout.Children().Append(actionRow);
+
+        // Add custom path row
+        Grid addCustomGrid;
+        addCustomGrid.ColumnSpacing(8);
+        ColumnDefinition ac0; ac0.Width(GridLength{1.0, GridUnitType::Star});
+        ColumnDefinition ac1; ac1.Width(GridLength{0.0, GridUnitType::Auto});
+        addCustomGrid.ColumnDefinitions().Append(ac0);
+        addCustomGrid.ColumnDefinitions().Append(ac1);
+
+        TextBox customPathBox;
+        customPathBox.PlaceholderText(L"Type or paste a folder path (e.g. C:\\Projects)\u2026");
+        Grid::SetColumn(customPathBox, 0);
+        Button addCustomBtn; addCustomBtn.Content(box_value(L"Add Path"));
+        addCustomBtn.Click([customPathBox, addFavoritePath](auto&&, auto&&) {
+            addFavoritePath(customPathBox.Text().c_str());
+            customPathBox.Text(L"");
+        });
+        Grid::SetColumn(addCustomBtn, 1);
+        addCustomGrid.Children().Append(customPathBox);
+        addCustomGrid.Children().Append(addCustomBtn);
+        favLayout.Children().Append(addCustomGrid);
+
+        favCard.Child(favLayout);
+        SettingCard sc;
+        sc.categoryIndex = 1;
+        sc.categoryName = categories[1].title;
+        sc.title = L"Favorite Folders";
+        sc.description = L"Manage favorite folders shown in folder trees and path dropdowns.";
+        sc.keywords = L"favorites bookmarks folders star pin reorder";
+        sc.card = favCard;
+        cards->push_back(std::move(sc));
+    }
+
+    // ---- Tab 2: Appearance ----
     StackPanel uiFontCtrl;
     uiFontCtrl.Orientation(Orientation::Horizontal);
     uiFontCtrl.Spacing(8);
@@ -730,7 +878,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     });
     uiFontCtrl.Children().Append(uiFontVal);
     uiFontCtrl.Children().Append(chooseUiFontBtn);
-    addCard(1, L"Normal UI Font", L"Font family used for file names, folder trees, and chrome.", L"font typeface ui normal family", uiFontCtrl);
+    addCard(2, L"Normal UI Font", L"Font family used for file names, folder trees, and chrome.", L"font typeface ui normal family", uiFontCtrl);
 
     StackPanel monoFontCtrl;
     monoFontCtrl.Orientation(Orientation::Horizontal);
@@ -745,7 +893,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     });
     monoFontCtrl.Children().Append(monoFontVal);
     monoFontCtrl.Children().Append(chooseMonoFontBtn);
-    addCard(1, L"Fixed-Width Font", L"Monospace font used for file sizes, dates, paths, and the integrated editor.", L"font monospace fixed width consolas editor", monoFontCtrl);
+    addCard(2, L"Fixed-Width Font", L"Monospace font used for file sizes, dates, paths, and the integrated editor.", L"font monospace fixed width consolas editor", monoFontCtrl);
 
     StackPanel fontSizeCtrl;
     fontSizeCtrl.Orientation(Orientation::Horizontal);
@@ -765,7 +913,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     });
     fontSizeCtrl.Children().Append(fontSizeSlider);
     fontSizeCtrl.Children().Append(fontSizeLbl);
-    addCard(1, L"Font Size", L"Adjust list, tree, and editor font size (also Ctrl+Mousewheel).", L"font size zoom scale pt", fontSizeCtrl);
+    addCard(2, L"Font Size", L"Adjust list, tree, and editor font size (also Ctrl+Mousewheel).", L"font size zoom scale pt", fontSizeCtrl);
 
     std::vector<std::pair<std::wstring, std::wstring>> themeEntries = {
         {L"system", L"Use Windows setting"},
@@ -804,9 +952,9 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
         }
         markDirty();
     });
-    addCard(1, L"Color Scheme", L"Base16 / Base24 color palette synced across file lists, chrome, and Scintilla.", L"theme colors dark light base16 palette", themeCombo);
+    addCard(2, L"Color Scheme", L"Base16 / Base24 color palette synced across file lists, chrome, and Scintilla.", L"theme colors dark light base16 palette", themeCombo);
 
-    // ---- Tab 2: Editor ----
+    // ---- Tab 3: Editor ----
     Button toggleWrapBtn; toggleWrapBtn.Content(box_value(L"Toggle Word Wrap"));
     toggleWrapBtn.Click([weakSelf](auto&&, auto&&) {
         if (auto s = weakSelf.get()) {
@@ -814,7 +962,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
             if (s->rightEditor_) s->rightEditor_->toggleWordWrap();
         }
     });
-    addCard(2, L"Editor Word Wrap", L"Toggle soft word wrapping in embedded Scintilla editor panes (Alt+Z).", L"editor scintilla wrap lines", toggleWrapBtn);
+    addCard(3, L"Editor Word Wrap", L"Toggle soft word wrapping in embedded Scintilla editor panes (Alt+Z).", L"editor scintilla wrap lines", toggleWrapBtn);
 
     Button resetZoomBtn; resetZoomBtn.Content(box_value(L"Reset Editor Zoom"));
     resetZoomBtn.Click([weakSelf](auto&&, auto&&) {
@@ -823,12 +971,12 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
             if (s->rightEditor_) s->rightEditor_->resetZoom();
         }
     });
-    addCard(2, L"Editor Zoom", L"Reset Scintilla zoom level to match the configured Fixed-Width Font size.", L"editor zoom scintilla reset", resetZoomBtn);
+    addCard(3, L"Editor Zoom", L"Reset Scintilla zoom level to match the configured Fixed-Width Font size.", L"editor zoom scintilla reset", resetZoomBtn);
 
     TextBlock largeFileInfo; largeFileInfo.Text(L"20 MB (auto)"); largeFileInfo.Opacity(0.8);
-    addCard(2, L"Large File Mode", L"Files above 20 MB stream asynchronously via Scintilla ILoader with lexing/wrap disabled.", L"editor large file threshold performance iloader", largeFileInfo);
+    addCard(3, L"Large File Mode", L"Files above 20 MB stream asynchronously via Scintilla ILoader with lexing/wrap disabled.", L"editor large file threshold performance iloader", largeFileInfo);
 
-    // ---- Tab 3: Tools & Diff ----
+    // ---- Tab 4: Tools & Diff ----
     const auto diffTool = blitter::core::DiffTools::detectAuto();
     TextBlock diffVal;
     diffVal.Text(hstring(diffTool.has_value() ? diffTool->name : L"None detected"));
@@ -836,20 +984,20 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     const std::wstring diffDesc = diffTool.has_value()
         ? (L"Detected at: " + diffTool->executablePath)
         : L"Install Beyond Compare, WinMerge, or VS Code to enable Compare Files & Folders.";
-    addCard(3, L"Compare / Diff Tool", diffDesc.c_str(), L"diff compare beyond compare winmerge vscode", diffVal);
+    addCard(4, L"Compare / Diff Tool", diffDesc.c_str(), L"diff compare beyond compare winmerge vscode", diffVal);
 
     TextBlock toolsCountLbl;
     toolsCountLbl.Text(hstring(std::to_wstring(workspace_.settings().tools.size()) + L" configured"));
     toolsCountLbl.Opacity(0.85);
-    addCard(3, L"External Tools", L"Custom tools defined in [tools.*] sections of settings.toml appear in the Tools and context menus.", L"tools external terminal vscode", toolsCountLbl);
+    addCard(4, L"External Tools", L"Custom tools defined in [tools.*] sections of settings.toml appear in the Tools and context menus.", L"tools external terminal vscode", toolsCountLbl);
 
     Button openTomlBtn; openTomlBtn.Content(box_value(L"Open settings.toml"));
     openTomlBtn.Click([weakSelf](auto&&, auto&&) {
         if (auto s = weakSelf.get()) s->OnOpenSettingsFileClick(nullptr, nullptr);
     });
-    addCard(3, L"Settings File (settings.toml)", blitter::core::Paths::defaultSettingsPath().c_str(), L"toml config file settings path", openTomlBtn);
+    addCard(4, L"Settings File (settings.toml)", blitter::core::Paths::defaultSettingsPath().c_str(), L"toml config file settings path", openTomlBtn);
 
-    // ---- Tab 4: Git ----
+    // ---- Tab 5: Git ----
     ToggleSwitch gitColorsToggle;
     gitColorsToggle.OnContent(box_value(L"Enabled"));
     gitColorsToggle.OffContent(box_value(L"Disabled"));
@@ -859,10 +1007,10 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
         draft->gitColors = gitColorsToggle.IsOn();
         markDirty();
     });
-    addCard(4, L"Git Status Colors & Column", L"Color working-copy files and folders by Git status and show ahead/behind counts.", L"git colors status column working copy", gitColorsToggle);
+    addCard(5, L"Git Status Colors & Column", L"Color working-copy files and folders by Git status and show ahead/behind counts.", L"git colors status column working copy", gitColorsToggle);
 
     TextBlock gitExeLbl; gitExeLbl.Text(L"Detecting\u2026"); gitExeLbl.Opacity(0.85);
-    addCard(4, L"Git Executable", L"Blitter invokes git.exe in background tasks for status, Log, Commit, Sync, Clone, and Clean.", L"git exe path binary", gitExeLbl);
+    addCard(5, L"Git Executable", L"Blitter invokes git.exe in background tasks for status, Log, Commit, Sync, Clone, and Clean.", L"git exe path binary", gitExeLbl);
     {
         auto disp = settingsWin.DispatcherQueue();
         std::thread([disp, gitExeLbl]() {

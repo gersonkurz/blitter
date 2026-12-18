@@ -149,6 +149,11 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnLeftUpClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnLeftPathSubmitted(Microsoft::UI::Xaml::Controls::ComboBox const&, Microsoft::UI::Xaml::Controls::ComboBoxTextSubmittedEventArgs const&);
     void OnLeftPathSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnLeftBreadcrumbEmptyPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnLeftPathLostFocus(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnLeftPathKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnLeftFavoriteToggleClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnLeftPathDropdownClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnLeftTreeItemInvoked(Microsoft::UI::Xaml::Controls::TreeView const&, Microsoft::UI::Xaml::Controls::TreeViewItemInvokedEventArgs const&);
     void OnLeftListDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
     void OnLeftSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
@@ -163,6 +168,11 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnRightUpClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRightPathSubmitted(Microsoft::UI::Xaml::Controls::ComboBox const&, Microsoft::UI::Xaml::Controls::ComboBoxTextSubmittedEventArgs const&);
     void OnRightPathSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
+    void OnRightBreadcrumbEmptyPressed(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const&);
+    void OnRightPathLostFocus(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRightPathKeyDown(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::KeyRoutedEventArgs const&);
+    void OnRightFavoriteToggleClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnRightPathDropdownClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRightTreeItemInvoked(Microsoft::UI::Xaml::Controls::TreeView const&, Microsoft::UI::Xaml::Controls::TreeViewItemInvokedEventArgs const&);
     void OnRightListDoubleTapped(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Input::DoubleTappedRoutedEventArgs const&);
     void OnRightSelectionChanged(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::Controls::SelectionChangedEventArgs const&);
@@ -203,6 +213,14 @@ private:
     void applyTheme();
     void applyThemeToChrome();
     void applyPathBoxStyling();
+    void renderBreadcrumbs(blitter::model::Side side);
+    void enterPathEditMode(blitter::model::Side side);
+    void exitPathEditMode(blitter::model::Side side);
+    void showPathDropdown(blitter::model::Side side);
+    bool isFavoriteFolder(const std::wstring& path) const;
+    void toggleFavoriteFolder(const std::wstring& path);
+    void setFavoriteFolders(std::vector<std::wstring> folders, bool persist = true);
+    void openSettingsWindow(int initialTab = 0);
     void applyColumnWidths();
     void updateSortHeaders(blitter::model::Side side);
     void updateTreeFontRecursive(Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel> const& nodes);
@@ -327,6 +345,9 @@ private:
     bool rightForceRefresh_ = false;
     bool updatingSelection_ = false;
     bool updatingPathBox_ = false;
+    bool hasCustomFavorites_ = false;
+    std::wstring leftBreadcrumbSignature_;
+    std::wstring rightBreadcrumbSignature_;
 };
 
 } // namespace winrt::BlitterApp::implementation

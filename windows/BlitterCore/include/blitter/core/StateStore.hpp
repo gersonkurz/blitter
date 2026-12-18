@@ -29,6 +29,8 @@ struct AppWindowState {
     double colGitWidth = 84.0;
     std::vector<std::wstring> leftRecent;
     std::vector<std::wstring> rightRecent;
+    std::vector<std::wstring> favoriteFolders;
+    bool hasSavedFavorites = false;
     std::vector<std::wstring> leftTabs;
     std::vector<std::wstring> rightTabs;
     int leftActiveTab = 0;

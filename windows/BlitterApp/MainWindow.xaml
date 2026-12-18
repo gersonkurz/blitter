@@ -389,8 +389,32 @@
                     <Button x:Name="LeftUpButton" Grid.Column="2" Click="OnLeftUpClick" ToolTipService.ToolTip="Parent Folder (Alt+Up)">
                         <FontIcon Glyph="&#xE74A;" FontSize="12" />
                     </Button>
-                    <ComboBox x:Name="LeftPathBox" Grid.Column="3" IsEditable="True" HorizontalAlignment="Stretch"
-                              TextSubmitted="OnLeftPathSubmitted" SelectionChanged="OnLeftPathSelectionChanged" />
+                    <Grid Grid.Column="3" ColumnSpacing="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="LeftBreadcrumbBar" Grid.Column="0" CornerRadius="4"
+                                BorderThickness="1" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                Background="{ThemeResource TextControlBackgroundFocused}"
+                                Padding="4,0" MinHeight="32" PointerPressed="OnLeftBreadcrumbEmptyPressed">
+                            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" VerticalAlignment="Center">
+                                <StackPanel x:Name="LeftBreadcrumbStack" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" />
+                            </ScrollViewer>
+                        </Border>
+                        <ComboBox x:Name="LeftPathBox" Grid.Column="0" Visibility="Collapsed" IsEditable="True" HorizontalAlignment="Stretch"
+                                  TextSubmitted="OnLeftPathSubmitted" SelectionChanged="OnLeftPathSelectionChanged"
+                                  LostFocus="OnLeftPathLostFocus" KeyDown="OnLeftPathKeyDown" />
+                        <Button x:Name="LeftFavoriteButton" Grid.Column="1" Click="OnLeftFavoriteToggleClick" Padding="7,6"
+                                ToolTipService.ToolTip="Add / Remove Favorite">
+                            <FontIcon x:Name="LeftFavoriteIcon" Glyph="&#xE734;" FontSize="12" />
+                        </Button>
+                        <Button x:Name="LeftPathDropdownButton" Grid.Column="2" Click="OnLeftPathDropdownClick" Padding="7,6"
+                                ToolTipService.ToolTip="Favorites &amp; Recent Folders (Ctrl+Y)">
+                            <FontIcon Glyph="&#xE70D;" FontSize="11" />
+                        </Button>
+                    </Grid>
                 </Grid>
 
                 <Grid Grid.Row="1">
@@ -557,8 +581,32 @@
                     <Button x:Name="RightUpButton" Grid.Column="2" Click="OnRightUpClick" ToolTipService.ToolTip="Parent Folder (Alt+Up)">
                         <FontIcon Glyph="&#xE74A;" FontSize="12" />
                     </Button>
-                    <ComboBox x:Name="RightPathBox" Grid.Column="3" IsEditable="True" HorizontalAlignment="Stretch"
-                              TextSubmitted="OnRightPathSubmitted" SelectionChanged="OnRightPathSelectionChanged" />
+                    <Grid Grid.Column="3" ColumnSpacing="2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="RightBreadcrumbBar" Grid.Column="0" CornerRadius="4"
+                                BorderThickness="1" BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                Background="{ThemeResource TextControlBackgroundFocused}"
+                                Padding="4,0" MinHeight="32" PointerPressed="OnRightBreadcrumbEmptyPressed">
+                            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" VerticalAlignment="Center">
+                                <StackPanel x:Name="RightBreadcrumbStack" Orientation="Horizontal" Spacing="1" VerticalAlignment="Center" />
+                            </ScrollViewer>
+                        </Border>
+                        <ComboBox x:Name="RightPathBox" Grid.Column="0" Visibility="Collapsed" IsEditable="True" HorizontalAlignment="Stretch"
+                                  TextSubmitted="OnRightPathSubmitted" SelectionChanged="OnRightPathSelectionChanged"
+                                  LostFocus="OnRightPathLostFocus" KeyDown="OnRightPathKeyDown" />
+                        <Button x:Name="RightFavoriteButton" Grid.Column="1" Click="OnRightFavoriteToggleClick" Padding="7,6"
+                                ToolTipService.ToolTip="Add / Remove Favorite">
+                            <FontIcon x:Name="RightFavoriteIcon" Glyph="&#xE734;" FontSize="12" />
+                        </Button>
+                        <Button x:Name="RightPathDropdownButton" Grid.Column="2" Click="OnRightPathDropdownClick" Padding="7,6"
+                                ToolTipService.ToolTip="Favorites &amp; Recent Folders (Ctrl+Y)">
+                            <FontIcon Glyph="&#xE70D;" FontSize="11" />
+                        </Button>
+                    </Grid>
                 </Grid>
 
                 <Grid Grid.Row="1">

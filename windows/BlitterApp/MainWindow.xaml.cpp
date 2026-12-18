@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iomanip>
 #include <sstream>
+#include <unordered_set>
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
@@ -148,6 +149,10 @@ MainWindow::MainWindow()
 
     if (!saved.themeLight.empty()) settings.theme.light = saved.themeLight;
     if (!saved.themeDark.empty()) settings.theme.dark = saved.themeDark;
+    if (saved.hasSavedFavorites) {
+        hasCustomFavorites_ = true;
+        settings.favoriteFolders = saved.favoriteFolders;
+    }
     dragCopies_ = (lowerStr(settings.files.dragDrop) == L"copy");
     DragCopiesMenuItem().IsChecked(dragCopies_);
     workspace_.setSettings(std::move(settings));
@@ -380,6 +385,10 @@ void MainWindow::saveWindowState() {
     st.colGitWidth = colGitWidth_;
     st.leftRecent = workspace_.state(blitter::model::Side::Left).recentFolders;
     st.rightRecent = workspace_.state(blitter::model::Side::Right).recentFolders;
+    if (hasCustomFavorites_) {
+        st.hasSavedFavorites = true;
+        st.favoriteFolders = workspace_.settings().favoriteFolders;
+    }
     for (std::size_t i = 0; i < workspace_.tabCount(blitter::model::Side::Left); ++i) {
         st.leftTabs.push_back(workspace_.tabState(blitter::model::Side::Left, i).location);
     }
@@ -531,6 +540,271 @@ void MainWindow::applyPathBoxStyling() {
     };
     styleOne(LeftPathBox());
     styleOne(RightPathBox());
+    if (surfaceBrush) {
+        LeftBreadcrumbBar().Background(surfaceBrush);
+        RightBreadcrumbBar().Background(surfaceBrush);
+    }
+    leftBreadcrumbSignature_.clear();
+    rightBreadcrumbSignature_.clear();
+    renderBreadcrumbs(blitter::model::Side::Left);
+    renderBreadcrumbs(blitter::model::Side::Right);
+}
+
+bool MainWindow::isFavoriteFolder(const std::wstring& path) const {
+    const std::wstring norm = lowerStr(blitter::core::Paths::normalize(path));
+    if (norm.empty()) return false;
+    for (const auto& fav : workspace_.settings().favoriteFolders) {
+        const std::wstring favNorm = lowerStr(blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(fav)));
+        if (favNorm == norm) return true;
+    }
+    return false;
+}
+
+void MainWindow::setFavoriteFolders(std::vector<std::wstring> folders, bool persist) {
+    auto s = workspace_.settings();
+    s.favoriteFolders = std::move(folders);
+    workspace_.setSettings(std::move(s));
+    hasCustomFavorites_ = true;
+    populateTreeRoots(LeftTreeView());
+    populateTreeRoots(RightTreeView());
+    leftBreadcrumbSignature_.clear();
+    rightBreadcrumbSignature_.clear();
+    renderBreadcrumbs(blitter::model::Side::Left);
+    renderBreadcrumbs(blitter::model::Side::Right);
+    if (persist) saveWindowState();
+}
+
+void MainWindow::toggleFavoriteFolder(const std::wstring& path) {
+    const std::wstring norm = blitter::core::Paths::normalize(path);
+    const std::wstring normLow = lowerStr(norm);
+    if (normLow.empty()) return;
+
+    auto favs = workspace_.settings().favoriteFolders;
+    auto it = std::find_if(favs.begin(), favs.end(), [&](const std::wstring& f) {
+        return lowerStr(blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(f))) == normLow;
+    });
+    if (it != favs.end()) {
+        favs.erase(it);
+    } else {
+        favs.push_back(norm);
+    }
+    setFavoriteFolders(std::move(favs), true);
+}
+
+void MainWindow::renderBreadcrumbs(blitter::model::Side side) {
+    const bool isLeft = (side == blitter::model::Side::Left);
+    const std::wstring loc = blitter::core::Paths::normalize(workspace_.state(side).location);
+    const bool isFav = isFavoriteFolder(loc);
+
+    auto favIcon = isLeft ? LeftFavoriteIcon() : RightFavoriteIcon();
+    auto favBtn = isLeft ? LeftFavoriteButton() : RightFavoriteButton();
+    favIcon.Glyph(isFav ? L"\uE735" : L"\uE734");
+    if (isFav) {
+        if (auto accent = Application::Current().Resources().TryLookup(box_value(L"AccentTextFillColorPrimaryBrush")).try_as<Brush>()) {
+            favIcon.Foreground(accent);
+        }
+        ToolTipService::SetToolTip(favBtn, box_value(L"Remove from Favorites"));
+    } else {
+        favIcon.ClearValue(IconElement::ForegroundProperty());
+        ToolTipService::SetToolTip(favBtn, box_value(L"Add to Favorites"));
+    }
+
+    auto& sig = isLeft ? leftBreadcrumbSignature_ : rightBreadcrumbSignature_;
+    const std::wstring nextSig = loc + L"|" + fontFamilyName_ + L"|" + (isFav ? L"1" : L"0");
+    if (sig == nextSig) return;
+    sig = nextSig;
+
+    auto stack = isLeft ? LeftBreadcrumbStack() : RightBreadcrumbStack();
+    stack.Children().Clear();
+
+    // Split path into clickable ancestor segments (supports C:\a\b and \\server\share\a\b)
+    std::vector<std::pair<std::wstring, std::wstring>> segments;
+    if (loc.size() >= 2 && loc[0] == L'\\' && loc[1] == L'\\') {
+        const auto s1 = loc.find(L'\\', 2);
+        const auto s2 = (s1 != std::wstring::npos) ? loc.find(L'\\', s1 + 1) : std::wstring::npos;
+        const std::wstring uncRoot = (s2 != std::wstring::npos) ? loc.substr(0, s2) : loc;
+        segments.emplace_back(uncRoot, uncRoot);
+        if (s2 != std::wstring::npos) {
+            std::wstring cur = uncRoot;
+            std::size_t pos = s2 + 1;
+            while (pos < loc.size()) {
+                const auto next = loc.find(L'\\', pos);
+                const auto part = (next == std::wstring::npos) ? loc.substr(pos) : loc.substr(pos, next - pos);
+                if (!part.empty()) {
+                    cur += L"\\" + part;
+                    segments.emplace_back(part, cur);
+                }
+                if (next == std::wstring::npos) break;
+                pos = next + 1;
+            }
+        }
+    } else if (loc.size() >= 2 && loc[1] == L':') {
+        const std::wstring driveRoot = loc.substr(0, 2) + L"\\";
+        segments.emplace_back(driveRoot, driveRoot);
+        std::wstring cur = driveRoot;
+        std::size_t pos = (loc.size() > 2 && loc[2] == L'\\') ? 3 : 2;
+        while (pos < loc.size()) {
+            const auto next = loc.find(L'\\', pos);
+            const auto part = (next == std::wstring::npos) ? loc.substr(pos) : loc.substr(pos, next - pos);
+            if (!part.empty()) {
+                cur = blitter::core::Paths::join(cur, part);
+                segments.emplace_back(part, cur);
+            }
+            if (next == std::wstring::npos) break;
+            pos = next + 1;
+        }
+    } else if (!loc.empty()) {
+        segments.emplace_back(loc, loc);
+    }
+
+    FontFamily uiFont{hstring(fontFamilyName_.empty() ? L"Segoe UI" : fontFamilyName_)};
+    auto transparent = SolidColorBrush(Windows::UI::Colors::Transparent());
+
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        if (i > 0) {
+            FontIcon sep;
+            sep.Glyph(L"\uE76C");
+            sep.FontSize(9);
+            sep.Opacity(0.5);
+            sep.VerticalAlignment(VerticalAlignment::Center);
+            sep.Margin({1, 0, 1, 0});
+            stack.Children().Append(sep);
+        }
+        const bool isLast = (i + 1 == segments.size());
+        Button segBtn;
+        segBtn.Content(box_value(hstring(segments[i].first)));
+        segBtn.FontFamily(uiFont);
+        segBtn.FontSize(12.5);
+        segBtn.FontWeight(isLast ? Windows::UI::Text::FontWeights::SemiBold() : Windows::UI::Text::FontWeights::Normal());
+        segBtn.Background(transparent);
+        segBtn.BorderThickness({0, 0, 0, 0});
+        segBtn.Padding({5, 2, 5, 2});
+        segBtn.MinHeight(24);
+        segBtn.VerticalAlignment(VerticalAlignment::Center);
+        ToolTipService::SetToolTip(segBtn, box_value(hstring(segments[i].second)));
+        const std::wstring targetPath = segments[i].second;
+        segBtn.Click([this, side, targetPath](auto&&, auto&&) {
+            workspace_.activate(side);
+            if (lowerStr(blitter::core::Paths::normalize(workspace_.state(side).location)) != lowerStr(targetPath)) {
+                const auto dest = workspace_.navigate(side, targetPath);
+                loadSideAsync(side, dest);
+            }
+        });
+        stack.Children().Append(segBtn);
+    }
+}
+
+void MainWindow::enterPathEditMode(blitter::model::Side side) {
+    workspace_.activate(side);
+    const bool isLeft = (side == blitter::model::Side::Left);
+    auto bar = isLeft ? LeftBreadcrumbBar() : RightBreadcrumbBar();
+    auto box = isLeft ? LeftPathBox() : RightPathBox();
+
+    bar.Visibility(Visibility::Collapsed);
+    box.Visibility(Visibility::Visible);
+    updatingPathBox_ = true;
+    box.Text(hstring(workspace_.state(side).location));
+    updatingPathBox_ = false;
+    box.Focus(FocusState::Programmatic);
+    applyPathBoxStyling();
+    auto dispatcher = DispatcherQueue();
+    dispatcher.TryEnqueue([box]() {
+        if (auto tb = findDescendantTextBox(box)) {
+            tb.Focus(FocusState::Programmatic);
+            tb.SelectAll();
+        }
+    });
+}
+
+void MainWindow::exitPathEditMode(blitter::model::Side side) {
+    const bool isLeft = (side == blitter::model::Side::Left);
+    auto bar = isLeft ? LeftBreadcrumbBar() : RightBreadcrumbBar();
+    auto box = isLeft ? LeftPathBox() : RightPathBox();
+    box.Visibility(Visibility::Collapsed);
+    bar.Visibility(Visibility::Visible);
+}
+
+void MainWindow::showPathDropdown(blitter::model::Side side) {
+    workspace_.activate(side);
+    const bool isLeft = (side == blitter::model::Side::Left);
+    const auto& st = workspace_.state(side);
+    const std::wstring curNorm = lowerStr(blitter::core::Paths::normalize(st.location));
+
+    // Helper: true if `candidateLow` is the current path or an ancestor of it (already in clickable breadcrumbs).
+    auto isSameOrAncestorOfCurrent = [&](const std::wstring& candidateLow) -> bool {
+        if (candidateLow == curNorm) return true;
+        if (curNorm.size() > candidateLow.size() && curNorm.starts_with(candidateLow)) {
+            if (!candidateLow.empty() && (candidateLow.back() == L'\\' || curNorm[candidateLow.size()] == L'\\')) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    MenuFlyout flyout;
+    std::unordered_set<std::wstring> shownPaths;
+
+    // 1. Favorites section
+    const auto& favs = workspace_.settings().favoriteFolders;
+    if (!favs.empty()) {
+        MenuFlyoutItem hdr;
+        hdr.Text(L"Favorites");
+        hdr.IsEnabled(false);
+        flyout.Items().Append(hdr);
+
+        for (const auto& rawFav : favs) {
+            const std::wstring expanded = blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(rawFav));
+            const std::wstring low = lowerStr(expanded);
+            if (low.empty() || !shownPaths.insert(low).second) continue;
+            const std::wstring name = blitter::core::Paths::fileName(expanded);
+            const std::wstring label = name.empty() ? expanded : (name + L"   (" + expanded + L")");
+            flyout.Items().Append(makeFlyoutItem(label.c_str(), L"\uE735", [this, side, expanded]() {
+                const auto dest = workspace_.navigate(side, expanded);
+                loadSideAsync(side, dest);
+            }));
+        }
+    }
+
+    // 2. Smart Recent section (only paths different from current & its ancestors, and not already in Favorites)
+    std::vector<std::wstring> distinctRecent;
+    for (const auto& rec : st.recentFolders) {
+        const std::wstring norm = blitter::core::Paths::normalize(rec);
+        const std::wstring low = lowerStr(norm);
+        if (low.empty() || isSameOrAncestorOfCurrent(low) || shownPaths.contains(low)) continue;
+        shownPaths.insert(low);
+        distinctRecent.push_back(norm);
+    }
+    if (!distinctRecent.empty()) {
+        if (flyout.Items().Size() > 0) flyout.Items().Append(MenuFlyoutSeparator{});
+        MenuFlyoutItem hdr;
+        hdr.Text(L"Recent Locations");
+        hdr.IsEnabled(false);
+        flyout.Items().Append(hdr);
+        for (const auto& rec : distinctRecent) {
+            flyout.Items().Append(makeFlyoutItem(rec.c_str(), L"\uE81C", [this, side, rec]() {
+                const auto dest = workspace_.navigate(side, rec);
+                loadSideAsync(side, dest);
+            }));
+        }
+    }
+
+    // 3. Actions footer
+    if (flyout.Items().Size() > 0) flyout.Items().Append(MenuFlyoutSeparator{});
+    const bool isFav = isFavoriteFolder(st.location);
+    flyout.Items().Append(makeFlyoutItem(
+        isFav ? L"Remove Current Folder from Favorites" : L"Add Current Folder to Favorites",
+        isFav ? L"\uE735" : L"\uE734",
+        [this, loc = st.location]() { toggleFavoriteFolder(loc); }));
+    flyout.Items().Append(makeFlyoutItem(L"Edit Path\u2026 (Ctrl+L)", L"\uE70F", [this, side]() {
+        enterPathEditMode(side);
+    }));
+    flyout.Items().Append(makeFlyoutItem(L"Manage Favorites\u2026", L"\uE713", [this]() {
+        openSettingsWindow(1);
+    }));
+
+    FlyoutShowOptions opts;
+    opts.Placement(FlyoutPlacementMode::BottomEdgeAlignedRight);
+    flyout.ShowAt(isLeft ? LeftPathDropdownButton() : RightPathDropdownButton(), opts);
 }
 
 void MainWindow::applyColumnWidths() {
@@ -1412,6 +1686,7 @@ void MainWindow::renderSide(blitter::model::Side side) {
         pathBox.Text(hstring(st.location));
         updatingPathBox_ = false;
     }
+    renderBreadcrumbs(side);
 
     backBtn.IsEnabled(st.canGoBack());
     fwdBtn.IsEnabled(st.canGoForward());
@@ -1629,9 +1904,7 @@ void MainWindow::OnActiveUpClick(Windows::Foundation::IInspectable const&, Route
     if (auto dest = workspace_.goUp(side)) loadSideAsync(side, *dest);
 }
 void MainWindow::OnOpenRecentClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
-    auto box = (workspace_.activeSide() == blitter::model::Side::Left) ? LeftPathBox() : RightPathBox();
-    box.Focus(FocusState::Programmatic);
-    box.IsDropDownOpen(true);
+    showPathDropdown(workspace_.activeSide());
 }
 
 void MainWindow::OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, KeyRoutedEventArgs const& e) {
@@ -1648,6 +1921,9 @@ void MainWindow::OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, 
     if (ctrl && e.Key() == Windows::System::VirtualKey::Tab && !alt) {
         if (shift) OnPrevTabClick(nullptr, nullptr); else OnNextTabClick(nullptr, nullptr);
         e.Handled(true); return;
+    }
+    if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::L && !inEditor) {
+        enterPathEditMode(side); e.Handled(true); return;
     }
     if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::T) {
         OnNewTabClick(nullptr, nullptr); e.Handled(true); return;
@@ -1819,7 +2095,28 @@ void MainWindow::OnLeftPathSubmitted(ComboBox const&, ComboBoxTextSubmittedEvent
     workspace_.activate(blitter::model::Side::Left);
     const auto dest = workspace_.navigate(blitter::model::Side::Left, args.Text().c_str());
     loadSideAsync(blitter::model::Side::Left, dest);
+    exitPathEditMode(blitter::model::Side::Left);
     args.Handled(true);
+}
+void MainWindow::OnLeftBreadcrumbEmptyPressed(Windows::Foundation::IInspectable const&, PointerRoutedEventArgs const& e) {
+    enterPathEditMode(blitter::model::Side::Left);
+    e.Handled(true);
+}
+void MainWindow::OnLeftPathLostFocus(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (!LeftPathBox().IsDropDownOpen()) exitPathEditMode(blitter::model::Side::Left);
+}
+void MainWindow::OnLeftPathKeyDown(Windows::Foundation::IInspectable const&, KeyRoutedEventArgs const& e) {
+    if (e.Key() == Windows::System::VirtualKey::Escape) {
+        exitPathEditMode(blitter::model::Side::Left);
+        e.Handled(true);
+    }
+}
+void MainWindow::OnLeftFavoriteToggleClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Left);
+    toggleFavoriteFolder(workspace_.state(blitter::model::Side::Left).location);
+}
+void MainWindow::OnLeftPathDropdownClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    showPathDropdown(blitter::model::Side::Left);
 }
 void MainWindow::OnLeftPathSelectionChanged(Windows::Foundation::IInspectable const&, SelectionChangedEventArgs const&) {
     if (updatingPathBox_) return;
@@ -1877,7 +2174,28 @@ void MainWindow::OnRightPathSubmitted(ComboBox const&, ComboBoxTextSubmittedEven
     workspace_.activate(blitter::model::Side::Right);
     const auto dest = workspace_.navigate(blitter::model::Side::Right, args.Text().c_str());
     loadSideAsync(blitter::model::Side::Right, dest);
+    exitPathEditMode(blitter::model::Side::Right);
     args.Handled(true);
+}
+void MainWindow::OnRightBreadcrumbEmptyPressed(Windows::Foundation::IInspectable const&, PointerRoutedEventArgs const& e) {
+    enterPathEditMode(blitter::model::Side::Right);
+    e.Handled(true);
+}
+void MainWindow::OnRightPathLostFocus(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    if (!RightPathBox().IsDropDownOpen()) exitPathEditMode(blitter::model::Side::Right);
+}
+void MainWindow::OnRightPathKeyDown(Windows::Foundation::IInspectable const&, KeyRoutedEventArgs const& e) {
+    if (e.Key() == Windows::System::VirtualKey::Escape) {
+        exitPathEditMode(blitter::model::Side::Right);
+        e.Handled(true);
+    }
+}
+void MainWindow::OnRightFavoriteToggleClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    workspace_.activate(blitter::model::Side::Right);
+    toggleFavoriteFolder(workspace_.state(blitter::model::Side::Right).location);
+}
+void MainWindow::OnRightPathDropdownClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    showPathDropdown(blitter::model::Side::Right);
 }
 void MainWindow::OnRightPathSelectionChanged(Windows::Foundation::IInspectable const&, SelectionChangedEventArgs const&) {
     if (updatingPathBox_) return;
