@@ -28,17 +28,27 @@ bool AutomationServer::start(Handler handler, const std::wstring& pipeName) {
     if (!handler || pipeName.empty()) {
         return false;
     }
+    HANDLE stopEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (stopEvt == nullptr) {
+        return false;
+    }
+    stopEvent_ = stopEvt;
     handler_ = std::move(handler);
     pipeName_ = pipeName;
     running_.store(true, std::memory_order_relaxed);
 
-    thread_ = std::thread([this]() {
+    thread_ = std::thread([this, stopEvt]() {
+        HANDLE ioEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (ioEvt == nullptr) {
+            return;
+        }
+
         while (running_.load(std::memory_order_relaxed)) {
             HANDLE pipe = CreateNamedPipeW(
                 pipeName_.c_str(),
-                PIPE_ACCESS_DUPLEX,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                4,
+                PIPE_UNLIMITED_INSTANCES,
                 65536,
                 65536,
                 0,
@@ -48,7 +58,30 @@ bool AutomationServer::start(Handler handler, const std::wstring& pipeName) {
                 break;
             }
 
-            const BOOL connected = ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
+            ResetEvent(ioEvt);
+            OVERLAPPED ov{};
+            ov.hEvent = ioEvt;
+            BOOL connected = ConnectNamedPipe(pipe, &ov);
+            if (!connected) {
+                const DWORD err = GetLastError();
+                if (err == ERROR_PIPE_CONNECTED) {
+                    connected = TRUE;
+                } else if (err == ERROR_IO_PENDING) {
+                    HANDLE handles[2] = {stopEvt, ioEvt};
+                    const DWORD wait = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+                    if (wait == WAIT_OBJECT_0 + 1) {
+                        DWORD transferred = 0;
+                        connected = GetOverlappedResult(pipe, &ov, &transferred, FALSE);
+                    } else {
+                        CancelIoEx(pipe, &ov);
+                        DWORD transferred = 0;
+                        GetOverlappedResult(pipe, &ov, &transferred, TRUE);
+                        CloseHandle(pipe);
+                        break;
+                    }
+                }
+            }
+
             if (!connected || !running_.load(std::memory_order_relaxed)) {
                 CloseHandle(pipe);
                 continue;
@@ -56,8 +89,33 @@ bool AutomationServer::start(Handler handler, const std::wstring& pipeName) {
 
             std::string buffer;
             char chunk[4096];
-            DWORD bytesRead = 0;
-            while (ReadFile(pipe, chunk, sizeof(chunk), &bytesRead, nullptr) && bytesRead > 0) {
+            while (running_.load(std::memory_order_relaxed)) {
+                ResetEvent(ioEvt);
+                OVERLAPPED readOv{};
+                readOv.hEvent = ioEvt;
+                DWORD bytesRead = 0;
+                BOOL readOk = ReadFile(pipe, chunk, sizeof(chunk), &bytesRead, &readOv);
+                if (!readOk) {
+                    const DWORD err = GetLastError();
+                    if (err == ERROR_IO_PENDING) {
+                        HANDLE handles[2] = {stopEvt, ioEvt};
+                        const DWORD wait = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+                        if (wait == WAIT_OBJECT_0 + 1) {
+                            readOk = GetOverlappedResult(pipe, &readOv, &bytesRead, FALSE);
+                        } else {
+                            CancelIoEx(pipe, &readOv);
+                            DWORD transferred = 0;
+                            GetOverlappedResult(pipe, &readOv, &transferred, TRUE);
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if (!readOk || bytesRead == 0) {
+                    break;
+                }
+
                 buffer.append(chunk, bytesRead);
                 std::size_t nl = 0;
                 while ((nl = buffer.find('\n')) != std::string::npos) {
@@ -66,12 +124,26 @@ bool AutomationServer::start(Handler handler, const std::wstring& pipeName) {
                     if (!line.empty() && line.back() == '\r') {
                         line.pop_back();
                     }
-                    if (!line.empty() && handler_) {
+                    if (!line.empty() && handler_ && running_.load(std::memory_order_relaxed)) {
                         std::string resp = handler_(line);
                         if (!resp.empty()) {
                             resp.push_back('\n');
+                            ResetEvent(ioEvt);
+                            OVERLAPPED writeOv{};
+                            writeOv.hEvent = ioEvt;
                             DWORD written = 0;
-                            WriteFile(pipe, resp.data(), static_cast<DWORD>(resp.size()), &written, nullptr);
+                            BOOL writeOk = WriteFile(pipe, resp.data(), static_cast<DWORD>(resp.size()), &written, &writeOv);
+                            if (!writeOk && GetLastError() == ERROR_IO_PENDING) {
+                                HANDLE handles[2] = {stopEvt, ioEvt};
+                                const DWORD wait = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+                                if (wait == WAIT_OBJECT_0 + 1) {
+                                    GetOverlappedResult(pipe, &writeOv, &written, FALSE);
+                                } else {
+                                    CancelIoEx(pipe, &writeOv);
+                                    DWORD transferred = 0;
+                                    GetOverlappedResult(pipe, &writeOv, &transferred, TRUE);
+                                }
+                            }
                         }
                     }
                 }
@@ -81,21 +153,23 @@ bool AutomationServer::start(Handler handler, const std::wstring& pipeName) {
             DisconnectNamedPipe(pipe);
             CloseHandle(pipe);
         }
+
+        CloseHandle(ioEvt);
     });
     return true;
 }
 
 void AutomationServer::stop() {
-    if (!running_.exchange(false, std::memory_order_relaxed)) {
-        return;
-    }
-    // Wake the blocking ConnectNamedPipe call by briefly connecting as a client.
-    HANDLE wake = CreateFileW(pipeName_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (wake != INVALID_HANDLE_VALUE) {
-        CloseHandle(wake);
+    running_.store(false, std::memory_order_relaxed);
+    if (stopEvent_ != nullptr) {
+        SetEvent(static_cast<HANDLE>(stopEvent_));
     }
     if (thread_.joinable()) {
         thread_.join();
+    }
+    if (stopEvent_ != nullptr) {
+        CloseHandle(static_cast<HANDLE>(stopEvent_));
+        stopEvent_ = nullptr;
     }
 }
 

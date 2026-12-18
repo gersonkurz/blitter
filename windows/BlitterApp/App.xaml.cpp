@@ -4,11 +4,106 @@
 #include "blitter/core/AutomationPipe.hpp"
 
 #include <algorithm>
+#include <mutex>
 
 using namespace winrt;
 using namespace Microsoft::UI::Xaml;
 
 namespace winrt::BlitterApp::implementation {
+
+namespace {
+
+struct AutomationHost {
+    std::mutex mutex;
+    std::vector<winrt::weak_ref<MainWindow>> windows;
+    winrt::weak_ref<MainWindow> activeWindow;
+    HANDLE stopEvent = nullptr;
+    blitter::core::AutomationServer server;
+    bool started = false;
+
+    void registerWindow(winrt::com_ptr<MainWindow> const& win) {
+        winrt::weak_ref<MainWindow> weak = win->get_weak();
+        bool shouldStart = false;
+        HANDLE evt = nullptr;
+        {
+            std::lock_guard lock(mutex);
+            windows.push_back(weak);
+            activeWindow = weak;
+            if (!started) {
+                stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+                evt = stopEvent;
+                started = true;
+                shouldStart = true;
+            }
+        }
+        win->Activated([this, weak](auto&&, WindowActivatedEventArgs const& args) {
+            if (args.WindowActivationState() != WindowActivationState::Deactivated) {
+                std::lock_guard lock(mutex);
+                activeWindow = weak;
+            }
+        });
+        if (shouldStart) {
+            server.start([this, evt](const std::string& line) {
+                winrt::com_ptr<MainWindow> target;
+                {
+                    std::lock_guard lock(mutex);
+                    target = activeWindow.get();
+                    if (!target) {
+                        for (auto it = windows.rbegin(); it != windows.rend(); ++it) {
+                            if (auto strong = it->get()) {
+                                target = strong;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!target) {
+                    return std::string(R"({"jsonrpc":"2.0","id":null,"error":{"code":-32000,"message":"No active Blitter window"}})");
+                }
+                return target->handleAutomationRequest(line, evt);
+            });
+        }
+    }
+
+    void unregisterWindow(MainWindow* raw) {
+        bool shouldStop = false;
+        HANDLE evtToClose = nullptr;
+        {
+            std::lock_guard lock(mutex);
+            windows.erase(
+                std::remove_if(windows.begin(), windows.end(), [raw](const auto& w) {
+                    auto strong = w.get();
+                    return !strong || strong.get() == raw;
+                }),
+                windows.end());
+            if (auto act = activeWindow.get(); !act || act.get() == raw) {
+                activeWindow = windows.empty() ? winrt::weak_ref<MainWindow>{} : windows.back();
+            }
+            if (windows.empty() && started) {
+                started = false;
+                shouldStop = true;
+                evtToClose = stopEvent;
+                stopEvent = nullptr;
+                if (evtToClose != nullptr) {
+                    SetEvent(evtToClose);
+                }
+            }
+        }
+        if (shouldStop) {
+            server.stop();
+            if (evtToClose != nullptr) {
+                CloseHandle(evtToClose);
+            }
+        }
+    }
+};
+
+AutomationHost& automationHost() {
+    static AutomationHost host;
+    return host;
+}
+
+} // namespace
 
 std::vector<Window>& App::openWindows() {
     static std::vector<Window> windows;
@@ -30,13 +125,17 @@ App::App() {
 }
 
 void App::OpenNewWindow() {
-    auto win = make<MainWindow>();
-    openWindows().push_back(win);
-    win.Closed([raw = win](auto&&, auto&&) {
+    auto win = make_self<MainWindow>();
+    Window projected = *win;
+    openWindows().push_back(projected);
+    automationHost().registerWindow(win);
+    MainWindow* rawPtr = win.get();
+    projected.Closed([raw = projected, rawPtr](auto&&, auto&&) {
+        automationHost().unregisterWindow(rawPtr);
         auto& list = openWindows();
         list.erase(std::remove(list.begin(), list.end(), raw), list.end());
     });
-    win.Activate();
+    projected.Activate();
 }
 
 void App::OnLaunched(LaunchActivatedEventArgs const&) {

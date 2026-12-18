@@ -434,7 +434,6 @@ MainWindow::MainWindow()
 
     loadSideAsync(blitter::model::Side::Left, workspace_.state(blitter::model::Side::Left).location);
     loadSideAsync(blitter::model::Side::Right, workspace_.state(blitter::model::Side::Right).location);
-    startAutomationServer();
     updateWindowTitle();
     render();
     if (App::selfTestMode()) {
@@ -449,7 +448,6 @@ MainWindow::~MainWindow() {
     if (outputCancel_) outputCancel_->store(true, std::memory_order_relaxed);
     if (leftEditor_) leftEditor_->shutdown();
     if (rightEditor_) rightEditor_->shutdown();
-    automationServer_.stop();
     settingsWatcher_.stop();
     leftWatcher_.stop();
     rightWatcher_.stop();
@@ -6020,16 +6018,95 @@ void MainWindow::OnOpenSettingsFileClick(Windows::Foundation::IInspectable const
     ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-void MainWindow::startAutomationServer() {
-    automationServer_.start([this](const std::string& line) { return handleAutomationRequest(line); });
+namespace {
+
+struct SharedEvent {
+    HANDLE handle = nullptr;
+    SharedEvent() : handle(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+    ~SharedEvent() {
+        if (handle != nullptr) {
+            CloseHandle(handle);
+        }
+    }
+    void signal() const noexcept {
+        if (handle != nullptr) {
+            SetEvent(handle);
+        }
+    }
+};
+
+bool waitForSharedEvent(const std::shared_ptr<SharedEvent>& evt, HANDLE stopEvent, DWORD timeoutMs) {
+    if (!evt || evt->handle == nullptr) {
+        return false;
+    }
+    if (stopEvent != nullptr) {
+        HANDLE handles[2] = {stopEvent, evt->handle};
+        return WaitForMultipleObjects(2, handles, FALSE, timeoutMs) == WAIT_OBJECT_0 + 1;
+    }
+    return WaitForSingleObject(evt->handle, timeoutMs) == WAIT_OBJECT_0;
 }
 
-bool MainWindow::askAutomationAllow(const std::wstring& title, const std::wstring& details) {
-    bool allowed = false;
-    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+/// Extracts the raw JSON-RPC `id` literal (number, quoted string, or `null`) so responses echo the caller's id.
+std::string extractJsonIdLiteral(const std::string& json) {
+    const auto keyPos = json.find("\"id\"");
+    if (keyPos == std::string::npos) {
+        return "null";
+    }
+    const auto colon = json.find(':', keyPos + 4);
+    if (colon == std::string::npos) {
+        return "null";
+    }
+    std::size_t i = colon + 1;
+    while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) {
+        ++i;
+    }
+    if (i >= json.size()) {
+        return "null";
+    }
+    if (json[i] == '"') {
+        std::size_t end = i + 1;
+        while (end < json.size()) {
+            if (json[end] == '\\' && end + 1 < json.size()) {
+                end += 2;
+                continue;
+            }
+            if (json[end] == '"') {
+                return json.substr(i, end - i + 1);
+            }
+            ++end;
+        }
+        return "null";
+    }
+    std::size_t end = i;
+    while (end < json.size() && json[end] != ',' && json[end] != '}' && json[end] != ' ' && json[end] != '\t' && json[end] != '\r' && json[end] != '\n') {
+        ++end;
+    }
+    const std::string token = json.substr(i, end - i);
+    return token.empty() ? "null" : token;
+}
+
+bool isKnownAutomationAction(const std::string& actionId) {
+    return actionId == "toggle-hidden-files" ||
+           actionId == "refresh" ||
+           actionId == "switch-side" ||
+           actionId == "select-differences" ||
+           actionId == "copy-to-other-side" ||
+           actionId == "move-to-other-side" ||
+           actionId == "move-to-trash" ||
+           actionId == "undo";
+}
+
+} // namespace
+
+bool MainWindow::askAutomationAllow(const std::wstring& title, const std::wstring& details, HANDLE stopEvent) {
+    struct State {
+        std::atomic<bool> allowed{false};
+        std::shared_ptr<SharedEvent> done = std::make_shared<SharedEvent>();
+    };
+    auto state = std::make_shared<State>();
     auto dispatcher = DispatcherQueue();
     auto weakSelf = get_weak();
-    dispatcher.TryEnqueue([weakSelf, title, details, &allowed, done]() {
+    const bool enqueued = dispatcher.TryEnqueue([weakSelf, title, details, state]() {
         if (auto strong = weakSelf.get()) {
             ContentDialog dlg;
             dlg.XamlRoot(strong->RootGrid().XamlRoot());
@@ -6038,174 +6115,208 @@ bool MainWindow::askAutomationAllow(const std::wstring& title, const std::wstrin
             dlg.PrimaryButtonText(L"Allow");
             dlg.CloseButtonText(L"Deny");
             dlg.DefaultButton(ContentDialogButton::Close);
-            dlg.ShowAsync().Completed([&allowed, done](auto const& op, auto const& status) {
-                allowed = (status == Windows::Foundation::AsyncStatus::Completed && op.GetResults() == ContentDialogResult::Primary);
-                SetEvent(done);
+            dlg.ShowAsync().Completed([state](auto const& op, auto const& status) {
+                state->allowed.store(
+                    status == Windows::Foundation::AsyncStatus::Completed && op.GetResults() == ContentDialogResult::Primary,
+                    std::memory_order_release);
+                state->done->signal();
             });
         } else {
-            SetEvent(done);
+            state->done->signal();
         }
     });
-    WaitForSingleObject(done, 60000);
-    CloseHandle(done);
-    return allowed;
+    if (!enqueued) {
+        return false;
+    }
+    if (!waitForSharedEvent(state->done, stopEvent, 60000)) {
+        return false;
+    }
+    return state->allowed.load(std::memory_order_acquire);
 }
 
-std::string MainWindow::handleAutomationRequest(const std::string& requestLine) {
+std::string MainWindow::handleAutomationRequest(const std::string& requestLine, HANDLE stopEvent) {
+    const std::string idLit = extractJsonIdLiteral(requestLine);
+    const std::string rpcPrefix = R"({"jsonrpc":"2.0","id":)" + idLit + ",";
     const auto method = extractJsonStringField(requestLine, "method");
     if (method == "hello") {
-        return R"({"jsonrpc":"2.0","id":1,"result":{"app":"Blitter","protocol":1,"platform":"windows","version":")" BLITTER_VERSION_STR R"("}})";
+        return rpcPrefix + R"("result":{"app":"Blitter","protocol":1,"platform":"windows","version":")" BLITTER_VERSION_STR R"("}})";
     }
 
     auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
     if (method == "state") {
-        std::string resultJson;
-        HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        dispatcher.TryEnqueue([this, &resultJson, done]() {
-            const std::string active = (workspace_.activeSide() == blitter::model::Side::Left) ? "left" : "right";
-            const auto& l = workspace_.state(blitter::model::Side::Left);
-            const auto& r = workspace_.state(blitter::model::Side::Right);
-            const char* layoutStr = "dual";
-            if (workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleLeft) layoutStr = "single_left";
-            else if (workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleRight) layoutStr = "single_right";
-            const char* lMode = (workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor) ? "editor" : "files";
-            const char* rMode = (workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor) ? "editor" : "files";
-            std::ostringstream ss;
-            ss << R"({"jsonrpc":"2.0","id":1,"result":{"activeSide":")" << active
-               << R"(","showsHiddenFiles":)" << (workspace_.showsHiddenFiles() ? "true" : "false")
-               << R"(,"splitLayout":")" << layoutStr
-               << R"(","splitRatio":)" << workspace_.splitRatio()
-               << R"(,"sides":{"left":{"location":")" << jsonEscape(wideToUtf8(l.location))
-               << R"(","paneMode":")" << lMode
-               << R"(","tabs":)" << workspace_.tabCount(blitter::model::Side::Left)
-               << R"(,"activeTab":)" << workspace_.activeTabIndex(blitter::model::Side::Left)
-               << R"(,"items":)" << l.visibleEntries.size()
-               << R"(,"selected":)" << l.selection.size()
-               << R"(},"right":{"location":")" << jsonEscape(wideToUtf8(r.location))
-               << R"(","paneMode":")" << rMode
-               << R"(","tabs":)" << workspace_.tabCount(blitter::model::Side::Right)
-               << R"(,"activeTab":)" << workspace_.activeTabIndex(blitter::model::Side::Right)
-               << R"(,"items":)" << r.visibleEntries.size()
-               << R"(,"selected":)" << r.selection.size() << R"(}}}})";
-            resultJson = ss.str();
-            SetEvent(done);
+        struct State {
+            std::string resultJson;
+            std::shared_ptr<SharedEvent> done = std::make_shared<SharedEvent>();
+        };
+        auto st = std::make_shared<State>();
+        const bool enqueued = dispatcher.TryEnqueue([weakSelf, rpcPrefix, st]() {
+            if (auto strong = weakSelf.get()) {
+                const std::string active = (strong->workspace_.activeSide() == blitter::model::Side::Left) ? "left" : "right";
+                const auto& l = strong->workspace_.state(blitter::model::Side::Left);
+                const auto& r = strong->workspace_.state(blitter::model::Side::Right);
+                const char* layoutStr = "dual";
+                if (strong->workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleLeft) layoutStr = "single_left";
+                else if (strong->workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleRight) layoutStr = "single_right";
+                const char* lMode = (strong->workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor) ? "editor" : "files";
+                const char* rMode = (strong->workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor) ? "editor" : "files";
+                std::ostringstream ss;
+                ss << rpcPrefix << R"("result":{"activeSide":")" << active
+                   << R"(","showsHiddenFiles":)" << (strong->workspace_.showsHiddenFiles() ? "true" : "false")
+                   << R"(,"splitLayout":")" << layoutStr
+                   << R"(","splitRatio":)" << strong->workspace_.splitRatio()
+                   << R"(,"sides":{"left":{"location":")" << jsonEscape(wideToUtf8(l.location))
+                   << R"(","paneMode":")" << lMode
+                   << R"(","tabs":)" << strong->workspace_.tabCount(blitter::model::Side::Left)
+                   << R"(,"activeTab":)" << strong->workspace_.activeTabIndex(blitter::model::Side::Left)
+                   << R"(,"items":)" << l.visibleEntries.size()
+                   << R"(,"selected":)" << l.selection.size()
+                   << R"(},"right":{"location":")" << jsonEscape(wideToUtf8(r.location))
+                   << R"(","paneMode":")" << rMode
+                   << R"(","tabs":)" << strong->workspace_.tabCount(blitter::model::Side::Right)
+                   << R"(,"activeTab":)" << strong->workspace_.activeTabIndex(blitter::model::Side::Right)
+                   << R"(,"items":)" << r.visibleEntries.size()
+                   << R"(,"selected":)" << r.selection.size() << R"(}}}})";
+                st->resultJson = ss.str();
+            }
+            st->done->signal();
         });
-        WaitForSingleObject(done, 3000);
-        CloseHandle(done);
-        return resultJson;
+        if (!enqueued || !waitForSharedEvent(st->done, stopEvent, 3000) || st->resultJson.empty()) {
+            return rpcPrefix + R"("error":{"code":-32000,"message":"Window unavailable or timed out"}})";
+        }
+        return st->resultJson;
     }
 
     if (method == "listing") {
         const auto sideStr = extractJsonStringField(requestLine, "side");
-        std::string resultJson;
-        HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        dispatcher.TryEnqueue([this, sideStr, &resultJson, done]() {
-            auto side = workspace_.activeSide();
-            if (sideStr == "left") side = blitter::model::Side::Left;
-            else if (sideStr == "right") side = blitter::model::Side::Right;
-            const auto& st = workspace_.state(side);
-            std::ostringstream ss;
-            ss << R"({"jsonrpc":"2.0","id":1,"result":{"location":")" << jsonEscape(wideToUtf8(st.entriesLocation)) << R"(","entries":[)";
-            for (std::size_t i = 0; i < st.visibleEntries.size(); ++i) {
-                const auto& e = st.visibleEntries[i].entry;
-                if (i > 0) ss << ",";
-                ss << R"({"name":")" << jsonEscape(wideToUtf8(e.name))
-                   << R"(","isFolder":)" << (e.kind == blitter::core::EntryKind::Directory ? "true" : "false")
-                   << R"(,"size":)" << e.size
-                   << R"(,"selected":)" << (st.selection.contains(e.name) ? "true" : "false") << "}";
+        struct State {
+            std::string resultJson;
+            std::shared_ptr<SharedEvent> done = std::make_shared<SharedEvent>();
+        };
+        auto st = std::make_shared<State>();
+        const bool enqueued = dispatcher.TryEnqueue([weakSelf, rpcPrefix, sideStr, st]() {
+            if (auto strong = weakSelf.get()) {
+                auto side = strong->workspace_.activeSide();
+                if (sideStr == "left") side = blitter::model::Side::Left;
+                else if (sideStr == "right") side = blitter::model::Side::Right;
+                const auto& sideSt = strong->workspace_.state(side);
+                std::ostringstream ss;
+                ss << rpcPrefix << R"("result":{"location":")" << jsonEscape(wideToUtf8(sideSt.entriesLocation)) << R"(","entries":[)";
+                for (std::size_t i = 0; i < sideSt.visibleEntries.size(); ++i) {
+                    const auto& e = sideSt.visibleEntries[i].entry;
+                    if (i > 0) ss << ",";
+                    ss << R"({"name":")" << jsonEscape(wideToUtf8(e.name))
+                       << R"(","isFolder":)" << (e.kind == blitter::core::EntryKind::Directory ? "true" : "false")
+                       << R"(,"size":)" << e.size
+                       << R"(,"selected":)" << (sideSt.selection.contains(e.name) ? "true" : "false") << "}";
+                }
+                ss << "]}}";
+                st->resultJson = ss.str();
             }
-            ss << "]}}";
-            resultJson = ss.str();
-            SetEvent(done);
+            st->done->signal();
         });
-        WaitForSingleObject(done, 3000);
-        CloseHandle(done);
-        return resultJson;
+        if (!enqueued || !waitForSharedEvent(st->done, stopEvent, 3000) || st->resultJson.empty()) {
+            return rpcPrefix + R"("error":{"code":-32000,"message":"Window unavailable or timed out"}})";
+        }
+        return st->resultJson;
     }
 
     if (method == "actions") {
-        return R"({"jsonrpc":"2.0","id":1,"result":{"actions":["toggle-hidden-files","refresh","switch-side","select-differences","copy-to-other-side","move-to-other-side","move-to-trash","undo"]}})";
+        return rpcPrefix + R"("result":{"actions":["toggle-hidden-files","refresh","switch-side","select-differences","copy-to-other-side","move-to-other-side","move-to-trash","undo"]}})";
     }
 
     if (method == "navigate") {
         const auto sideStr = extractJsonStringField(requestLine, "side");
         const auto pathStr = extractJsonStringField(requestLine, "path");
-        dispatcher.TryEnqueue([this, sideStr, pathStr]() {
-            auto side = workspace_.activeSide();
-            if (sideStr == "left") side = blitter::model::Side::Left;
-            else if (sideStr == "right") side = blitter::model::Side::Right;
-            const auto dest = workspace_.navigate(side, utf8ToWide(pathStr));
-            loadSideAsync(side, dest);
+        dispatcher.TryEnqueue([weakSelf, sideStr, pathStr]() {
+            if (auto strong = weakSelf.get()) {
+                auto side = strong->workspace_.activeSide();
+                if (sideStr == "left") side = blitter::model::Side::Left;
+                else if (sideStr == "right") side = blitter::model::Side::Right;
+                const auto dest = strong->workspace_.navigate(side, utf8ToWide(pathStr));
+                strong->loadSideAsync(side, dest);
+            }
         });
-        return R"({"jsonrpc":"2.0","id":1,"result":{"ok":true}})";
+        return rpcPrefix + R"("result":{"ok":true}})";
     }
 
     if (method == "activate") {
         const auto sideStr = extractJsonStringField(requestLine, "side");
-        dispatcher.TryEnqueue([this, sideStr]() {
-            if (sideStr == "left") workspace_.activate(blitter::model::Side::Left);
-            else if (sideStr == "right") workspace_.activate(blitter::model::Side::Right);
+        dispatcher.TryEnqueue([weakSelf, sideStr]() {
+            if (auto strong = weakSelf.get()) {
+                if (sideStr == "left") strong->workspace_.activate(blitter::model::Side::Left);
+                else if (sideStr == "right") strong->workspace_.activate(blitter::model::Side::Right);
+            }
         });
-        return R"({"jsonrpc":"2.0","id":1,"result":{"activeSide":")" + jsonEscape(sideStr) + R"("}})";
+        return rpcPrefix + R"("result":{"activeSide":")" + jsonEscape(sideStr) + R"("}})";
     }
 
     if (method == "focus-window") {
         const auto keyStr = extractJsonStringField(requestLine, "key");
-        dispatcher.TryEnqueue([this, keyStr]() {
-            const auto keyW = utf8ToWide(keyStr);
-            if (keyW.empty() || keyW == L"main") {
-                Activate();
-                if (hwnd_) {
-                    if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
-                    SetForegroundWindow(hwnd_);
+        dispatcher.TryEnqueue([weakSelf, keyStr]() {
+            if (auto strong = weakSelf.get()) {
+                const auto keyW = utf8ToWide(keyStr);
+                if (keyW.empty() || keyW == L"main") {
+                    strong->Activate();
+                    if (strong->hwnd_) {
+                        if (IsIconic(strong->hwnd_)) ShowWindow(strong->hwnd_, SW_RESTORE);
+                        SetForegroundWindow(strong->hwnd_);
+                    }
+                } else {
+                    strong->focusChildWindowIfOpen(keyW);
                 }
-            } else {
-                focusChildWindowIfOpen(keyW);
             }
         });
-        return R"({"jsonrpc":"2.0","id":1,"result":{"ok":true}})";
+        return rpcPrefix + R"("result":{"ok":true}})";
     }
 
     if (method == "select") {
         const auto sideStr = extractJsonStringField(requestLine, "side");
         const auto nameStr = extractJsonStringField(requestLine, "name");
-        dispatcher.TryEnqueue([this, sideStr, nameStr]() {
-            auto side = workspace_.activeSide();
-            if (sideStr == "left") side = blitter::model::Side::Left;
-            else if (sideStr == "right") side = blitter::model::Side::Right;
-            if (nameStr.empty()) workspace_.setSelection(side, {});
-            else workspace_.setSelection(side, {utf8ToWide(nameStr)});
+        dispatcher.TryEnqueue([weakSelf, sideStr, nameStr]() {
+            if (auto strong = weakSelf.get()) {
+                auto side = strong->workspace_.activeSide();
+                if (sideStr == "left") side = blitter::model::Side::Left;
+                else if (sideStr == "right") side = blitter::model::Side::Right;
+                if (nameStr.empty()) strong->workspace_.setSelection(side, {});
+                else strong->workspace_.setSelection(side, {utf8ToWide(nameStr)});
+            }
         });
-        return R"({"jsonrpc":"2.0","id":1,"result":{"ok":true}})";
+        return rpcPrefix + R"("result":{"ok":true}})";
     }
 
     if (method == "preview" || method == "run") {
         const auto actionId = extractJsonStringField(requestLine, "action");
+        if (!isKnownAutomationAction(actionId)) {
+            return rpcPrefix + R"("error":{"code":-32602,"message":"Unknown action: )" + jsonEscape(actionId) + R"("}})";
+        }
         const bool isMutating = (actionId == "copy-to-other-side" || actionId == "move-to-other-side" ||
                                  actionId == "move-to-trash" || actionId == "undo");
         if (method == "preview") {
-            return R"({"jsonrpc":"2.0","id":1,"result":{"action":")" + jsonEscape(actionId) +
+            return rpcPrefix + R"("result":{"action":")" + jsonEscape(actionId) +
                    R"(","mutating":)" + (isMutating ? "true" : "false") + R"(,"requiresConfirmation":)" + (isMutating ? "true" : "false") + "}}";
         }
         if (isMutating) {
-            if (!askAutomationAllow(utf8ToWide(actionId), L"Action: " + utf8ToWide(actionId))) {
-                return R"({"jsonrpc":"2.0","id":1,"error":{"code":3,"message":"User denied automation request"}})";
+            if (!askAutomationAllow(utf8ToWide(actionId), L"Action: " + utf8ToWide(actionId), stopEvent)) {
+                return rpcPrefix + R"("error":{"code":3,"message":"User denied automation request"}})";
             }
         }
-        dispatcher.TryEnqueue([this, actionId]() {
-            if (actionId == "toggle-hidden-files") workspace_.toggleHiddenFiles();
-            else if (actionId == "refresh") reloadBothSides();
-            else if (actionId == "switch-side") workspace_.toggleActiveSide();
-            else if (actionId == "select-differences") OnSelectDifferencesClick(nullptr, nullptr);
-            else if (actionId == "copy-to-other-side") OnCopyToOtherSideClick(nullptr, nullptr);
-            else if (actionId == "move-to-other-side") OnMoveToOtherSideClick(nullptr, nullptr);
-            else if (actionId == "move-to-trash") OnTrashClick(nullptr, nullptr);
-            else if (actionId == "undo") OnUndoClick(nullptr, nullptr);
+        dispatcher.TryEnqueue([weakSelf, actionId]() {
+            if (auto strong = weakSelf.get()) {
+                if (actionId == "toggle-hidden-files") strong->workspace_.toggleHiddenFiles();
+                else if (actionId == "refresh") strong->reloadBothSides();
+                else if (actionId == "switch-side") strong->workspace_.toggleActiveSide();
+                else if (actionId == "select-differences") strong->OnSelectDifferencesClick(nullptr, nullptr);
+                else if (actionId == "copy-to-other-side") strong->OnCopyToOtherSideClick(nullptr, nullptr);
+                else if (actionId == "move-to-other-side") strong->OnMoveToOtherSideClick(nullptr, nullptr);
+                else if (actionId == "move-to-trash") strong->OnTrashClick(nullptr, nullptr);
+                else if (actionId == "undo") strong->OnUndoClick(nullptr, nullptr);
+            }
         });
-        return R"({"jsonrpc":"2.0","id":1,"result":{"ok":true,"action":")" + jsonEscape(actionId) + R"("}})";
+        return rpcPrefix + R"("result":{"ok":true,"action":")" + jsonEscape(actionId) + R"("}})";
     }
 
-    return R"({"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Method not found"}})";
+    return rpcPrefix + R"("error":{"code":-32601,"message":"Method not found"}})";
 }
 
 // ---------------------------------------------------------------------------

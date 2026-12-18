@@ -26,6 +26,7 @@ public:
 
 private:
     std::atomic<bool> running_{false};
+    void* stopEvent_ = nullptr;
     std::wstring pipeName_;
     Handler handler_;
     std::thread thread_;

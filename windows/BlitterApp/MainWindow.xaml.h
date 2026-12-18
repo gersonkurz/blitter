@@ -24,6 +24,7 @@ namespace winrt::BlitterApp::implementation {
 struct MainWindow : MainWindowT<MainWindow> {
     MainWindow();
     ~MainWindow();
+    std::string handleAutomationRequest(const std::string& requestLine, HANDLE stopEvent = nullptr);
 
     // Menu & Toolbar actions
     void OnNewWindowClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -188,7 +189,7 @@ private:
     void handleDragStart(blitter::model::Side side, Microsoft::UI::Xaml::Controls::DragItemsStartingEventArgs const& args);
     void handleDropOnSide(blitter::model::Side destSide, Microsoft::UI::Xaml::DragEventArgs const& args);
     void enqueueTransfer(const std::vector<std::wstring>& sources, const std::wstring& destFolder, bool copyMode);
-    bool askAutomationAllow(const std::wstring& title, const std::wstring& details);
+    bool askAutomationAllow(const std::wstring& title, const std::wstring& details, HANDLE stopEvent = nullptr);
     void selectThemeScheme(const std::wstring& schemeId);
     void loadSideAsync(blitter::model::Side side, const std::wstring& folderPath);
     void reloadBothSides();
@@ -239,8 +240,6 @@ private:
     void renderJobsStrip();
     void openSelectedOnSide(blitter::model::Side side);
     std::vector<std::wstring> selectedFullPaths(blitter::model::Side side) const;
-    void startAutomationServer();
-    std::string handleAutomationRequest(const std::string& requestLine);
 
     HWND hwnd_ = nullptr;
     blitter::model::Workspace workspace_;
@@ -250,7 +249,6 @@ private:
     blitter::core::FolderWatcher leftWatcher_;
     blitter::core::FolderWatcher rightWatcher_;
     blitter::core::FolderWatcher settingsWatcher_;
-    blitter::core::AutomationServer automationServer_;
 
     blitter::git::FolderGitStatus leftGit_;
     blitter::git::FolderGitStatus rightGit_;
