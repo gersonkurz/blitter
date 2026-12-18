@@ -258,10 +258,15 @@ MainWindow::MainWindow()
     syncEditorsThemeAndFont();
 
     FontFamily monoInit{hstring(monoFontFamilyName_)};
-    LeftPathBox().FontFamily(monoInit);
-    RightPathBox().FontFamily(monoInit);
     LeftQuickFilterText().FontFamily(monoInit);
     RightQuickFilterText().FontFamily(monoInit);
+    auto hookPathBox = [this](ComboBox const& box) {
+        box.Loaded([this](auto&&, auto&&) { applyPathBoxStyling(); });
+        box.GotFocus([this](auto&&, auto&&) { applyPathBoxStyling(); });
+    };
+    hookPathBox(LeftPathBox());
+    hookPathBox(RightPathBox());
+    applyPathBoxStyling();
     populateTreeRoots(LeftTreeView());
     populateTreeRoots(RightTreeView());
 
@@ -445,6 +450,7 @@ void MainWindow::applyTheme() {
     SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
 
     applyThemeToChrome();
+    applyPathBoxStyling();
     syncEditorsThemeAndFont();
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
@@ -488,6 +494,43 @@ void MainWindow::applyThemeToChrome() {
         const BOOL darkFlag = isDark ? TRUE : FALSE;
         DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
     }
+}
+
+void MainWindow::applyPathBoxStyling() {
+    FontFamily uiFont{hstring(fontFamilyName_.empty() ? L"Segoe UI" : fontFamilyName_)};
+    auto surfaceBrush = Application::Current().Resources().TryLookup(box_value(L"TextControlBackgroundFocused")).try_as<Brush>();
+    auto hoverBrush = Application::Current().Resources().TryLookup(box_value(L"ComboBoxBackground")).try_as<Brush>();
+    auto textBrush = Application::Current().Resources().TryLookup(box_value(L"TextFillColorPrimaryBrush")).try_as<Brush>();
+
+    auto styleOne = [&](ComboBox const& box) {
+        box.FontFamily(uiFont);
+        auto res = box.Resources();
+        res.Insert(box_value(L"ContentControlThemeFontFamily"), uiFont);
+        if (surfaceBrush) {
+            box.Background(surfaceBrush);
+            res.Insert(box_value(L"ComboBoxBackground"), surfaceBrush);
+            res.Insert(box_value(L"ComboBoxBackgroundPointerOver"), hoverBrush ? hoverBrush : surfaceBrush);
+            res.Insert(box_value(L"ComboBoxBackgroundPressed"), surfaceBrush);
+            res.Insert(box_value(L"ComboBoxBackgroundFocused"), surfaceBrush);
+            res.Insert(box_value(L"ComboBoxDropDownBackground"), surfaceBrush);
+            res.Insert(box_value(L"TextControlBackground"), surfaceBrush);
+            res.Insert(box_value(L"TextControlBackgroundPointerOver"), surfaceBrush);
+            res.Insert(box_value(L"TextControlBackgroundFocused"), surfaceBrush);
+        }
+        if (textBrush) {
+            box.Foreground(textBrush);
+            res.Insert(box_value(L"ComboBoxForeground"), textBrush);
+            res.Insert(box_value(L"TextControlForeground"), textBrush);
+            res.Insert(box_value(L"TextControlForegroundFocused"), textBrush);
+        }
+        if (auto tb = findDescendantTextBox(box)) {
+            tb.FontFamily(uiFont);
+            if (surfaceBrush) tb.Background(surfaceBrush);
+            if (textBrush) tb.Foreground(textBrush);
+        }
+    };
+    styleOne(LeftPathBox());
+    styleOne(RightPathBox());
 }
 
 void MainWindow::applyColumnWidths() {
@@ -560,6 +603,7 @@ void MainWindow::setFontSize(double newSize) {
     fontSize_ = clamped;
     if (auto leftRoots = LeftTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(leftRoots);
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
+    applyPathBoxStyling();
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
     applyRowSpacing();
@@ -614,6 +658,7 @@ void MainWindow::setFontFamily(const std::wstring& family) {
     fontFamilyName_ = family;
     if (auto leftRoots = LeftTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(leftRoots);
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
+    applyPathBoxStyling();
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
     render();
@@ -623,10 +668,9 @@ void MainWindow::setMonoFontFamily(const std::wstring& family) {
     if (family.empty() || family == monoFontFamilyName_) return;
     monoFontFamilyName_ = family;
     FontFamily mono{hstring(monoFontFamilyName_)};
-    LeftPathBox().FontFamily(mono);
-    RightPathBox().FontFamily(mono);
     LeftQuickFilterText().FontFamily(mono);
     RightQuickFilterText().FontFamily(mono);
+    applyPathBoxStyling();
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
     syncEditorsThemeAndFont();

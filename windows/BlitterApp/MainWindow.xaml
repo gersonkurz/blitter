@@ -390,7 +390,7 @@
                         <FontIcon Glyph="&#xE74A;" FontSize="12" />
                     </Button>
                     <ComboBox x:Name="LeftPathBox" Grid.Column="3" IsEditable="True" HorizontalAlignment="Stretch"
-                              FontFamily="Consolas" TextSubmitted="OnLeftPathSubmitted" SelectionChanged="OnLeftPathSelectionChanged" />
+                              TextSubmitted="OnLeftPathSubmitted" SelectionChanged="OnLeftPathSelectionChanged" />
                 </Grid>
 
                 <Grid Grid.Row="1">
@@ -558,7 +558,7 @@
                         <FontIcon Glyph="&#xE74A;" FontSize="12" />
                     </Button>
                     <ComboBox x:Name="RightPathBox" Grid.Column="3" IsEditable="True" HorizontalAlignment="Stretch"
-                              FontFamily="Consolas" TextSubmitted="OnRightPathSubmitted" SelectionChanged="OnRightPathSelectionChanged" />
+                              TextSubmitted="OnRightPathSubmitted" SelectionChanged="OnRightPathSelectionChanged" />
                 </Grid>
 
                 <Grid Grid.Row="1">

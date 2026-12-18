@@ -202,6 +202,7 @@ private:
     void updateWindowTitle();
     void applyTheme();
     void applyThemeToChrome();
+    void applyPathBoxStyling();
     void applyColumnWidths();
     void updateSortHeaders(blitter::model::Side side);
     void updateTreeFontRecursive(Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel> const& nodes);
