@@ -309,18 +309,23 @@ void MainWindow::setupTitleBar() {
         if (in.is_open()) {
             std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             if (!bytes.empty()) {
-                try {
-                    Windows::Storage::Streams::InMemoryRandomAccessStream mem;
-                    Windows::Storage::Streams::DataWriter writer(mem);
-                    writer.WriteBytes(bytes);
-                    writer.StoreAsync().get();
-                    writer.DetachStream();
-                    mem.Seek(0);
-                    Microsoft::UI::Xaml::Media::Imaging::BitmapImage bmp;
-                    bmp.SetSource(mem);
-                    TitleBarIcon().Source(bmp);
-                } catch (...) {
-                }
+                auto loadIcon = [](winrt::weak_ref<MainWindow> weakSelf, std::vector<std::uint8_t> data) -> winrt::fire_and_forget {
+                    try {
+                        Windows::Storage::Streams::InMemoryRandomAccessStream mem;
+                        Windows::Storage::Streams::DataWriter writer(mem);
+                        writer.WriteBytes(data);
+                        co_await writer.StoreAsync();
+                        writer.DetachStream();
+                        mem.Seek(0);
+                        if (auto strong = weakSelf.get(); strong && !strong->isClosing_) {
+                            Microsoft::UI::Xaml::Media::Imaging::BitmapImage bmp;
+                            bmp.SetSource(mem);
+                            strong->TitleBarIcon().Source(bmp);
+                        }
+                    } catch (...) {
+                    }
+                };
+                loadIcon(get_weak(), std::move(bytes));
             }
         }
     }
