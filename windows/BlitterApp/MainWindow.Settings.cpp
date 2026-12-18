@@ -967,44 +967,232 @@ void MainWindow::openSettingsWindow(int initialTab) {
     fontSizeCtrl.Children().Append(fontSizeLbl);
     addCard(2, L"Font Size", L"Adjust list, tree, and editor font size (also Ctrl+Mousewheel).", L"font size zoom scale pt", fontSizeCtrl);
 
-    std::vector<std::pair<std::wstring, std::wstring>> themeEntries = {
-        {L"system", L"Use Windows setting"},
-        {L"light",  L"Windows Light"},
-        {L"dark",   L"Windows Dark"},
-    };
-    auto builtInThemes = blitter::model::ThemeCatalog::allBuiltIn();
-    std::sort(builtInThemes.begin(), builtInThemes.end(), [](const auto& a, const auto& b) {
-        if (a.isDark != b.isDark) return !a.isDark;
-        return lowerStr(a.title) < lowerStr(b.title);
-    });
-    for (const auto& t : builtInThemes) {
-        themeEntries.emplace_back(t.name, t.title + (t.isDark ? L" (Dark)" : L" (Light)"));
-    }
-    ComboBox themeCombo;
-    themeCombo.MinWidth(210);
-    int selectedThemeIdx = 0;
-    const std::wstring curThemeLow = lowerStr(draft->themeDark.empty() ? L"system" : draft->themeDark);
-    for (std::size_t i = 0; i < themeEntries.size(); ++i) {
-        themeCombo.Items().Append(box_value(hstring(themeEntries[i].second)));
-        if (lowerStr(themeEntries[i].first) == curThemeLow) selectedThemeIdx = static_cast<int>(i);
-    }
-    themeCombo.SelectedIndex(selectedThemeIdx);
-    themeCombo.SelectionChanged([draft, themeCombo, themeEntries, markDirty, weakSelf, suppressEvents](auto&&, auto&&) {
-        if (*suppressEvents) return;
-        const int idx = themeCombo.SelectedIndex();
-        if (idx < 0 || static_cast<std::size_t>(idx) >= themeEntries.size()) return;
-        draft->themeLight = themeEntries[static_cast<std::size_t>(idx)].first;
-        draft->themeDark = themeEntries[static_cast<std::size_t>(idx)].first;
-        if (auto s = weakSelf.get()) {
-            auto st = s->workspace_.settings();
-            st.theme.light = draft->themeLight;
-            st.theme.dark = draft->themeDark;
-            s->workspace_.setSettings(std::move(st));
-            s->applyTheme();
+    // Rich visual Color Scheme picker (All/Light/Dark filter, search, Base16 swatches, live mini-preview)
+    {
+        struct ThemeOpt {
+            std::wstring id;
+            std::wstring title;
+            std::wstring category;
+            std::optional<blitter::model::Base16Scheme> scheme;
+        };
+        auto allOpts = std::make_shared<std::vector<ThemeOpt>>();
+        allOpts->push_back({L"system", L"Use Windows setting", L"System", std::nullopt});
+        allOpts->push_back({L"light", L"Windows Light", L"Light", std::nullopt});
+        allOpts->push_back({L"dark", L"Windows Dark", L"Dark", std::nullopt});
+        auto builtInThemes = blitter::model::ThemeCatalog::allBuiltIn();
+        std::sort(builtInThemes.begin(), builtInThemes.end(), [](const auto& a, const auto& b) {
+            if (a.isDark != b.isDark) return !a.isDark;
+            return lowerStr(a.title) < lowerStr(b.title);
+        });
+        for (const auto& t : builtInThemes) {
+            allOpts->push_back({t.name, t.title, t.isDark ? L"Dark" : L"Light", t});
         }
-        markDirty();
-    });
-    addCard(2, L"Color Scheme", L"Base16 / Base24 color palette synced across file lists, chrome, and Scintilla.", L"theme colors dark light base16 palette", themeCombo);
+
+        Border themeCard;
+        themeCard.CornerRadius({6, 6, 6, 6});
+        themeCard.Padding({14, 12, 14, 12});
+        themeCard.BorderThickness({1, 1, 1, 1});
+        if (cardBg) themeCard.Background(cardBg);
+        if (cardBorder) themeCard.BorderBrush(cardBorder);
+
+        StackPanel themeLayout;
+        themeLayout.Spacing(10);
+
+        TextBlock thTitle; thTitle.Text(L"Color Scheme (Live Preview)"); thTitle.FontSize(13.5); thTitle.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+        TextBlock thSub; thSub.Text(L"Base16 / Base24 color palette synced across file lists, chrome, and Scintilla. Click any theme to preview live.");
+        thSub.FontSize(12); thSub.Opacity(0.75); thSub.TextWrapping(TextWrapping::Wrap);
+        themeLayout.Children().Append(thTitle);
+        themeLayout.Children().Append(thSub);
+
+        Grid filterRow;
+        filterRow.ColumnSpacing(8);
+        ColumnDefinition tfc0; tfc0.Width(GridLength{0.0, GridUnitType::Auto});
+        ColumnDefinition tfc1; tfc1.Width(GridLength{1.0, GridUnitType::Star});
+        filterRow.ColumnDefinitions().Append(tfc0);
+        filterRow.ColumnDefinitions().Append(tfc1);
+
+        StackPanel modeBtns;
+        modeBtns.Orientation(Orientation::Horizontal);
+        modeBtns.Spacing(4);
+        ToggleButton allBtn; allBtn.Content(box_value(L"All")); allBtn.IsChecked(true);
+        ToggleButton lightBtn; lightBtn.Content(box_value(L"Light"));
+        ToggleButton darkBtn; darkBtn.Content(box_value(L"Dark"));
+        modeBtns.Children().Append(allBtn);
+        modeBtns.Children().Append(lightBtn);
+        modeBtns.Children().Append(darkBtn);
+        Grid::SetColumn(modeBtns, 0);
+
+        TextBox themeSearchBox;
+        themeSearchBox.PlaceholderText(L"Filter themes\u2026");
+        Grid::SetColumn(themeSearchBox, 1);
+        filterRow.Children().Append(modeBtns);
+        filterRow.Children().Append(themeSearchBox);
+        themeLayout.Children().Append(filterRow);
+
+        ListView themeList;
+        themeList.Height(220);
+        themeList.SelectionMode(ListViewSelectionMode::Single);
+        themeList.BorderThickness({1, 1, 1, 1});
+        if (cardBorder) themeList.BorderBrush(cardBorder);
+        themeList.CornerRadius({4, 4, 4, 4});
+        themeLayout.Children().Append(themeList);
+
+        // Live mini-preview card
+        Border previewCard;
+        previewCard.CornerRadius({6, 6, 6, 6});
+        previewCard.Padding({10, 10, 10, 10});
+        previewCard.BorderThickness({1, 1, 1, 1});
+        StackPanel previewStack;
+        previewStack.Spacing(2);
+        TextBlock previewHeading; previewHeading.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); previewHeading.FontSize(12);
+        TextBlock previewFolder; previewFolder.FontFamily(FontFamily(hstring(draft->monoFontFamily))); previewFolder.FontSize(12);
+        TextBlock previewFile; previewFile.FontFamily(FontFamily(hstring(draft->monoFontFamily))); previewFile.FontSize(12);
+        TextBlock previewGitClean; previewGitClean.FontFamily(FontFamily(hstring(draft->monoFontFamily))); previewGitClean.FontSize(12);
+        TextBlock previewGitMod; previewGitMod.FontFamily(FontFamily(hstring(draft->monoFontFamily))); previewGitMod.FontSize(12);
+        TextBlock previewGitAb; previewGitAb.FontFamily(FontFamily(hstring(draft->monoFontFamily))); previewGitAb.FontSize(12);
+        previewStack.Children().Append(previewHeading);
+        previewStack.Children().Append(previewFolder);
+        previewStack.Children().Append(previewFile);
+        previewStack.Children().Append(previewGitClean);
+        previewStack.Children().Append(previewGitMod);
+        previewStack.Children().Append(previewGitAb);
+        previewCard.Child(previewStack);
+        themeLayout.Children().Append(previewCard);
+
+        auto visibleOpts = std::make_shared<std::vector<ThemeOpt>>();
+        auto currentMode = std::make_shared<std::wstring>(L"all");
+        auto selectedId = std::make_shared<std::wstring>(lowerStr(draft->themeDark.empty() ? L"system" : draft->themeDark));
+        auto populating = std::make_shared<bool>(false);
+
+        auto updatePreview = [weakSelf, previewCard, previewHeading, previewFolder, previewFile, previewGitClean, previewGitMod, previewGitAb](const ThemeOpt& opt) {
+            auto strong = weakSelf.get();
+            if (!strong) return;
+            previewHeading.Text(hstring(L"Preview: " + opt.title + L" (" + opt.category + L")"));
+            previewFolder.Text(L"  [Folder]   Projects/");
+            previewFile.Text(L"  [File]     README.md              4.2 KB");
+            previewGitClean.Text(L"  [Git OK]   blitter/               Unchanged");
+            previewGitMod.Text(L"  [Git Mod]  MainWindow.xaml.cpp    Modified");
+            previewGitAb.Text(L"  [Git Sync] repo-sync/             \u21912 \u21931");
+
+            previewCard.Background(makeBrush(strong->resolvedTheme_.background));
+            previewCard.BorderBrush(makeBrush(strong->resolvedTheme_.selection));
+            previewHeading.Foreground(makeBrush(strong->resolvedTheme_.text));
+            previewFolder.Foreground(makeBrush(strong->resolvedTheme_.folder));
+            previewFile.Foreground(makeBrush(strong->resolvedTheme_.text));
+            previewGitClean.Foreground(makeBrush(strong->resolvedTheme_.gitClean));
+            previewGitMod.Foreground(makeBrush(strong->resolvedTheme_.gitModified));
+            previewGitAb.Foreground(makeBrush(strong->resolvedTheme_.gitAheadBehind));
+        };
+
+        auto populateThemeList = [allOpts, visibleOpts, currentMode, selectedId, populating, themeList, themeSearchBox]() {
+            *populating = true;
+            themeList.Items().Clear();
+            visibleOpts->clear();
+            const std::wstring q = lowerStr(themeSearchBox.Text().c_str());
+
+            int matchIdx = -1;
+            for (const auto& opt : *allOpts) {
+                if (*currentMode == L"light" && opt.category != L"Light") continue;
+                if (*currentMode == L"dark" && opt.category != L"Dark") continue;
+                if (!q.empty() && lowerStr(opt.title).find(q) == std::wstring::npos && lowerStr(opt.id).find(q) == std::wstring::npos) continue;
+
+                const int idx = static_cast<int>(visibleOpts->size());
+                visibleOpts->push_back(opt);
+
+                Grid row;
+                row.Padding({4, 4, 4, 4});
+                row.ColumnSpacing(8);
+                ColumnDefinition rc0; rc0.Width(GridLength{1.0, GridUnitType::Star});
+                ColumnDefinition rc1; rc1.Width(GridLength{0.0, GridUnitType::Auto});
+                ColumnDefinition rc2; rc2.Width(GridLength{0.0, GridUnitType::Auto});
+                row.ColumnDefinitions().Append(rc0);
+                row.ColumnDefinitions().Append(rc1);
+                row.ColumnDefinitions().Append(rc2);
+
+                TextBlock nameTxt; nameTxt.Text(hstring(opt.title)); nameTxt.VerticalAlignment(VerticalAlignment::Center);
+                Grid::SetColumn(nameTxt, 0);
+                row.Children().Append(nameTxt);
+
+                StackPanel swatches;
+                swatches.Orientation(Orientation::Horizontal);
+                swatches.Spacing(3);
+                swatches.VerticalAlignment(VerticalAlignment::Center);
+                if (opt.scheme.has_value()) {
+                    static constexpr int kIndices[] = {0x0, 0x1, 0x5, 0x8, 0x9, 0xB, 0xD, 0xE};
+                    for (int bi : kIndices) {
+                        Border sw;
+                        sw.Width(13); sw.Height(13);
+                        sw.CornerRadius({3, 3, 3, 3});
+                        sw.BorderThickness({1, 1, 1, 1});
+                        sw.BorderBrush(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(80, 128, 128, 128)));
+                        sw.Background(makeBrush(opt.scheme->base[static_cast<std::size_t>(bi)]));
+                        swatches.Children().Append(sw);
+                    }
+                }
+                Grid::SetColumn(swatches, 1);
+                row.Children().Append(swatches);
+
+                TextBlock catTxt; catTxt.Text(hstring(opt.category)); catTxt.Opacity(0.6); catTxt.FontSize(11); catTxt.VerticalAlignment(VerticalAlignment::Center);
+                Grid::SetColumn(catTxt, 2);
+                row.Children().Append(catTxt);
+
+                themeList.Items().Append(row);
+                if (lowerStr(opt.id) == *selectedId) matchIdx = idx;
+            }
+            if (matchIdx >= 0) themeList.SelectedIndex(matchIdx);
+            *populating = false;
+        };
+
+        themeList.SelectionChanged([weakSelf, draft, visibleOpts, selectedId, populating, themeList, updatePreview, markDirty, outerRoot](auto&&, auto&&) {
+            if (*populating) return;
+            const int idx = themeList.SelectedIndex();
+            if (idx < 0 || static_cast<std::size_t>(idx) >= visibleOpts->size()) return;
+            const auto& opt = (*visibleOpts)[static_cast<std::size_t>(idx)];
+            *selectedId = lowerStr(opt.id);
+            draft->themeLight = opt.id;
+            draft->themeDark = opt.id;
+            if (auto s = weakSelf.get()) {
+                auto st = s->workspace_.settings();
+                st.theme.light = opt.id;
+                st.theme.dark = opt.id;
+                s->workspace_.setSettings(std::move(st));
+                s->applyTheme();
+                outerRoot.RequestedTheme(s->RootGrid().ActualTheme());
+            }
+            updatePreview(opt);
+            markDirty();
+        });
+
+        auto setMode = [currentMode, allBtn, lightBtn, darkBtn, populateThemeList](const std::wstring& mode) {
+            *currentMode = mode;
+            allBtn.IsChecked(mode == L"all");
+            lightBtn.IsChecked(mode == L"light");
+            darkBtn.IsChecked(mode == L"dark");
+            populateThemeList();
+        };
+        allBtn.Click([setMode](auto&&, auto&&) { setMode(L"all"); });
+        lightBtn.Click([setMode](auto&&, auto&&) { setMode(L"light"); });
+        darkBtn.Click([setMode](auto&&, auto&&) { setMode(L"dark"); });
+        themeSearchBox.TextChanged([populateThemeList](auto&&, auto&&) { populateThemeList(); });
+
+        populateThemeList();
+        for (const auto& opt : *allOpts) {
+            if (lowerStr(opt.id) == *selectedId) {
+                updatePreview(opt);
+                break;
+            }
+        }
+
+        themeCard.Child(themeLayout);
+        SettingCard sc;
+        sc.categoryIndex = 2;
+        sc.categoryName = categories[2].title;
+        sc.title = L"Color Scheme";
+        sc.description = L"Base16 / Base24 color palette with live preview and color swatches.";
+        sc.keywords = L"theme colors dark light base16 palette swatch preview";
+        sc.card = themeCard;
+        cards->push_back(std::move(sc));
+    }
 
     // ---- Tab 3: Editor ----
     Button toggleWrapBtn; toggleWrapBtn.Content(box_value(L"Toggle Word Wrap"));
