@@ -402,6 +402,11 @@ void MainWindow::openSettingsWindow(int initialTab) {
     outerRoot.RowDefinitions().Append(or1);
     outerRoot.RowDefinitions().Append(or2);
 
+    HWND settingsHwnd = nullptr;
+    if (auto native = settingsWin.try_as<IWindowNative>()) {
+        native->get_WindowHandle(&settingsHwnd);
+    }
+
     // Custom Title Bar
     Grid titleBar;
     titleBar.Padding({14, 0, 140, 0});
@@ -640,6 +645,84 @@ void MainWindow::openSettingsWindow(int initialTab) {
         cards->push_back(std::move(sc));
     };
 
+    auto themeListRef = std::make_shared<ListView>(nullptr);
+    auto favListRef = std::make_shared<ListView>(nullptr);
+
+    auto syncSettingsWindowTheme = [weakSelf, settingsWin, settingsHwnd, outerRoot, sidebarBorder, contentBorder, footerBorder, cards, themeListRef, favListRef]() {
+        auto strong = weakSelf.get();
+        if (!strong) return;
+        const auto targetTheme = strong->RootGrid().ActualTheme();
+        const bool isDark = (targetTheme == ElementTheme::Dark);
+
+        auto freshCardBg = Application::Current().Resources().TryLookup(box_value(L"CardBackgroundFillColorDefaultBrush")).try_as<Brush>();
+        auto freshCardBorder = Application::Current().Resources().TryLookup(box_value(L"CardStrokeColorDefaultBrush")).try_as<Brush>();
+        auto freshDivider = Application::Current().Resources().TryLookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>();
+        auto freshLayerBg = Application::Current().Resources().TryLookup(box_value(L"LayerFillColorDefaultBrush")).try_as<Brush>();
+
+        if (!strong->resolvedTheme_.isSystem) {
+            outerRoot.Background(makeBrush(strong->resolvedTheme_.background));
+        } else {
+            outerRoot.ClearValue(Panel::BackgroundProperty());
+        }
+
+        // Flip through opposite theme so WinUI re-resolves all control ThemeResources immediately
+        outerRoot.RequestedTheme(isDark ? ElementTheme::Light : ElementTheme::Dark);
+        outerRoot.RequestedTheme(targetTheme);
+
+        if (freshDivider) {
+            sidebarBorder.BorderBrush(freshDivider);
+            contentBorder.BorderBrush(freshDivider);
+            footerBorder.BorderBrush(freshDivider);
+        }
+        if (freshLayerBg) {
+            sidebarBorder.Background(freshLayerBg);
+            footerBorder.Background(freshLayerBg);
+        }
+        for (const auto& sc : *cards) {
+            if (sc.card) {
+                if (freshCardBg) sc.card.Background(freshCardBg);
+                if (freshCardBorder) sc.card.BorderBrush(freshCardBorder);
+            }
+        }
+        if (*themeListRef && freshCardBorder) (*themeListRef).BorderBrush(freshCardBorder);
+        if (*favListRef && freshCardBorder) (*favListRef).BorderBrush(freshCardBorder);
+
+        // Update DWM dark mode + titlebar caption buttons + Mica backdrop
+        if (settingsHwnd) {
+            const BOOL darkFlag = isDark ? TRUE : FALSE;
+            DwmSetWindowAttribute(settingsHwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFlag, sizeof(darkFlag));
+        }
+        if (auto aw = settingsWin.AppWindow()) {
+            Windows::UI::Color textCol = isDark
+                ? Windows::UI::ColorHelper::FromArgb(255, 240, 240, 240)
+                : Windows::UI::ColorHelper::FromArgb(255, 28, 28, 28);
+            Windows::UI::Color pageCol = isDark
+                ? Windows::UI::ColorHelper::FromArgb(255, 32, 32, 32)
+                : Windows::UI::ColorHelper::FromArgb(255, 243, 243, 243);
+            if (!strong->resolvedTheme_.isSystem) {
+                textCol = Windows::UI::ColorHelper::FromArgb(255, strong->resolvedTheme_.text.r, strong->resolvedTheme_.text.g, strong->resolvedTheme_.text.b);
+                pageCol = Windows::UI::ColorHelper::FromArgb(255, strong->resolvedTheme_.background.r, strong->resolvedTheme_.background.g, strong->resolvedTheme_.background.b);
+            }
+            auto mix = [&](int percent) {
+                auto ch = [percent](uint8_t a, uint8_t b) {
+                    return static_cast<uint8_t>((a * (100 - percent) + b * percent) / 100);
+                };
+                return Windows::UI::ColorHelper::FromArgb(255, ch(pageCol.R, textCol.R), ch(pageCol.G, textCol.G), ch(pageCol.B, textCol.B));
+            };
+            auto tb = aw.TitleBar();
+            tb.ButtonBackgroundColor(Windows::UI::Colors::Transparent());
+            tb.ButtonInactiveBackgroundColor(Windows::UI::Colors::Transparent());
+            tb.ButtonForegroundColor(textCol);
+            tb.ButtonInactiveForegroundColor(mix(50));
+            tb.ButtonHoverForegroundColor(textCol);
+            tb.ButtonHoverBackgroundColor(mix(12));
+            tb.ButtonPressedForegroundColor(textCol);
+            tb.ButtonPressedBackgroundColor(mix(20));
+        }
+        settingsWin.SystemBackdrop(nullptr);
+        settingsWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+    };
+
     // ---- Tab 0: General & Files ----
     ComboBox spacingCombo;
     spacingCombo.MinWidth(180);
@@ -744,6 +827,7 @@ void MainWindow::openSettingsWindow(int initialTab) {
         favLayout.Children().Append(favSub);
 
         ListView favList;
+        *favListRef = favList;
         favList.Height(220);
         favList.SelectionMode(ListViewSelectionMode::Single);
         favList.BorderThickness({1, 1, 1, 1});
@@ -1030,6 +1114,7 @@ void MainWindow::openSettingsWindow(int initialTab) {
         themeLayout.Children().Append(filterRow);
 
         ListView themeList;
+        *themeListRef = themeList;
         themeList.Height(220);
         themeList.SelectionMode(ListViewSelectionMode::Single);
         themeList.BorderThickness({1, 1, 1, 1});
@@ -1143,7 +1228,7 @@ void MainWindow::openSettingsWindow(int initialTab) {
             *populating = false;
         };
 
-        themeList.SelectionChanged([weakSelf, draft, visibleOpts, selectedId, populating, themeList, updatePreview, markDirty, outerRoot](auto&&, auto&&) {
+        themeList.SelectionChanged([weakSelf, draft, visibleOpts, selectedId, populating, themeList, updatePreview, markDirty, syncSettingsWindowTheme](auto&&, auto&&) {
             if (*populating) return;
             const int idx = themeList.SelectedIndex();
             if (idx < 0 || static_cast<std::size_t>(idx) >= visibleOpts->size()) return;
@@ -1157,8 +1242,8 @@ void MainWindow::openSettingsWindow(int initialTab) {
                 st.theme.dark = opt.id;
                 s->workspace_.setSettings(std::move(st));
                 s->applyTheme();
-                outerRoot.RequestedTheme(s->RootGrid().ActualTheme());
             }
+            syncSettingsWindowTheme();
             updatePreview(opt);
             markDirty();
         });
@@ -1354,6 +1439,7 @@ void MainWindow::openSettingsWindow(int initialTab) {
     });
 
     renderContent();
+    syncSettingsWindowTheme();
     settingsWin.Content(outerRoot);
     registerChildWindow(winKey, L"Blitter Settings", settingsWin);
     settingsWin.Activate();
