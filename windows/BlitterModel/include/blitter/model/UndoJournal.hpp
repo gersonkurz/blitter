@@ -28,6 +28,8 @@ public:
     void record(UndoEntry entry);
     bool canUndo() const noexcept { return !stack_.empty(); }
     std::wstring undoTitle() const;
+    std::optional<UndoEntry> popLast();
+    static core::FileOpResult execute(const UndoEntry& entry);
     std::optional<core::FileOpResult> undoLast();
     void clear() noexcept { stack_.clear(); }
 

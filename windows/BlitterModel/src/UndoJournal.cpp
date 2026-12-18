@@ -22,13 +22,16 @@ std::wstring UndoJournal::undoTitle() const {
     return L"Undo " + stack_.back().title;
 }
 
-std::optional<core::FileOpResult> UndoJournal::undoLast() {
+std::optional<UndoEntry> UndoJournal::popLast() {
     if (stack_.empty()) {
         return std::nullopt;
     }
-    const UndoEntry entry = std::move(stack_.back());
+    UndoEntry entry = std::move(stack_.back());
     stack_.pop_back();
+    return entry;
+}
 
+core::FileOpResult UndoJournal::execute(const UndoEntry& entry) {
     core::FileOpResult result;
     switch (entry.kind) {
     case UndoKind::Copy:
@@ -63,6 +66,14 @@ std::optional<core::FileOpResult> UndoJournal::undoLast() {
     }
     }
     return result;
+}
+
+std::optional<core::FileOpResult> UndoJournal::undoLast() {
+    auto entry = popLast();
+    if (!entry.has_value()) {
+        return std::nullopt;
+    }
+    return execute(*entry);
 }
 
 } // namespace blitter::model

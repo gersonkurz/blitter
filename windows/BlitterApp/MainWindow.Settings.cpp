@@ -451,19 +451,28 @@ void MainWindow::OnNewWindowClick(Windows::Foundation::IInspectable const&, Rout
 }
 
 void MainWindow::OnEjectClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
-    const auto folder = workspace_.state(workspace_.activeSide()).entriesLocation;
-    std::wstring err;
-    if (blitter::core::ejectVolume(folder, err)) {
-        const auto home = blitter::core::Paths::userHomeDir();
-        const auto side = workspace_.activeSide();
-        const auto dest = workspace_.navigate(side, home);
-        loadSideAsync(side, dest);
-        populateTreeRoots(LeftTreeView());
-        populateTreeRoots(RightTreeView());
-        showInfoDialog(L"Eject Volume", L"Volume safely ejected.");
-    } else {
-        showInfoDialog(L"Eject Volume", err);
-    }
+    const auto side = workspace_.activeSide();
+    const auto folder = workspace_.state(side).entriesLocation;
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    std::thread([dispatcher, weakSelf, side, folder]() {
+        std::wstring err;
+        const bool ok = blitter::core::ejectVolume(folder, err);
+        dispatcher.TryEnqueue([weakSelf, side, ok, err]() {
+            if (auto strong = weakSelf.get()) {
+                if (ok) {
+                    const auto home = blitter::core::Paths::userHomeDir();
+                    const auto dest = strong->workspace_.navigate(side, home);
+                    strong->loadSideAsync(side, dest);
+                    strong->populateTreeRoots(strong->LeftTreeView());
+                    strong->populateTreeRoots(strong->RightTreeView());
+                    strong->showInfoDialog(L"Eject Volume", L"Volume safely ejected.");
+                } else {
+                    strong->showInfoDialog(L"Eject Volume", err);
+                }
+            }
+        });
+    }).detach();
 }
 
 void MainWindow::OnToggleDragCopiesClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {

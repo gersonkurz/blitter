@@ -161,4 +161,24 @@ inline bool isTextInputFocused(Microsoft::UI::Xaml::XamlRoot const& xamlRoot) {
     return false;
 }
 
+inline bool isLikelyGitRepoFast(const std::wstring& folderPath) {
+    if (folderPath.empty()) return false;
+    // Avoid synchronous network round-trips on UNC paths in context menus.
+    if (folderPath.size() >= 2 && folderPath[0] == L'\\' && folderPath[1] == L'\\') {
+        return false;
+    }
+    std::wstring cur = blitter::core::Paths::normalize(folderPath);
+    for (int depth = 0; depth < 32 && !cur.empty(); ++depth) {
+        const std::wstring dotGit = blitter::core::Paths::join(cur, L".git");
+        if (GetFileAttributesW(dotGit.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            return true;
+        }
+        if (blitter::core::Paths::isRoot(cur)) break;
+        const auto parent = blitter::core::Paths::parent(cur);
+        if (parent == cur) break;
+        cur = parent;
+    }
+    return false;
+}
+
 } // namespace winrt::BlitterApp::implementation

@@ -79,13 +79,33 @@ void MainWindow::commitInlineRename(BlitterApp::FileEntryViewModel const& vm, bo
     if (!commit || newName.empty() || newName == oldName) return;
 
     const auto folder = workspace_.state(editingSide_).entriesLocation;
-    const auto res = blitter::core::FileOperations::renameItem(blitter::core::Paths::join(folder, oldName), newName);
-    if (res.ok()) {
-        undoJournal_.record({blitter::model::UndoKind::Rename, L"Rename", res.affectedPairs});
-        reloadBothSides();
-    } else if (!res.errors.empty()) {
-        showInfoDialog(L"Rename Failed", res.errors.front().message);
-    }
+    const auto fullSrc = blitter::core::Paths::join(folder, oldName);
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    jobQueue_.enqueue(
+        L"Rename " + oldName,
+        [fullSrc, newName, weakSelf, dispatcher](const blitter::core::ProgressCallback&, const blitter::core::CancellationFlag&) {
+            auto res = blitter::core::FileOperations::renameItem(fullSrc, newName);
+            if (res.ok() && !res.affectedPairs.empty()) {
+                auto pairs = res.affectedPairs;
+                dispatcher.TryEnqueue([weakSelf, pairs = std::move(pairs)]() mutable {
+                    if (auto strong = weakSelf.get()) {
+                        strong->undoJournal_.record({blitter::model::UndoKind::Rename, L"Rename", std::move(pairs)});
+                    }
+                });
+            }
+            return res;
+        },
+        [weakSelf, dispatcher](const blitter::core::JobSnapshot& snap) {
+            dispatcher.TryEnqueue([weakSelf, snap]() {
+                if (auto strong = weakSelf.get()) {
+                    strong->reloadBothSides();
+                    if (!snap.errors.empty()) {
+                        strong->showInfoDialog(L"Rename Failed", snap.errors.front().message);
+                    }
+                }
+            });
+        });
 }
 
 void MainWindow::OnInlineRenameKeyDown(Windows::Foundation::IInspectable const& sender, KeyRoutedEventArgs const& e) {
@@ -393,7 +413,8 @@ void MainWindow::showListContextMenu(blitter::model::Side side, UIElement const&
     const bool hasSelection = !st.selection.empty();
     const bool singleSel = (st.selection.size() == 1);
     const auto gitTarget = activeGitTargetPath();
-    const bool isGitTarget = blitter::git::GitRepository::findRepoRoot(gitTarget).has_value();
+    const bool cachedGit = (side == blitter::model::Side::Left) ? leftGit_.isWorkingCopy : rightGit_.isWorkingCopy;
+    const bool isGitTarget = cachedGit || isLikelyGitRepoFast(gitTarget);
 
     MenuFlyout flyout;
     if (singleSel) {
@@ -482,7 +503,7 @@ void MainWindow::showTreeContextMenu(blitter::model::Side side, UIElement const&
     const std::wstring folderName = blitter::core::Paths::fileName(folderPath);
     const std::wstring parentFolder = blitter::core::Paths::parent(folderPath);
     const std::wstring otherSideFolder = workspace_.state(blitter::model::opposite(side)).entriesLocation;
-    const bool isGitRepo = blitter::git::GitRepository::findRepoRoot(folderPath).has_value();
+    const bool isGitRepo = isLikelyGitRepoFast(folderPath);
 
     MenuFlyout flyout;
     flyout.Items().Append(makeFlyoutItem(L"Open in Left Side", L"\uE8B7", [this, folderPath]() {
@@ -502,14 +523,23 @@ void MainWindow::showTreeContextMenu(blitter::model::Side side, UIElement const&
         const UINT dtype = GetDriveTypeW(root.c_str());
         if (dtype == DRIVE_REMOVABLE || dtype == DRIVE_CDROM) {
             flyout.Items().Append(makeFlyoutItem(L"Eject Volume", L"\uF847", [this, root]() {
-                std::wstring err;
-                if (blitter::core::ejectVolume(root, err)) {
-                    populateTreeRoots(LeftTreeView());
-                    populateTreeRoots(RightTreeView());
-                    showInfoDialog(L"Eject Volume", L"Safely ejected " + root);
-                } else {
-                    showInfoDialog(L"Eject Volume Failed", err);
-                }
+                auto dispatcher = DispatcherQueue();
+                auto weakSelf = get_weak();
+                std::thread([dispatcher, weakSelf, root]() {
+                    std::wstring err;
+                    const bool ok = blitter::core::ejectVolume(root, err);
+                    dispatcher.TryEnqueue([weakSelf, root, ok, err]() {
+                        if (auto strong = weakSelf.get()) {
+                            if (ok) {
+                                strong->populateTreeRoots(strong->LeftTreeView());
+                                strong->populateTreeRoots(strong->RightTreeView());
+                                strong->showInfoDialog(L"Eject Volume", L"Safely ejected " + root);
+                            } else {
+                                strong->showInfoDialog(L"Eject Volume Failed", err);
+                            }
+                        }
+                    });
+                }).detach();
             }));
         }
     }
@@ -743,14 +773,35 @@ void MainWindow::OnNewFolderClick(Windows::Foundation::IInspectable const&, Rout
     dlg.DefaultButton(ContentDialogButton::Primary);
 
     auto weakSelf = get_weak();
-    dlg.ShowAsync().Completed([weakSelf, folder, nameBox](auto const& op, auto const&) {
+    auto dispatcher = DispatcherQueue();
+    dlg.ShowAsync().Completed([weakSelf, dispatcher, folder, nameBox](auto const& op, auto const&) {
         if (op.GetResults() != ContentDialogResult::Primary) return;
+        const std::wstring newName = nameBox.Text().c_str();
         if (auto strong = weakSelf.get()) {
-            const auto res = blitter::core::FileOperations::createFolder(folder, nameBox.Text().c_str());
-            if (res.ok()) {
-                strong->undoJournal_.record({blitter::model::UndoKind::NewFolder, L"New Folder", res.affectedPairs});
-                strong->reloadBothSides();
-            }
+            strong->jobQueue_.enqueue(
+                L"New Folder " + newName,
+                [folder, newName, weakSelf, dispatcher](const blitter::core::ProgressCallback&, const blitter::core::CancellationFlag&) {
+                    auto res = blitter::core::FileOperations::createFolder(folder, newName);
+                    if (res.ok() && !res.affectedPairs.empty()) {
+                        auto pairs = res.affectedPairs;
+                        dispatcher.TryEnqueue([weakSelf, pairs = std::move(pairs)]() mutable {
+                            if (auto s = weakSelf.get()) {
+                                s->undoJournal_.record({blitter::model::UndoKind::NewFolder, L"New Folder", std::move(pairs)});
+                            }
+                        });
+                    }
+                    return res;
+                },
+                [weakSelf, dispatcher](const blitter::core::JobSnapshot& snap) {
+                    dispatcher.TryEnqueue([weakSelf, snap]() {
+                        if (auto s = weakSelf.get()) {
+                            s->reloadBothSides();
+                            if (!snap.errors.empty()) {
+                                s->showInfoDialog(L"New Folder Failed", snap.errors.front().message);
+                            }
+                        }
+                    });
+                });
         }
     });
 }
@@ -806,25 +857,58 @@ void MainWindow::OnBatchRenameClick(Windows::Foundation::IInspectable const&, Ro
     dlg.CloseButtonText(L"Cancel");
 
     auto weakSelf = get_weak();
-    dlg.ShowAsync().Completed([weakSelf, folder, names, findBox, replBox, prefixBox, suffixBox, regexCheck](auto const& op, auto const&) {
+    auto dispatcher = DispatcherQueue();
+    dlg.ShowAsync().Completed([weakSelf, dispatcher, folder, names, findBox, replBox, prefixBox, suffixBox, regexCheck](auto const& op, auto const&) {
         if (op.GetResults() != ContentDialogResult::Primary) return;
         if (auto strong = weakSelf.get()) {
             blitter::model::BatchRenameRule rule;
             rule.findText = findBox.Text().c_str(); rule.replaceText = replBox.Text().c_str();
             rule.prefix = prefixBox.Text().c_str(); rule.suffix = suffixBox.Text().c_str();
             rule.useRegex = regexCheck.IsChecked().Value();
-            const auto rows = blitter::model::BatchRename::preview(names, rule);
-            std::vector<std::pair<std::wstring, std::wstring>> done;
-            for (const auto& r : rows) {
-                if (r.changed && !r.hasConflict) {
-                    const auto res = blitter::core::FileOperations::renameItem(blitter::core::Paths::join(folder, r.originalName), r.proposedName);
-                    if (res.ok() && !res.affectedPairs.empty()) done.push_back(res.affectedPairs.front());
-                }
-            }
-            if (!done.empty()) {
-                strong->undoJournal_.record({blitter::model::UndoKind::BatchRename, L"Batch Rename", std::move(done)});
-                strong->reloadBothSides();
-            }
+            auto rows = blitter::model::BatchRename::preview(names, rule);
+            strong->jobQueue_.enqueue(
+                L"Batch Rename " + std::to_wstring(rows.size()) + L" item(s)",
+                [folder, rows = std::move(rows), weakSelf, dispatcher](const blitter::core::ProgressCallback& prog, const blitter::core::CancellationFlag& cancel) {
+                    blitter::core::FileOpResult aggregate;
+                    blitter::core::FileOpProgress p{0, rows.size(), {}};
+                    std::vector<std::pair<std::wstring, std::wstring>> done;
+                    for (const auto& r : rows) {
+                        if (cancel.isCancelled()) {
+                            aggregate.cancelled = true;
+                            break;
+                        }
+                        if (r.changed && !r.hasConflict) {
+                            p.currentItem = r.originalName;
+                            if (prog) prog(p);
+                            const auto res = blitter::core::FileOperations::renameItem(blitter::core::Paths::join(folder, r.originalName), r.proposedName);
+                            if (res.ok() && !res.affectedPairs.empty()) {
+                                done.push_back(res.affectedPairs.front());
+                            } else {
+                                aggregate.errors.insert(aggregate.errors.end(), res.errors.begin(), res.errors.end());
+                            }
+                        }
+                        ++p.completedItems;
+                        if (prog) prog(p);
+                    }
+                    if (!done.empty()) {
+                        dispatcher.TryEnqueue([weakSelf, done = std::move(done)]() mutable {
+                            if (auto s = weakSelf.get()) {
+                                s->undoJournal_.record({blitter::model::UndoKind::BatchRename, L"Batch Rename", std::move(done)});
+                            }
+                        });
+                    }
+                    return aggregate;
+                },
+                [weakSelf, dispatcher](const blitter::core::JobSnapshot& snap) {
+                    dispatcher.TryEnqueue([weakSelf, snap]() {
+                        if (auto s = weakSelf.get()) {
+                            s->reloadBothSides();
+                            if (!snap.errors.empty()) {
+                                s->showInfoDialog(L"Batch Rename", snap.errors.front().message);
+                            }
+                        }
+                    });
+                });
         }
     });
 }
@@ -1074,9 +1158,26 @@ void MainWindow::OnDeleteImmediatelyClick(Windows::Foundation::IInspectable cons
 }
 
 void MainWindow::OnUndoClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
-    if (!undoJournal_.canUndo()) return;
-    undoJournal_.undoLast();
-    reloadBothSides();
+    auto entry = undoJournal_.popLast();
+    if (!entry.has_value()) return;
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    const std::wstring title = entry->title.empty() ? L"Undo" : (L"Undo " + entry->title);
+    jobQueue_.enqueue(
+        title,
+        [entry = std::move(*entry)](const blitter::core::ProgressCallback&, const blitter::core::CancellationFlag&) {
+            return blitter::model::UndoJournal::execute(entry);
+        },
+        [weakSelf, dispatcher](const blitter::core::JobSnapshot& snap) {
+            dispatcher.TryEnqueue([weakSelf, snap]() {
+                if (auto strong = weakSelf.get()) {
+                    strong->reloadBothSides();
+                    if (!snap.errors.empty()) {
+                        strong->showInfoDialog(L"Undo Failed", snap.errors.front().message);
+                    }
+                }
+            });
+        });
 }
 
 void MainWindow::OnSelectAllClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {

@@ -158,19 +158,19 @@ MainWindow::MainWindow()
 
     if (saved.showHidden && !workspace_.showsHiddenFiles()) workspace_.toggleHiddenFiles();
 
-    // Restore tabs (backward-compatible fallback to leftPath / rightPath)
-    auto filterExistingPaths = [](const std::vector<std::wstring>& raw, const std::wstring& fallback) {
+    // Restore tabs without synchronous filesystem probes (loadSideAsync handles missing/offline paths off-thread).
+    auto filterNonEmptyPaths = [](const std::vector<std::wstring>& raw, const std::wstring& fallback) {
         std::vector<std::wstring> out;
         for (const auto& p : raw) {
-            if (!p.empty() && std::filesystem::exists(p)) out.push_back(p);
+            if (!p.empty()) out.push_back(p);
         }
-        if (out.empty() && !fallback.empty() && std::filesystem::exists(fallback)) {
+        if (out.empty() && !fallback.empty()) {
             out.push_back(fallback);
         }
         return out;
     };
-    const auto leftTabs = filterExistingPaths(saved.leftTabs, saved.leftPath);
-    const auto rightTabs = filterExistingPaths(saved.rightTabs, saved.rightPath);
+    const auto leftTabs = filterNonEmptyPaths(saved.leftTabs, saved.leftPath);
+    const auto rightTabs = filterNonEmptyPaths(saved.rightTabs, saved.rightPath);
     if (!leftTabs.empty()) {
         workspace_.restoreTabs(blitter::model::Side::Left, leftTabs, static_cast<std::size_t>(std::max(0, saved.leftActiveTab)));
     }
@@ -566,13 +566,31 @@ void MainWindow::populateTreeRoots(TreeView const& tree) {
         const auto label = blitter::core::Paths::fileName(expanded);
         roots.Append(make<FolderNodeViewModel>(hstring(label.empty() ? expanded : label), hstring(expanded), L"\uE734", true, fontSize_, ff));
     }
-    for (const auto& cloud : blitter::core::listCloudRoots()) {
-        roots.Append(make<FolderNodeViewModel>(hstring(cloud.label), hstring(cloud.path), cloud.isSharePoint ? L"\uE774" : L"\uE753", true, fontSize_, ff));
-    }
-    for (const auto& vol : blitter::core::listVolumes()) {
-        roots.Append(make<FolderNodeViewModel>(hstring(vol.label), hstring(vol.rootPath), vol.isNetwork ? L"\uE8CE" : L"\uEDA2", true, fontSize_, ff));
-    }
     tree.ItemsSource(roots);
+
+    // Enumerate cloud drives and mounted volumes off the UI thread so sleeping/network drives never stall startup.
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+    const double sz = fontSize_;
+    const std::wstring ffName = fontFamilyName_;
+    const bool isLeftTree = (tree == LeftTreeView());
+    std::thread([dispatcher, weakSelf, roots, sz, ffName, isLeftTree]() {
+        auto clouds = blitter::core::listCloudRoots();
+        auto vols = blitter::core::listVolumes();
+        dispatcher.TryEnqueue([weakSelf, roots, clouds = std::move(clouds), vols = std::move(vols), sz, ffName, isLeftTree]() {
+            auto strong = weakSelf.get();
+            if (!strong) return;
+            FontFamily ffBg{hstring(ffName)};
+            for (const auto& cloud : clouds) {
+                roots.Append(make<FolderNodeViewModel>(hstring(cloud.label), hstring(cloud.path), cloud.isSharePoint ? L"\uE774" : L"\uE753", true, sz, ffBg));
+            }
+            for (const auto& vol : vols) {
+                roots.Append(make<FolderNodeViewModel>(hstring(vol.label), hstring(vol.rootPath), vol.isNetwork ? L"\uE8CE" : L"\uEDA2", true, sz, ffBg));
+            }
+            const auto side = isLeftTree ? blitter::model::Side::Left : blitter::model::Side::Right;
+            strong->syncTreeToPath(side, strong->workspace_.state(side).location);
+        });
+    }).detach();
 }
 
 void MainWindow::syncTreeToPath(blitter::model::Side side, const std::wstring& targetPath) {

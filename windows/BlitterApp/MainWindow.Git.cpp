@@ -666,65 +666,101 @@ void MainWindow::openGitLogForPath(const std::wstring& folder) {
 }
 
 void MainWindow::openGitCommitForPath(const std::wstring& folder) {
-    const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
-    if (!rootOpt.has_value()) { showInfoDialog(L"Git Commit", folder + L"\n\nis not inside a Git working copy."); return; }
-    const auto repoRoot = *rootOpt;
-    const auto changes = blitter::git::GitRepository::loadWorkingChanges(repoRoot);
-    if (changes.empty()) { showInfoDialog(L"Git Commit", L"Working tree is clean \u2014 no modified or untracked files in:\n" + repoRoot); return; }
-
-    StackPanel panel; panel.Spacing(8); panel.MinWidth(600);
-    TextBox msgBox; msgBox.Header(box_value(L"Commit message")); msgBox.AcceptsReturn(true); msgBox.Height(84);
-    panel.Children().Append(msgBox);
-
-    auto checkboxes = std::make_shared<std::vector<std::pair<std::wstring, CheckBox>>>();
-    StackPanel optRow; optRow.Orientation(Orientation::Horizontal); optRow.Spacing(8);
-    Button allBtn; allBtn.Content(box_value(L"Check All")); allBtn.Click([checkboxes](auto&&, auto&&) { for (auto& [p, cb] : *checkboxes) cb.IsChecked(true); });
-    Button noneBtn; noneBtn.Content(box_value(L"Uncheck All")); noneBtn.Click([checkboxes](auto&&, auto&&) { for (auto& [p, cb] : *checkboxes) cb.IsChecked(false); });
-    CheckBox amendCheck; amendCheck.Content(box_value(L"Amend last commit"));
-    optRow.Children().Append(allBtn); optRow.Children().Append(noneBtn); optRow.Children().Append(amendCheck);
-    panel.Children().Append(optRow);
-
-    StackPanel filesPanel;
-    for (const auto& ch : changes) {
-        StackPanel row; row.Orientation(Orientation::Horizontal); row.Spacing(8);
-        CheckBox cb; cb.Content(box_value(hstring(ch.statusCode + L"  " + ch.relativePath))); cb.IsChecked(ch.checked);
-        Button diffItemBtn; diffItemBtn.Content(box_value(L"Diff"));
-        diffItemBtn.Click([repoRoot, rel = ch.relativePath](auto&&, auto&&) {
-            const auto headFile = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, L"HEAD", rel);
-            if (headFile.has_value()) blitter::core::DiffTools::launchCompare(*headFile, blitter::core::Paths::join(repoRoot, rel));
-        });
-        checkboxes->emplace_back(ch.relativePath, cb);
-        row.Children().Append(cb); row.Children().Append(diffItemBtn);
-        filesPanel.Children().Append(row);
-    }
-    ScrollViewer scroll; scroll.MaxHeight(240); scroll.Content(filesPanel);
-    panel.Children().Append(scroll);
-
-    ContentDialog dlg;
-    dlg.XamlRoot(RootGrid().XamlRoot());
-    dlg.Title(box_value(hstring(L"Git Commit \u2014 " + repoRoot)));
-    dlg.Content(panel);
-    dlg.PrimaryButtonText(L"Commit");
-    dlg.SecondaryButtonText(L"Commit & Push");
-    dlg.CloseButtonText(L"Cancel");
-
+    auto dispatcher = DispatcherQueue();
     auto weakSelf = get_weak();
-    dlg.ShowAsync().Completed([weakSelf, repoRoot, msgBox, amendCheck, checkboxes](auto const& op, auto const&) {
-        const auto res = op.GetResults();
-        if (res != ContentDialogResult::Primary && res != ContentDialogResult::Secondary) return;
-        const bool pushAfter = (res == ContentDialogResult::Secondary);
-        const bool amend = amendCheck.IsChecked().Value();
-        std::vector<std::wstring> selected;
-        for (const auto& [path, cb] : *checkboxes) { if (cb.IsChecked().Value()) selected.push_back(path); }
-        const std::wstring message = msgBox.Text().c_str();
-        if (message.empty() || (selected.empty() && !amend)) return;
-
-        const auto gitRes = blitter::git::GitRepository::commitSelected(repoRoot, selected, message, pushAfter, amend);
-        if (auto strong = weakSelf.get()) {
-            strong->reloadBothSides();
-            if (!gitRes.ok()) strong->showInfoDialog(L"Git Commit Failed", utf8ToWide(gitRes.stderrUtf8 + "\n" + gitRes.stdoutUtf8));
+    std::thread([dispatcher, weakSelf, folder]() {
+        const auto rootOpt = blitter::git::GitRepository::findRepoRoot(folder);
+        if (!rootOpt.has_value()) {
+            dispatcher.TryEnqueue([weakSelf, folder]() {
+                if (auto strong = weakSelf.get()) {
+                    strong->showInfoDialog(L"Git Commit", folder + L"\n\nis not inside a Git working copy.");
+                }
+            });
+            return;
         }
-    });
+        const auto repoRoot = *rootOpt;
+        auto changes = blitter::git::GitRepository::loadWorkingChanges(repoRoot);
+        dispatcher.TryEnqueue([weakSelf, dispatcher, repoRoot, changes = std::move(changes)]() {
+            auto strong = weakSelf.get();
+            if (!strong) return;
+            if (changes.empty()) {
+                strong->showInfoDialog(L"Git Commit", L"Working tree is clean \u2014 no modified or untracked files in:\n" + repoRoot);
+                return;
+            }
+
+            StackPanel panel; panel.Spacing(8); panel.MinWidth(600);
+            TextBox msgBox; msgBox.Header(box_value(L"Commit message")); msgBox.AcceptsReturn(true); msgBox.Height(84);
+            panel.Children().Append(msgBox);
+
+            auto checkboxes = std::make_shared<std::vector<std::pair<std::wstring, CheckBox>>>();
+            StackPanel optRow; optRow.Orientation(Orientation::Horizontal); optRow.Spacing(8);
+            Button allBtn; allBtn.Content(box_value(L"Check All")); allBtn.Click([checkboxes](auto&&, auto&&) { for (auto& [p, cb] : *checkboxes) cb.IsChecked(true); });
+            Button noneBtn; noneBtn.Content(box_value(L"Uncheck All")); noneBtn.Click([checkboxes](auto&&, auto&&) { for (auto& [p, cb] : *checkboxes) cb.IsChecked(false); });
+            CheckBox amendCheck; amendCheck.Content(box_value(L"Amend last commit"));
+            optRow.Children().Append(allBtn); optRow.Children().Append(noneBtn); optRow.Children().Append(amendCheck);
+            panel.Children().Append(optRow);
+
+            StackPanel filesPanel;
+            for (const auto& ch : changes) {
+                StackPanel row; row.Orientation(Orientation::Horizontal); row.Spacing(8);
+                CheckBox cb; cb.Content(box_value(hstring(ch.statusCode + L"  " + ch.relativePath))); cb.IsChecked(ch.checked);
+                Button diffItemBtn; diffItemBtn.Content(box_value(L"Diff"));
+                diffItemBtn.Click([repoRoot, rel = ch.relativePath](auto&&, auto&&) {
+                    std::thread([repoRoot, rel]() {
+                        const auto headFile = blitter::git::GitRepository::exportRevisionToTemp(repoRoot, L"HEAD", rel);
+                        if (headFile.has_value()) blitter::core::DiffTools::launchCompare(*headFile, blitter::core::Paths::join(repoRoot, rel));
+                    }).detach();
+                });
+                checkboxes->emplace_back(ch.relativePath, cb);
+                row.Children().Append(cb); row.Children().Append(diffItemBtn);
+                filesPanel.Children().Append(row);
+            }
+            ScrollViewer scroll; scroll.MaxHeight(240); scroll.Content(filesPanel);
+            panel.Children().Append(scroll);
+
+            ContentDialog dlg;
+            dlg.XamlRoot(strong->RootGrid().XamlRoot());
+            dlg.Title(box_value(hstring(L"Git Commit \u2014 " + repoRoot)));
+            dlg.Content(panel);
+            dlg.PrimaryButtonText(L"Commit");
+            dlg.SecondaryButtonText(L"Commit & Push");
+            dlg.CloseButtonText(L"Cancel");
+
+            dlg.ShowAsync().Completed([weakSelf, dispatcher, repoRoot, msgBox, amendCheck, checkboxes](auto const& op, auto const&) {
+                const auto res = op.GetResults();
+                if (res != ContentDialogResult::Primary && res != ContentDialogResult::Secondary) return;
+                const bool pushAfter = (res == ContentDialogResult::Secondary);
+                const bool amend = amendCheck.IsChecked().Value();
+                std::vector<std::wstring> selected;
+                for (const auto& [path, cb] : *checkboxes) { if (cb.IsChecked().Value()) selected.push_back(path); }
+                const std::wstring message = msgBox.Text().c_str();
+                if (message.empty() || (selected.empty() && !amend)) return;
+
+                if (auto s = weakSelf.get()) {
+                    s->jobQueue_.enqueue(
+                        pushAfter ? L"Git Commit & Push" : L"Git Commit",
+                        [repoRoot, selected = std::move(selected), message, pushAfter, amend](const blitter::core::ProgressCallback&, const blitter::core::CancellationFlag&) {
+                            blitter::core::FileOpResult opRes;
+                            const auto gitRes = blitter::git::GitRepository::commitSelected(repoRoot, selected, message, pushAfter, amend);
+                            if (!gitRes.ok()) {
+                                opRes.errors.push_back({repoRoot, utf8ToWide(gitRes.stderrUtf8 + "\n" + gitRes.stdoutUtf8)});
+                            }
+                            return opRes;
+                        },
+                        [weakSelf, dispatcher](const blitter::core::JobSnapshot& snap) {
+                            dispatcher.TryEnqueue([weakSelf, snap]() {
+                                if (auto s2 = weakSelf.get()) {
+                                    s2->reloadBothSides();
+                                    if (!snap.errors.empty()) {
+                                        s2->showInfoDialog(L"Git Commit Failed", snap.errors.front().message);
+                                    }
+                                }
+                            });
+                        });
+                }
+            });
+        });
+    }).detach();
 }
 
 void MainWindow::openGitSyncForPath(const std::wstring& folder) {
