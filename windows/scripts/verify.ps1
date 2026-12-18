@@ -1,7 +1,8 @@
 # Mirrors `just verify` on macOS: checks module boundaries, restores/builds all Windows targets, and runs BlitterTests.
 param(
     [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Debug'
+    [string]$Configuration = 'Debug',
+    [switch]$SelfTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,8 +18,13 @@ if (-not $msbuild) {
 }
 
 $nugetCache = Join-Path $env:USERPROFILE '.nuget\packages'
-Write-Host "Restoring NuGet packages (offline-first from $nugetCache)..."
-& $msbuild $sln /t:Restore /p:Platform=x64 /p:Configuration=$Configuration /p:RestoreSources="$nugetCache" /m /v:minimal
+if (Test-Path $nugetCache) {
+    Write-Host "Restoring NuGet packages (offline-first from $nugetCache)..."
+    & $msbuild $sln /t:Restore /p:Platform=x64 /p:Configuration=$Configuration /p:RestoreSources="$nugetCache" /m /v:minimal
+} else {
+    Write-Host "Restoring NuGet packages..."
+    & $msbuild $sln /t:Restore /p:Platform=x64 /p:Configuration=$Configuration /m /v:minimal
+}
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "Building Blitter.sln ($Configuration|x64)..."
@@ -28,4 +34,17 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $testsExe = Join-Path $root "build\bin\x64\$Configuration\BlitterTests\BlitterTests.exe"
 Write-Host "Running $testsExe..."
 & $testsExe
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+if ($SelfTest) {
+    $appExe = Join-Path $root "build\bin\x64\$Configuration\BlitterApp\BlitterApp.exe"
+    Write-Host "Running $appExe --selftest..."
+    $proc = Start-Process -FilePath $appExe -ArgumentList '--selftest' -PassThru -Wait
+    if ($proc.ExitCode -ne 0) {
+        $logFile = Join-Path $env:TEMP 'blitter-selftest.log'
+        if (Test-Path $logFile) { Get-Content $logFile }
+        exit $proc.ExitCode
+    }
+    Write-Host "BlitterApp --selftest passed!"
+}
+exit 0

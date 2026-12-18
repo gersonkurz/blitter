@@ -49,21 +49,134 @@ int sendAndPrint(const std::string& jsonRpc) {
     return 0;
 }
 
+std::string extractJsonStringField(const std::string& json, const std::string& key) {
+    const std::string needle = "\"" + key + "\"";
+    std::size_t pos = json.find(needle);
+    while (pos != std::string::npos) {
+        const auto colon = json.find(':', pos + needle.size());
+        if (colon == std::string::npos) return {};
+        std::size_t i = colon + 1;
+        while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) ++i;
+        if (i < json.size() && json[i] == '"') {
+            std::string out;
+            ++i;
+            while (i < json.size()) {
+                if (json[i] == '\\' && i + 1 < json.size()) {
+                    const char esc = json[++i];
+                    if (esc == 'n') out.push_back('\n');
+                    else if (esc == 'r') out.push_back('\r');
+                    else if (esc == 't') out.push_back('\t');
+                    else out.push_back(esc);
+                } else if (json[i] == '"') {
+                    return out;
+                } else {
+                    out.push_back(json[i]);
+                }
+                ++i;
+            }
+            return out;
+        }
+        pos = json.find(needle, pos + needle.size());
+    }
+    return {};
+}
+
+std::string extractJsonIdLiteral(const std::string& json) {
+    const auto keyPos = json.find("\"id\"");
+    if (keyPos == std::string::npos) return {};
+    const auto colon = json.find(':', keyPos + 4);
+    if (colon == std::string::npos) return {};
+    std::size_t i = colon + 1;
+    while (i < json.size() && (json[i] == ' ' || json[i] == '\t')) ++i;
+    if (i >= json.size()) return {};
+    if (json[i] == '"') {
+        std::size_t end = i + 1;
+        while (end < json.size()) {
+            if (json[end] == '\\' && end + 1 < json.size()) {
+                end += 2;
+                continue;
+            }
+            if (json[end] == '"') return json.substr(i, end - i + 1);
+            ++end;
+        }
+        return {};
+    }
+    std::size_t end = i;
+    while (end < json.size() && json[end] != ',' && json[end] != '}' && json[end] != ' ' && json[end] != '\t' && json[end] != '\r' && json[end] != '\n') {
+        ++end;
+    }
+    return json.substr(i, end - i);
+}
+
 int runMcpServer() {
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line.empty()) continue;
-        if (line.find("\"initialize\"") != std::string::npos) {
-            std::cout << R"({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"blitter","version":")"
+        const std::string method = extractJsonStringField(line, "method");
+        const std::string idLit = extractJsonIdLiteral(line);
+        // JSON-RPC notifications (no "id") must not receive a response.
+        if (idLit.empty()) {
+            continue;
+        }
+        const std::string rpcPrefix = R"({"jsonrpc":"2.0","id":)" + idLit + ",";
+
+        if (method == "initialize") {
+            std::cout << rpcPrefix
+                      << R"("result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"blitter","version":")"
                       << BLITTER_VERSION_STR << R"("}}})" << "\n" << std::flush;
-        } else if (line.find("\"tools/list\"") != std::string::npos) {
-            std::cout << R"({"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"blitter_state","description":"Read both sides of the active Blitter window","inputSchema":{"type":"object","properties":{}}},{"name":"blitter_navigate","description":"Navigate a side to a folder path","inputSchema":{"type":"object","properties":{"side":{"type":"string"},"path":{"type":"string"}},"required":["path"]}}]}})"
-                      << "\n" << std::flush;
-        } else if (line.find("\"tools/call\"") != std::string::npos) {
-            const auto resp = blitter::core::AutomationClient::sendRequest(R"({"jsonrpc":"2.0","id":1,"method":"state","params":{}})");
-            const std::string payload = resp.value_or(R"({"error":"Blitter not running"})");
-            std::cout << R"({"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":")"
+        } else if (method == "ping") {
+            std::cout << rpcPrefix << R"("result":{}})" << "\n" << std::flush;
+        } else if (method == "tools/list") {
+            std::cout << rpcPrefix
+                      << R"json("result":{"tools":[)json"
+                      << R"json({"name":"blitter_state","description":"Read both sides of the active Blitter window","inputSchema":{"type":"object","properties":{}}},)json"
+                      << R"json({"name":"blitter_listing","description":"List visible entries on a side","inputSchema":{"type":"object","properties":{"side":{"type":"string","enum":["left","right"]}}}},)json"
+                      << R"json({"name":"blitter_navigate","description":"Navigate a side to a folder path","inputSchema":{"type":"object","properties":{"side":{"type":"string","enum":["left","right"]},"path":{"type":"string"}},"required":["path"]}},)json"
+                      << R"json({"name":"blitter_activate","description":"Switch the active side","inputSchema":{"type":"object","properties":{"side":{"type":"string","enum":["left","right"]}},"required":["side"]}},)json"
+                      << R"json({"name":"blitter_select","description":"Select an item by name (or clear selection when empty)","inputSchema":{"type":"object","properties":{"side":{"type":"string","enum":["left","right"]},"name":{"type":"string"}}}},)json"
+                      << R"json({"name":"blitter_actions","description":"List supported automation actions","inputSchema":{"type":"object","properties":{}}},)json"
+                      << R"json({"name":"blitter_run","description":"Run a Blitter action (mutating actions prompt for user Allow)","inputSchema":{"type":"object","properties":{"action":{"type":"string"}},"required":["action"]}})json"
+                      << R"json(]}} )json" << "\n" << std::flush;
+        } else if (method == "tools/call") {
+            const std::string toolName = extractJsonStringField(line, "name");
+            std::string rpcReq;
+            if (toolName == "blitter_state") {
+                rpcReq = R"({"jsonrpc":"2.0","id":1,"method":"state","params":{}})";
+            } else if (toolName == "blitter_listing") {
+                const std::string side = extractJsonStringField(line, "side");
+                rpcReq = R"({"jsonrpc":"2.0","id":1,"method":"listing","params":{"side":")" + jsonEscape(side) + R"("}})";
+            } else if (toolName == "blitter_navigate") {
+                const std::string side = extractJsonStringField(line, "side");
+                const std::string path = extractJsonStringField(line, "path");
+                rpcReq = R"({"jsonrpc":"2.0","id":1,"method":"navigate","params":{"side":")" + jsonEscape(side) + R"(","path":")" + jsonEscape(path) + R"("}})";
+            } else if (toolName == "blitter_activate") {
+                const std::string side = extractJsonStringField(line, "side");
+                rpcReq = R"({"jsonrpc":"2.0","id":1,"method":"activate","params":{"side":")" + jsonEscape(side) + R"("}})";
+            } else if (toolName == "blitter_select") {
+                const std::string side = extractJsonStringField(line, "side");
+                const std::string name = extractJsonStringField(line, "name");
+                rpcReq = R"({"jsonrpc":"2.0","id":1,"method":"select","params":{"side":")" + jsonEscape(side) + R"(","name":")" + jsonEscape(name) + R"("}})";
+            } else if (toolName == "blitter_actions") {
+                rpcReq = R"({"jsonrpc":"2.0","id":1,"method":"actions","params":{}})";
+            } else if (toolName == "blitter_run") {
+                const std::string action = extractJsonStringField(line, "action");
+                rpcReq = R"({"jsonrpc":"2.0","id":1,"method":"run","params":{"action":")" + jsonEscape(action) + R"("}})";
+            } else {
+                std::cout << rpcPrefix
+                          << R"("result":{"isError":true,"content":[{"type":"text","text":"Unknown tool: )"
+                          << jsonEscape(toolName) << R"("}]}})" << "\n" << std::flush;
+                continue;
+            }
+
+            const auto resp = blitter::core::AutomationClient::sendRequest(rpcReq);
+            const bool ok = resp.has_value();
+            const std::string payload = resp.value_or(R"json({"error":"Blitter is not running (could not connect to automation pipe)"})json");
+            std::cout << rpcPrefix
+                      << R"("result":{"isError":)" << (ok ? "false" : "true")
+                      << R"(,"content":[{"type":"text","text":")"
                       << jsonEscape(payload) << R"("}]}})" << "\n" << std::flush;
+        } else {
+            std::cout << rpcPrefix << R"("error":{"code":-32601,"message":"Method not found"}})" << "\n" << std::flush;
         }
     }
     return 0;

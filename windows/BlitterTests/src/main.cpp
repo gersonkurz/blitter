@@ -271,8 +271,8 @@ void testGitRepositoryAndAutomationPipe() {
     const auto log = blitter::git::GitRepository::loadLog(status.repoRoot, {}, 5);
     CHECK(!log.empty());
 
-    // Named-pipe JSON-RPC round-trip
-    const std::wstring testPipe = L"\\\\.\\pipe\\blitter-test-pipe-12345";
+    // Named-pipe JSON-RPC round-trip (unique PID-scoped pipe, retry instead of fixed sleep)
+    const std::wstring testPipe = L"\\\\.\\pipe\\blitter-test-pipe-" + std::to_wstring(GetCurrentProcessId());
     blitter::core::AutomationServer server;
     CHECK(server.start([](const std::string& req) {
         if (req.find("\"hello\"") != std::string::npos) {
@@ -281,8 +281,13 @@ void testGitRepositoryAndAutomationPipe() {
         return std::string(R"({"error":"unknown"})");
     }, testPipe));
 
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    const auto resp = blitter::core::AutomationClient::sendRequest(R"({"jsonrpc":"2.0","id":1,"method":"hello","params":{}})", testPipe);
+    std::optional<std::string> resp;
+    for (int attempt = 0; attempt < 20 && !resp.has_value(); ++attempt) {
+        resp = blitter::core::AutomationClient::sendRequest(R"({"jsonrpc":"2.0","id":1,"method":"hello","params":{}})", testPipe);
+        if (!resp.has_value()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
     CHECK(resp.has_value() && resp->find("Blitter") != std::string::npos);
     server.stop();
 
