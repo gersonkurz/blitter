@@ -753,16 +753,15 @@ void MainWindow::openSettingsWindow(int initialTab) {
         auto rebuildFavList = [draft, favList](int selectIdx = -1) {
             favList.Items().Clear();
             for (const auto& f : draft->favoriteFolders) {
-                const auto expanded = blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(f));
-                const auto name = blitter::core::Paths::fileName(expanded);
+                const auto parsed = parseFavoriteEntry(f);
                 StackPanel row;
                 row.Orientation(Orientation::Horizontal);
                 row.Spacing(8);
                 row.Padding({4, 2, 4, 2});
                 FontIcon ic; ic.Glyph(L"\uE735"); ic.FontSize(12); ic.VerticalAlignment(VerticalAlignment::Center);
-                TextBlock title; title.Text(hstring(name.empty() ? expanded : name));
+                TextBlock title; title.Text(hstring(parsed.name));
                 title.FontWeight(Windows::UI::Text::FontWeights::SemiBold()); title.VerticalAlignment(VerticalAlignment::Center);
-                TextBlock pathTxt; pathTxt.Text(hstring(expanded)); pathTxt.Opacity(0.7); pathTxt.FontSize(11.5); pathTxt.VerticalAlignment(VerticalAlignment::Center);
+                TextBlock pathTxt; pathTxt.Text(hstring(parsed.path)); pathTxt.Opacity(0.7); pathTxt.FontSize(11.5); pathTxt.VerticalAlignment(VerticalAlignment::Center);
                 row.Children().Append(ic);
                 row.Children().Append(title);
                 row.Children().Append(pathTxt);
@@ -780,25 +779,32 @@ void MainWindow::openSettingsWindow(int initialTab) {
         actionRow.Orientation(Orientation::Horizontal);
         actionRow.Spacing(6);
 
-        auto addFavoritePath = [draft, rebuildFavList, markDirty](const std::wstring& rawPath) {
+        auto addFavoritePath = [draft, rebuildFavList, markDirty](const std::wstring& customName, const std::wstring& rawPath) {
             const auto norm = blitter::core::Paths::normalize(rawPath);
             if (norm.empty()) return;
             const auto normLow = lowerStr(norm);
-            for (const auto& existing : draft->favoriteFolders) {
-                if (lowerStr(blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(existing))) == normLow) return;
+            for (std::size_t i = 0; i < draft->favoriteFolders.size(); ++i) {
+                if (lowerStr(parseFavoriteEntry(draft->favoriteFolders[i]).path) == normLow) {
+                    if (!customName.empty()) {
+                        draft->favoriteFolders[i] = formatFavoriteEntry(customName, norm);
+                        rebuildFavList(static_cast<int>(i));
+                        markDirty();
+                    }
+                    return;
+                }
             }
-            draft->favoriteFolders.push_back(norm);
+            draft->favoriteFolders.push_back(formatFavoriteEntry(customName, norm));
             rebuildFavList(static_cast<int>(draft->favoriteFolders.size()) - 1);
             markDirty();
         };
 
         Button addLeftBtn; addLeftBtn.Content(box_value(L"+ Current Left"));
         addLeftBtn.Click([weakSelf, addFavoritePath](auto&&, auto&&) {
-            if (auto s = weakSelf.get()) addFavoritePath(s->workspace_.state(blitter::model::Side::Left).location);
+            if (auto s = weakSelf.get()) addFavoritePath(L"", s->workspace_.state(blitter::model::Side::Left).location);
         });
         Button addRightBtn; addRightBtn.Content(box_value(L"+ Current Right"));
         addRightBtn.Click([weakSelf, addFavoritePath](auto&&, auto&&) {
-            if (auto s = weakSelf.get()) addFavoritePath(s->workspace_.state(blitter::model::Side::Right).location);
+            if (auto s = weakSelf.get()) addFavoritePath(L"", s->workspace_.state(blitter::model::Side::Right).location);
         });
         Button upBtn; upBtn.Content(box_value(L"Move Up"));
         upBtn.Click([draft, favList, rebuildFavList, markDirty](auto&&, auto&&) {
@@ -831,26 +837,72 @@ void MainWindow::openSettingsWindow(int initialTab) {
         actionRow.Children().Append(removeBtn);
         favLayout.Children().Append(actionRow);
 
-        // Add custom path row
-        Grid addCustomGrid;
-        addCustomGrid.ColumnSpacing(8);
-        ColumnDefinition ac0; ac0.Width(GridLength{1.0, GridUnitType::Star});
-        ColumnDefinition ac1; ac1.Width(GridLength{0.0, GridUnitType::Auto});
-        addCustomGrid.ColumnDefinitions().Append(ac0);
-        addCustomGrid.ColumnDefinitions().Append(ac1);
+        // Edit selected favorite or add a new one with custom Name + Path
+        Grid editGrid;
+        editGrid.ColumnSpacing(8);
+        ColumnDefinition ec0; ec0.Width(GridLength{170.0, GridUnitType::Pixel});
+        ColumnDefinition ec1; ec1.Width(GridLength{1.0, GridUnitType::Star});
+        ColumnDefinition ec2; ec2.Width(GridLength{0.0, GridUnitType::Auto});
+        ColumnDefinition ec3; ec3.Width(GridLength{0.0, GridUnitType::Auto});
+        editGrid.ColumnDefinitions().Append(ec0);
+        editGrid.ColumnDefinitions().Append(ec1);
+        editGrid.ColumnDefinitions().Append(ec2);
+        editGrid.ColumnDefinitions().Append(ec3);
 
-        TextBox customPathBox;
-        customPathBox.PlaceholderText(L"Type or paste a folder path (e.g. C:\\Projects)\u2026");
-        Grid::SetColumn(customPathBox, 0);
-        Button addCustomBtn; addCustomBtn.Content(box_value(L"Add Path"));
-        addCustomBtn.Click([customPathBox, addFavoritePath](auto&&, auto&&) {
-            addFavoritePath(customPathBox.Text().c_str());
-            customPathBox.Text(L"");
+        TextBox nameBox;
+        nameBox.Header(box_value(L"Display Name"));
+        nameBox.PlaceholderText(L"Auto from folder");
+        Grid::SetColumn(nameBox, 0);
+
+        TextBox pathBox;
+        pathBox.Header(box_value(L"Folder Path"));
+        pathBox.PlaceholderText(L"e.g. C:\\Projects");
+        Grid::SetColumn(pathBox, 1);
+
+        Button updateBtn;
+        updateBtn.Content(box_value(L"Update"));
+        updateBtn.VerticalAlignment(VerticalAlignment::Bottom);
+        updateBtn.IsEnabled(false);
+        Grid::SetColumn(updateBtn, 2);
+
+        Button addCustomBtn;
+        addCustomBtn.Content(box_value(L"Add New"));
+        addCustomBtn.VerticalAlignment(VerticalAlignment::Bottom);
+        Grid::SetColumn(addCustomBtn, 3);
+
+        favList.SelectionChanged([draft, favList, nameBox, pathBox, updateBtn](auto&&, auto&&) {
+            const int idx = favList.SelectedIndex();
+            if (idx >= 0 && idx < static_cast<int>(draft->favoriteFolders.size())) {
+                const auto parsed = parseFavoriteEntry(draft->favoriteFolders[static_cast<std::size_t>(idx)]);
+                nameBox.Text(hstring(parsed.name));
+                pathBox.Text(hstring(parsed.path));
+                updateBtn.IsEnabled(true);
+            } else {
+                updateBtn.IsEnabled(false);
+            }
         });
-        Grid::SetColumn(addCustomBtn, 1);
-        addCustomGrid.Children().Append(customPathBox);
-        addCustomGrid.Children().Append(addCustomBtn);
-        favLayout.Children().Append(addCustomGrid);
+
+        updateBtn.Click([draft, favList, nameBox, pathBox, rebuildFavList, markDirty](auto&&, auto&&) {
+            const int idx = favList.SelectedIndex();
+            if (idx < 0 || idx >= static_cast<int>(draft->favoriteFolders.size())) return;
+            const auto formatted = formatFavoriteEntry(nameBox.Text().c_str(), pathBox.Text().c_str());
+            if (formatted.empty()) return;
+            draft->favoriteFolders[static_cast<std::size_t>(idx)] = formatted;
+            rebuildFavList(idx);
+            markDirty();
+        });
+
+        addCustomBtn.Click([nameBox, pathBox, addFavoritePath](auto&&, auto&&) {
+            addFavoritePath(nameBox.Text().c_str(), pathBox.Text().c_str());
+            nameBox.Text(L"");
+            pathBox.Text(L"");
+        });
+
+        editGrid.Children().Append(nameBox);
+        editGrid.Children().Append(pathBox);
+        editGrid.Children().Append(updateBtn);
+        editGrid.Children().Append(addCustomBtn);
+        favLayout.Children().Append(editGrid);
 
         favCard.Child(favLayout);
         SettingCard sc;

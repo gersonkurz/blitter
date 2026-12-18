@@ -554,8 +554,8 @@ bool MainWindow::isFavoriteFolder(const std::wstring& path) const {
     const std::wstring norm = lowerStr(blitter::core::Paths::normalize(path));
     if (norm.empty()) return false;
     for (const auto& fav : workspace_.settings().favoriteFolders) {
-        const std::wstring favNorm = lowerStr(blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(fav)));
-        if (favNorm == norm) return true;
+        const auto parsed = parseFavoriteEntry(fav);
+        if (lowerStr(parsed.path) == norm) return true;
     }
     return false;
 }
@@ -581,7 +581,7 @@ void MainWindow::toggleFavoriteFolder(const std::wstring& path) {
 
     auto favs = workspace_.settings().favoriteFolders;
     auto it = std::find_if(favs.begin(), favs.end(), [&](const std::wstring& f) {
-        return lowerStr(blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(f))) == normLow;
+        return lowerStr(parseFavoriteEntry(f).path) == normLow;
     });
     if (it != favs.end()) {
         favs.erase(it);
@@ -753,13 +753,12 @@ void MainWindow::showPathDropdown(blitter::model::Side side) {
         flyout.Items().Append(hdr);
 
         for (const auto& rawFav : favs) {
-            const std::wstring expanded = blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(rawFav));
-            const std::wstring low = lowerStr(expanded);
+            const auto parsed = parseFavoriteEntry(rawFav);
+            const std::wstring low = lowerStr(parsed.path);
             if (low.empty() || !shownPaths.insert(low).second) continue;
-            const std::wstring name = blitter::core::Paths::fileName(expanded);
-            const std::wstring label = name.empty() ? expanded : (name + L"   (" + expanded + L")");
-            flyout.Items().Append(makeFlyoutItem(label.c_str(), L"\uE735", [this, side, expanded]() {
-                const auto dest = workspace_.navigate(side, expanded);
+            const std::wstring label = (parsed.name == parsed.path) ? parsed.path : (parsed.name + L"   (" + parsed.path + L")");
+            flyout.Items().Append(makeFlyoutItem(label.c_str(), L"\uE735", [this, side, target = parsed.path]() {
+                const auto dest = workspace_.navigate(side, target);
                 loadSideAsync(side, dest);
             }));
         }
@@ -956,9 +955,8 @@ void MainWindow::populateTreeRoots(TreeView const& tree) {
     FontFamily ff{hstring(fontFamilyName_)};
 
     for (const auto& fav : workspace_.settings().favoriteFolders) {
-        const auto expanded = blitter::core::Paths::expandTilde(fav);
-        const auto label = blitter::core::Paths::fileName(expanded);
-        roots.Append(make<FolderNodeViewModel>(hstring(label.empty() ? expanded : label), hstring(expanded), L"\uE734", true, fontSize_, ff));
+        const auto parsed = parseFavoriteEntry(fav);
+        roots.Append(make<FolderNodeViewModel>(hstring(parsed.name), hstring(parsed.path), L"\uE734", true, fontSize_, ff));
     }
     tree.ItemsSource(roots);
 

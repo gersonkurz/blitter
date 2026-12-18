@@ -185,6 +185,44 @@ inline bool isTextInputFocused(Microsoft::UI::Xaml::XamlRoot const& xamlRoot) {
     return false;
 }
 
+struct ParsedFavorite {
+    std::wstring name; // Display name (custom or inferred from last path segment)
+    std::wstring path; // Normalized expanded path
+    bool hasCustomName = false;
+};
+
+inline ParsedFavorite parseFavoriteEntry(const std::wstring& raw) {
+    ParsedFavorite out;
+    const auto sep = raw.find(L'|');
+    std::wstring rawPath = raw;
+    if (sep != std::wstring::npos) {
+        out.name = raw.substr(0, sep);
+        rawPath = raw.substr(sep + 1);
+        out.hasCustomName = !out.name.empty();
+    }
+    out.path = blitter::core::Paths::normalize(blitter::core::Paths::expandTilde(rawPath));
+    if (out.name.empty()) {
+        const auto leaf = blitter::core::Paths::fileName(out.path);
+        out.name = leaf.empty() ? out.path : leaf;
+    }
+    return out;
+}
+
+inline std::wstring formatFavoriteEntry(const std::wstring& name, const std::wstring& rawPath) {
+    const auto normPath = blitter::core::Paths::normalize(rawPath);
+    if (normPath.empty()) return {};
+    std::wstring cleanName = name;
+    cleanName.erase(std::remove(cleanName.begin(), cleanName.end(), L'|'), cleanName.end());
+    while (!cleanName.empty() && cleanName.front() == L' ') cleanName.erase(cleanName.begin());
+    while (!cleanName.empty() && cleanName.back() == L' ') cleanName.pop_back();
+    const auto leaf = blitter::core::Paths::fileName(normPath);
+    const auto defaultName = leaf.empty() ? normPath : leaf;
+    if (cleanName.empty() || cleanName == defaultName) {
+        return normPath;
+    }
+    return cleanName + L"|" + normPath;
+}
+
 inline bool isLikelyGitRepoFast(const std::wstring& folderPath) {
     if (folderPath.empty()) return false;
     // Avoid synchronous network round-trips on UNC paths in context menus.
