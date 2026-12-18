@@ -473,6 +473,9 @@ void EditorPaneController::openFile(const std::wstring& filePath) {
         [this, alive, weakTab, dispatcher](T27::FileLoadResult result) {
             struct DocGuard {
                 T27::FileLoadResult result;
+                explicit DocGuard(T27::FileLoadResult r) : result(std::move(r)) {}
+                DocGuard(const DocGuard&) = delete;
+                DocGuard& operator=(const DocGuard&) = delete;
                 ~DocGuard() {
                     if (result.docPointer) {
                         static_cast<Scintilla::IDocumentEditable*>(result.docPointer)->Release();
@@ -480,7 +483,7 @@ void EditorPaneController::openFile(const std::wstring& filePath) {
                     }
                 }
             };
-            auto guard = std::make_shared<DocGuard>(DocGuard{std::move(result)});
+            auto guard = std::make_shared<DocGuard>(std::move(result));
             if (!alive->load(std::memory_order_acquire)) {
                 return;
             }

@@ -416,13 +416,52 @@ void MainWindow::runSelfTest() {
         check(workspace_.splitLayout() == blitter::model::SplitLayoutMode::Dual, "dual_pane_restore");
     }
 
-    const auto logPath = std::filesystem::temp_directory_path() / L"blitter-selftest.log";
-    std::ofstream out(logPath, std::ios::trunc);
-    out << log.str() << (failures == 0 ? "BLITTER SELFTEST PASS\n" : "BLITTER SELFTEST FAIL\n");
-    out.close();
+    // 9. Async openFileInEditor on Left side (simulates "Edit in This Pane")
+    const auto tempFile = std::filesystem::temp_directory_path() / L"blitter-selftest-sample.cpp";
+    {
+        std::ofstream tf(tempFile, std::ios::binary | std::ios::trunc);
+        tf << "// selftest sample\nint main() { return 0; }\n";
+    }
+    openFileInEditor(blitter::model::Side::Left, tempFile.wstring());
 
-    App::selfTestExitCode() = (failures == 0 ? 0 : 1);
-    Close();
+    auto logPtr = std::make_shared<std::ostringstream>(std::move(log));
+    auto failuresPtr = std::make_shared<int>(failures);
+    auto ticks = std::make_shared<int>(0);
+    auto timer = DispatcherQueue().CreateTimer();
+    timer.Interval(std::chrono::milliseconds(50));
+    auto weakSelf = get_weak();
+    timer.Tick([weakSelf, timer, logPtr, failuresPtr, ticks, tempFile](auto&&, auto&&) {
+        auto strong = weakSelf.get();
+        if (!strong) { timer.Stop(); return; }
+        ++(*ticks);
+        auto tab = strong->leftEditor_ ? strong->leftEditor_->activeTab() : nullptr;
+        const bool done = (!tab || !tab->isLoading || *ticks >= 60);
+        if (!done) return;
+        timer.Stop();
+
+        auto checkLate = [&](bool cond, const char* name) {
+            if (cond) {
+                (*logPtr) << "PASS: " << name << "\n";
+            } else {
+                ++(*failuresPtr);
+                (*logPtr) << "FAIL: " << name << "\n";
+            }
+        };
+        checkLate(tab && !tab->isLoading && tab->editor && tab->editor->Call().Length() > 0, "async_open_file_in_this_pane");
+        std::error_code ec;
+        std::filesystem::remove(tempFile, ec);
+
+        const auto logPath = std::filesystem::temp_directory_path() / L"blitter-selftest.log";
+        std::ofstream out(logPath, std::ios::trunc);
+        out << logPtr->str() << (*failuresPtr == 0 ? "BLITTER SELFTEST PASS\n" : "BLITTER SELFTEST FAIL\n");
+        out.close();
+
+        App::selfTestExitCode() = (*failuresPtr == 0 ? 0 : 1);
+        strong->DispatcherQueue().TryEnqueue([weakSelf]() {
+            if (auto s = weakSelf.get()) s->Close();
+        });
+    });
+    timer.Start();
 }
 
 void MainWindow::OnToggleOutputClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {

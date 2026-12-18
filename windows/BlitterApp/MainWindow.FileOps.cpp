@@ -423,11 +423,17 @@ void MainWindow::showListContextMenu(blitter::model::Side side, UIElement const&
         const auto selIt = st.visibleIndex.find(selName);
         if (selIt != st.visibleIndex.end() && selIt->second < st.visibleEntries.size() && !st.visibleEntries[selIt->second].isFolder()) {
             const auto full = blitter::core::Paths::join(st.entriesLocation, selName);
-            flyout.Items().Append(makeFlyoutItem(L"Edit in Other Pane (F4)", L"\uE70F", [this, side, full]() {
-                openFileInEditor(blitter::model::opposite(side), full);
+            auto weakSelf = get_weak();
+            auto dispatcher = DispatcherQueue();
+            flyout.Items().Append(makeFlyoutItem(L"Edit in Other Pane (F4)", L"\uE70F", [weakSelf, dispatcher, side, full]() {
+                dispatcher.TryEnqueue([weakSelf, side, full]() {
+                    if (auto strong = weakSelf.get()) strong->openFileInEditor(blitter::model::opposite(side), full);
+                });
             }));
-            flyout.Items().Append(makeFlyoutItem(L"Edit in This Pane", L"\uE943", [this, side, full]() {
-                openFileInEditor(side, full);
+            flyout.Items().Append(makeFlyoutItem(L"Edit in This Pane", L"\uE943", [weakSelf, dispatcher, side, full]() {
+                dispatcher.TryEnqueue([weakSelf, side, full]() {
+                    if (auto strong = weakSelf.get()) strong->openFileInEditor(side, full);
+                });
             }));
             flyout.Items().Append(makeFlyoutItem(L"Open With\u2026", L"\uE7AC", [full]() {
                 const auto argsStr = L"shell32.dll,OpenAs_RunDLL \"" + full + L"\"";

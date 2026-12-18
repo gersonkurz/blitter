@@ -18,6 +18,7 @@ namespace Scintilla::Internal
             std::mutex mutex;
             ComPtr<ID3D11Device1> d3dDevice;
             ComPtr<ID2D1Device> d2dDevice;
+            int activeCount = 0;
 
             bool acquire(ComPtr<ID3D11Device1> &outD3d, ComPtr<ID2D1Device> &outD2d) noexcept
             {
@@ -28,6 +29,7 @@ namespace Scintilla::Internal
                     {
                         outD3d = d3dDevice;
                         outD2d = d2dDevice;
+                        ++activeCount;
                         return true;
                     }
                     d2dDevice.Reset();
@@ -64,7 +66,18 @@ namespace Scintilla::Internal
                 d2dDevice = newD2d;
                 outD3d = d3dDevice;
                 outD2d = d2dDevice;
+                ++activeCount;
                 return true;
+            }
+
+            void release() noexcept
+            {
+                std::lock_guard lock(mutex);
+                if (activeCount > 0 && --activeCount == 0)
+                {
+                    d2dDevice.Reset();
+                    d3dDevice.Reset();
+                }
             }
 
             void invalidate(ID3D11Device1 *lostDevice) noexcept
@@ -118,9 +131,14 @@ namespace Scintilla::Internal
             m_panelNative->SetSwapChain(nullptr);
         }
         ReleaseSwapChainResources();
+        const bool hadDevice = (m_d3dDevice != nullptr);
         m_d2dContext.Reset();
         m_d2dDevice.Reset();
         m_d3dDevice.Reset();
+        if (hadDevice)
+        {
+            sharedDxDevices().release();
+        }
         m_panelNative.Reset();
     }
 
@@ -410,10 +428,15 @@ namespace Scintilla::Internal
             m_panelNative->SetSwapChain(nullptr);
         }
         ReleaseSwapChainResources();
+        const bool hadDevice = (m_d3dDevice != nullptr);
         sharedDxDevices().invalidate(m_d3dDevice.Get());
         m_d2dContext.Reset();
         m_d2dDevice.Reset();
         m_d3dDevice.Reset();
+        if (hadDevice)
+        {
+            sharedDxDevices().release();
+        }
 
         if (CreateDeviceResources() && m_pixelWidth > 0 && m_pixelHeight > 0)
         {
