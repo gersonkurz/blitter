@@ -13,6 +13,7 @@ struct FilesSettings {
     std::vector<std::wstring> columns = {L"name", L"size", L"modified"};
     bool gitColors = true;
     std::wstring dragDrop = L"move";
+    std::wstring rowSpacing = L"medium"; // "low", "medium", "high"
 };
 
 struct FontSettings {

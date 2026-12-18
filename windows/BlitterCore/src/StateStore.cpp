@@ -66,6 +66,7 @@ AppWindowState StateStore::load(const std::wstring& path) {
             else if (key == "font_size") st.fontSize = std::clamp(std::stod(val), 8.0, 28.0);
             else if (key == "font_family" && !val.empty()) st.fontFamily = utf8ToWide(val);
             else if (key == "mono_font_family" && !val.empty()) st.monoFontFamily = utf8ToWide(val);
+            else if (key == "row_spacing" && (val == "low" || val == "medium" || val == "high")) st.rowSpacing = utf8ToWide(val);
             else if (key == "theme_light" && !val.empty()) st.themeLight = utf8ToWide(val);
             else if (key == "theme_dark" && !val.empty()) st.themeDark = utf8ToWide(val);
             else if (key == "theme_scheme" && !val.empty()) { st.themeLight = utf8ToWide(val); st.themeDark = utf8ToWide(val); }
@@ -113,6 +114,7 @@ bool StateStore::save(const AppWindowState& state, const std::wstring& path) {
         << "font_size=" << state.fontSize << "\n"
         << "font_family=" << wideToUtf8(state.fontFamily) << "\n"
         << "mono_font_family=" << wideToUtf8(state.monoFontFamily) << "\n"
+        << "row_spacing=" << wideToUtf8(state.rowSpacing) << "\n"
         << "theme_light=" << wideToUtf8(state.themeLight) << "\n"
         << "theme_dark=" << wideToUtf8(state.themeDark) << "\n"
         << "left_tree_width=" << state.leftTreeWidth << "\n"

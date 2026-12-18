@@ -139,6 +139,8 @@ MainWindow::MainWindow()
     fontSize_ = saved.fontSize;
     fontFamilyName_ = saved.fontFamily.empty() ? L"Segoe UI" : saved.fontFamily;
     monoFontFamilyName_ = saved.monoFontFamily.empty() ? L"Consolas" : saved.monoFontFamily;
+    rowSpacing_ = !saved.rowSpacing.empty() ? saved.rowSpacing : settings.files.rowSpacing;
+    if (rowSpacing_ != L"low" && rowSpacing_ != L"medium" && rowSpacing_ != L"high") rowSpacing_ = L"medium";
     colSizeWidth_ = saved.colSizeWidth;
     colModWidth_ = saved.colModWidth;
     colKindWidth_ = saved.colKindWidth;
@@ -206,6 +208,7 @@ MainWindow::MainWindow()
     startSettingsWatcher();
 
     Closed([this](auto&&, auto&&) {
+        isClosing_ = true;
         saveWindowState();
         if (leftEditor_) leftEditor_->shutdown();
         if (rightEditor_) rightEditor_->shutdown();
@@ -225,6 +228,7 @@ MainWindow::MainWindow()
     RightListView().ItemsSource(rightItems_);
 
     applyColumnWidths();
+    applyRowSpacing();
     applyTheme();
 
     // Create embedded Scintilla editor panes for Left & Right sides
@@ -336,6 +340,7 @@ void MainWindow::saveWindowState() {
     st.fontSize = fontSize_;
     st.fontFamily = fontFamilyName_;
     st.monoFontFamily = monoFontFamilyName_;
+    st.rowSpacing = rowSpacing_;
     st.themeLight = workspace_.settings().theme.light;
     st.themeDark = workspace_.settings().theme.dark;
     st.leftTreeWidth = LeftTreeCol().Width().Value;
@@ -533,8 +538,51 @@ void MainWindow::setFontSize(double newSize) {
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
     leftForceRefresh_ = true;
     rightForceRefresh_ = true;
+    applyRowSpacing();
     syncEditorsThemeAndFont();
     render();
+}
+
+void MainWindow::setRowSpacing(const std::wstring& spacing) {
+    const std::wstring norm = lowerStr(spacing);
+    if (norm != L"low" && norm != L"medium" && norm != L"high") return;
+    if (norm == rowSpacing_) return;
+    rowSpacing_ = norm;
+    applyRowSpacing();
+}
+
+void MainWindow::applyRowSpacing() {
+    double listMinH = std::max(24.0, fontSize_ + 11.0);
+    double vPad = 1.0;
+    double treeMinH = std::max(24.0, fontSize_ + 11.0);
+    if (rowSpacing_ == L"low") {
+        listMinH = std::max(20.0, fontSize_ + 7.0);
+        vPad = 0.0;
+        treeMinH = std::max(20.0, fontSize_ + 7.0);
+    } else if (rowSpacing_ == L"high") {
+        listMinH = std::max(32.0, fontSize_ + 19.0);
+        vPad = 3.0;
+        treeMinH = std::max(32.0, fontSize_ + 19.0);
+    }
+
+    auto buildListStyle = [&]() {
+        Style st{xaml_typename<ListViewItem>()};
+        st.Setters().Append(Setter{FrameworkElement::MinHeightProperty(), box_value(listMinH)});
+        st.Setters().Append(Setter{Control::PaddingProperty(), box_value(Thickness{4.0, vPad, 4.0, vPad})});
+        st.Setters().Append(Setter{FrameworkElement::MarginProperty(), box_value(Thickness{0.0, 0.0, 0.0, 0.0})});
+        st.Setters().Append(Setter{Control::HorizontalContentAlignmentProperty(), box_value(HorizontalAlignment::Stretch)});
+        st.Setters().Append(Setter{Control::VerticalContentAlignmentProperty(), box_value(VerticalAlignment::Center)});
+        return st;
+    };
+    LeftListView().ItemContainerStyle(buildListStyle());
+    RightListView().ItemContainerStyle(buildListStyle());
+
+    auto applyTreeDensity = [&](TreeView const& tree) {
+        tree.Resources().Insert(box_value(L"TreeViewItemMinHeight"), box_value(treeMinH));
+        tree.Resources().Insert(box_value(L"TreeViewItemPresenterPadding"), box_value(Thickness{0.0, vPad, 0.0, vPad}));
+    };
+    applyTreeDensity(LeftTreeView());
+    applyTreeDensity(RightTreeView());
 }
 
 void MainWindow::setFontFamily(const std::wstring& family) {
@@ -583,7 +631,7 @@ void MainWindow::populateTreeRoots(TreeView const& tree) {
         auto vols = blitter::core::listVolumes();
         dispatcher.TryEnqueue([weakSelf, roots, clouds = std::move(clouds), vols = std::move(vols), sz, ffName, isLeftTree]() {
             auto strong = weakSelf.get();
-            if (!strong) return;
+            if (!strong || strong->isClosing_) return;
             FontFamily ffBg{hstring(ffName)};
             for (const auto& cloud : clouds) {
                 roots.Append(make<FolderNodeViewModel>(hstring(cloud.label), hstring(cloud.path), cloud.isSharePoint ? L"\uE774" : L"\uE753", true, sz, ffBg));
@@ -937,7 +985,7 @@ void MainWindow::loadSideAsync(blitter::model::Side side, const std::wstring& fo
         if (cancelFlag->isCancelled()) return;
 
         dispatcher.TryEnqueue([weakSelf, side, folderPath, outcome = std::move(outcome), freeSpace = std::move(freeSpace), gitStatus = std::move(gitStatus)]() mutable {
-            if (auto strong = weakSelf.get()) {
+            if (auto strong = weakSelf.get(); strong && !strong->isClosing_) {
                 auto& prevGit = (side == blitter::model::Side::Left) ? strong->leftGit_ : strong->rightGit_;
                 const bool gitChanged = !gitStatusEqual(prevGit, gitStatus);
                 prevGit = std::move(gitStatus);

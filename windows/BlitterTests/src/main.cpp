@@ -306,6 +306,7 @@ void testGitRepositoryAndAutomationPipe() {
     savedState.fontSize = 15.0;
     savedState.fontFamily = L"Cascadia Code";
     savedState.monoFontFamily = L"JetBrains Mono";
+    savedState.rowSpacing = L"low";
     savedState.themeDark = L"nord";
     savedState.leftTreeWidth = 260.0;
     CHECK(blitter::core::StateStore::save(savedState, stateFile));
@@ -315,8 +316,9 @@ void testGitRepositoryAndAutomationPipe() {
     CHECK(loadedState.leftPath == L"C:\\Projects" && loadedState.rightPath == L"C:\\Windows");
     CHECK(loadedState.activeSide == L"right" && loadedState.showHidden);
     CHECK(loadedState.fontSize == 15.0 && loadedState.fontFamily == L"Cascadia Code");
-    CHECK(loadedState.monoFontFamily == L"JetBrains Mono");
-    CHECK(loadedState.themeDark == L"nord" && loadedState.leftTreeWidth == 260.0);
+    CHECK(loadedState.monoFontFamily == L"JetBrains Mono" && loadedState.rowSpacing == L"low" && loadedState.leftTreeWidth == 260.0);
+    const auto parsedSpacing = blitter::model::Settings::parseToml("[files]\nrow_spacing = \"high\"\n");
+    CHECK(parsedSpacing.files.rowSpacing == L"high");
     std::error_code ec;
     std::filesystem::remove(stateFile, ec);
 

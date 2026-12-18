@@ -368,6 +368,26 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
         fontLabel.Text(hstring(L"Normal Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
     });
 
+    const std::wstring originalRowSpacing = rowSpacing_;
+    ComboBox spacingCombo;
+    spacingCombo.Header(box_value(L"Vertical Row Spacing (File List & Folder Tree)"));
+    spacingCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
+    spacingCombo.Items().Append(box_value(L"Low (Compact)"));
+    spacingCombo.Items().Append(box_value(L"Medium (Default)"));
+    spacingCombo.Items().Append(box_value(L"High (Comfortable)"));
+    if (rowSpacing_ == L"low") spacingCombo.SelectedIndex(0);
+    else if (rowSpacing_ == L"high") spacingCombo.SelectedIndex(2);
+    else spacingCombo.SelectedIndex(1);
+
+    auto spacingFromIndex = [](int32_t idx) -> std::wstring {
+        if (idx == 0) return L"low";
+        if (idx == 2) return L"high";
+        return L"medium";
+    };
+    spacingCombo.SelectionChanged([this, spacingCombo, spacingFromIndex](auto&&, auto&&) {
+        setRowSpacing(spacingFromIndex(spacingCombo.SelectedIndex()));
+    });
+
     CheckBox confirmDelCheck;
     confirmDelCheck.Content(box_value(L"Ask before Delete Immediately"));
     confirmDelCheck.IsChecked(workspace_.settings().files.confirmDelete);
@@ -380,6 +400,7 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
 
     panel.Children().Append(fontGrid);
     panel.Children().Append(fontSlider);
+    panel.Children().Append(spacingCombo);
     panel.Children().Append(confirmDelCheck);
     panel.Children().Append(diffInfo);
 
@@ -392,15 +413,20 @@ void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, Route
     dlg.DefaultButton(ContentDialogButton::Primary);
 
     auto weakSelf = get_weak();
-    dlg.ShowAsync().Completed([weakSelf, confirmDelCheck](auto const& op, auto const&) {
-        if (op.GetResults() != ContentDialogResult::Primary) return;
-        if (auto strong = weakSelf.get()) {
-            auto s = strong->workspace_.settings();
-            s.files.confirmDelete = confirmDelCheck.IsChecked().Value();
-            strong->workspace_.setSettings(std::move(s));
-            strong->saveWindowState();
-            strong->reloadBothSides();
+    dlg.ShowAsync().Completed([weakSelf, confirmDelCheck, spacingCombo, spacingFromIndex, originalRowSpacing](auto const& op, auto const&) {
+        auto strong = weakSelf.get();
+        if (!strong) return;
+        if (op.GetResults() != ContentDialogResult::Primary) {
+            strong->setRowSpacing(originalRowSpacing);
+            return;
         }
+        auto s = strong->workspace_.settings();
+        s.files.confirmDelete = confirmDelCheck.IsChecked().Value();
+        s.files.rowSpacing = spacingFromIndex(spacingCombo.SelectedIndex());
+        strong->setRowSpacing(s.files.rowSpacing);
+        strong->workspace_.setSettings(std::move(s));
+        strong->saveWindowState();
+        strong->reloadBothSides();
     });
 }
 

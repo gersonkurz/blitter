@@ -224,6 +224,11 @@ Settings Settings::parseToml(std::string_view utf8Content) {
                 if (parseStringValue(val, mode) && (mode == L"move" || mode == L"copy")) {
                     settings.files.dragDrop = std::move(mode);
                 }
+            } else if (key == "row_spacing") {
+                std::wstring spacing;
+                if (parseStringValue(val, spacing) && (spacing == L"low" || spacing == L"medium" || spacing == L"high")) {
+                    settings.files.rowSpacing = std::move(spacing);
+                }
             }
         } else if (currentSection == "favorites") {
             if (key == "folders") {

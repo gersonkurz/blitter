@@ -209,6 +209,8 @@ private:
     void setFontSize(double newSize);
     void setFontFamily(const std::wstring& family);
     void setMonoFontFamily(const std::wstring& family);
+    void setRowSpacing(const std::wstring& spacing);
+    void applyRowSpacing();
     void chooseFontDialog(bool fixedPitchOnly);
     void saveWindowState();
     void showInfoDialog(const std::wstring& title, const std::wstring& message);
@@ -273,6 +275,7 @@ private:
     double fontSize_ = 13.0;
     std::wstring fontFamilyName_ = L"Segoe UI";
     std::wstring monoFontFamilyName_ = L"Consolas";
+    std::wstring rowSpacing_ = L"medium";
     double colSizeWidth_ = 82.0;
     double colModWidth_ = 128.0;
     double colKindWidth_ = 96.0;
@@ -284,6 +287,7 @@ private:
     bool showAttrCol_ = false;
     bool showGitCol_ = true;
     bool dragCopies_ = false;
+    bool isClosing_ = false;
     blitter::model::Side dragSourceSide_ = blitter::model::Side::Left;
     std::vector<std::wstring> draggedPaths_;
 
