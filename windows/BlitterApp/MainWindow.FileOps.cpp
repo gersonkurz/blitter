@@ -230,20 +230,24 @@ void MainWindow::OnRightClearFilterClick(Windows::Foundation::IInspectable const
 // ---------------------------------------------------------------------------
 
 void MainWindow::OnResizeSplitterEntered(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const&) {
-    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
+    if (auto prot = sender.try_as<Microsoft::UI::Xaml::IUIElementProtected>()) {
+        if (!prot.ProtectedCursor()) {
+            prot.ProtectedCursor(Microsoft::UI::Input::InputSystemCursor::Create(
+                Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast));
+        }
+    }
     if (auto border = sender.try_as<Border>()) {
         if (auto inner = border.Child().try_as<Border>()) {
+            inner.Width(3.0);
             inner.Background(Application::Current().Resources().Lookup(box_value(L"AccentFillColorDefaultBrush")).try_as<Brush>());
         }
     }
 }
 
 void MainWindow::OnResizeSplitterExited(Windows::Foundation::IInspectable const& sender, PointerRoutedEventArgs const&) {
-    if (!draggingCenter_ && !draggingTree_ && !draggingCol_) {
-        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-    }
     if (auto border = sender.try_as<Border>()) {
         if (auto inner = border.Child().try_as<Border>()) {
+            inner.Width(1.0);
             inner.Background(Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>());
         }
     }

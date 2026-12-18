@@ -229,6 +229,20 @@ MainWindow::MainWindow()
     applyRowSpacing();
     applyTheme();
 
+    // Assign native WinUI 3 horizontal resize cursors to primary draggable splitters up front
+    {
+        auto ewCursor = Microsoft::UI::Input::InputSystemCursor::Create(
+            Microsoft::UI::Input::InputSystemCursorShape::SizeWestEast);
+        auto setSplitterCursor = [&](UIElement const& el) {
+            if (auto prot = el.try_as<Microsoft::UI::Xaml::IUIElementProtected>()) {
+                prot.ProtectedCursor(ewCursor);
+            }
+        };
+        setSplitterCursor(CenterSideSplitter());
+        setSplitterCursor(LeftTreeSplitter());
+        setSplitterCursor(RightTreeSplitter());
+    }
+
     // Create embedded Scintilla editor panes for Left & Right sides
     leftEditor_ = std::make_unique<blitter::editor::EditorPaneController>(LeftEditorHost(), DispatcherQueue(), hwnd_);
     rightEditor_ = std::make_unique<blitter::editor::EditorPaneController>(RightEditorHost(), DispatcherQueue(), hwnd_);
