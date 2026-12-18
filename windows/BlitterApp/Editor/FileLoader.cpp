@@ -128,6 +128,37 @@ namespace T27
             return out;
         }
 
+        /// Returns the longest prefix of `len` bytes that does not end in an incomplete UTF-8 sequence.
+        size_t TrimIncompleteUtf8Tail(const uint8_t *data, size_t len) noexcept
+        {
+            if (len == 0)
+            {
+                return 0;
+            }
+            // Walk back at most 3 bytes to find the lead byte of the trailing character.
+            size_t i = len;
+            size_t back = 0;
+            while (i > 0 && back < 4)
+            {
+                --i;
+                ++back;
+                const uint8_t b = data[i];
+                if ((b & 0xC0) != 0x80)
+                {
+                    size_t expected = 1;
+                    if ((b & 0xE0) == 0xC0) expected = 2;
+                    else if ((b & 0xF0) == 0xE0) expected = 3;
+                    else if ((b & 0xF8) == 0xF0) expected = 4;
+                    if (i + expected > len)
+                    {
+                        return i;
+                    }
+                    return len;
+                }
+            }
+            return len;
+        }
+
         bool WriteAll(HANDLE hFile, const void *buf, size_t len) noexcept
         {
             const auto *p = static_cast<const uint8_t *>(buf);
@@ -265,6 +296,8 @@ namespace T27
             result.largeFileMode = isLarge;
 
             std::vector<uint8_t> buffer(kChunkBytes);
+            std::vector<uint8_t> utf16Carry;
+            std::vector<uint8_t> utf16Scratch;
             uint64_t bytesReadTotal = 0;
             bool firstChunk = true;
             bool failed = false;
@@ -287,6 +320,24 @@ namespace T27
                 }
                 if (bytesRead == 0)
                 {
+                    // Flush any trailing UTF-16 bytes left at EOF.
+                    if (!utf16Carry.empty() &&
+                        (result.encoding == TextEncoding::Utf16Le || result.encoding == TextEncoding::Utf16Be))
+                    {
+                        const std::string converted = Utf16ChunkToUtf8(
+                            utf16Carry.data(), utf16Carry.size(), result.encoding == TextEncoding::Utf16Be);
+                        if (!converted.empty())
+                        {
+                            const int addStatus = loader->AddData(
+                                converted.data(), static_cast<Scintilla::Position>(converted.size()));
+                            if (addStatus != 0)
+                            {
+                                failed = true;
+                                result.errorMessage = std::format(L"Scintilla ILoader::AddData failed (status {})", addStatus);
+                            }
+                        }
+                        utf16Carry.clear();
+                    }
                     break;
                 }
 
@@ -327,7 +378,40 @@ namespace T27
                 int addStatus = 0;
                 if (result.encoding == TextEncoding::Utf16Le || result.encoding == TextEncoding::Utf16Be)
                 {
-                    const std::string converted = Utf16ChunkToUtf8(chunkPtr, chunkLen, result.encoding == TextEncoding::Utf16Be);
+                    const bool bigEndian = (result.encoding == TextEncoding::Utf16Be);
+                    const uint8_t *srcPtr = chunkPtr;
+                    size_t srcLen = chunkLen;
+                    if (!utf16Carry.empty())
+                    {
+                        utf16Scratch.clear();
+                        utf16Scratch.reserve(utf16Carry.size() + chunkLen);
+                        utf16Scratch.insert(utf16Scratch.end(), utf16Carry.begin(), utf16Carry.end());
+                        utf16Scratch.insert(utf16Scratch.end(), chunkPtr, chunkPtr + chunkLen);
+                        utf16Carry.clear();
+                        srcPtr = utf16Scratch.data();
+                        srcLen = utf16Scratch.size();
+                    }
+
+                    // Keep an odd trailing byte and any trailing high surrogate for the next chunk.
+                    size_t convertibleLen = srcLen & ~size_t{1};
+                    if (convertibleLen >= 2)
+                    {
+                        const uint8_t b0 = srcPtr[convertibleLen - 2];
+                        const uint8_t b1 = srcPtr[convertibleLen - 1];
+                        const uint16_t lastUnit = bigEndian
+                            ? static_cast<uint16_t>((static_cast<uint16_t>(b0) << 8) | b1)
+                            : static_cast<uint16_t>((static_cast<uint16_t>(b1) << 8) | b0);
+                        if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF)
+                        {
+                            convertibleLen -= 2;
+                        }
+                    }
+                    if (convertibleLen < srcLen)
+                    {
+                        utf16Carry.assign(srcPtr + convertibleLen, srcPtr + srcLen);
+                    }
+
+                    const std::string converted = Utf16ChunkToUtf8(srcPtr, convertibleLen, bigEndian);
                     if (bytesReadTotal == 0)
                     {
                         result.eol = DetectEol(converted);
@@ -408,8 +492,15 @@ namespace T27
         TextEncoding encoding,
         std::wstring &errorOut)
     {
+        // Write to a sibling temporary file and atomically replace the target on success.
+        const std::wstring tempPath = std::format(
+            L"{}.blitter.tmp.{}.{}",
+            filePath,
+            static_cast<unsigned long>(::GetCurrentProcessId()),
+            static_cast<unsigned long long>(::GetTickCount64()));
+
         HANDLE hFile = ::CreateFileW(
-            filePath.c_str(),
+            tempPath.c_str(),
             GENERIC_WRITE,
             0,
             nullptr,
@@ -419,9 +510,16 @@ namespace T27
 
         if (hFile == INVALID_HANDLE_VALUE)
         {
-            errorOut = std::format(L"Could not create file for writing (Win32 error {})", ::GetLastError());
+            errorOut = std::format(L"Could not create temp file for writing (Win32 error {})", ::GetLastError());
             return false;
         }
+
+        auto abortSave = [&](std::wstring msg) -> bool {
+            ::CloseHandle(hFile);
+            ::DeleteFileW(tempPath.c_str());
+            errorOut = std::move(msg);
+            return false;
+        };
 
         // Write BOM if required
         if (encoding == TextEncoding::Utf8Bom)
@@ -429,9 +527,7 @@ namespace T27
             const uint8_t bom[3] = { 0xEF, 0xBB, 0xBF };
             if (!WriteAll(hFile, bom, 3))
             {
-                ::CloseHandle(hFile);
-                errorOut = L"Failed writing UTF-8 BOM";
-                return false;
+                return abortSave(L"Failed writing UTF-8 BOM");
             }
         }
         else if (encoding == TextEncoding::Utf16Le)
@@ -439,9 +535,7 @@ namespace T27
             const uint8_t bom[2] = { 0xFF, 0xFE };
             if (!WriteAll(hFile, bom, 2))
             {
-                ::CloseHandle(hFile);
-                errorOut = L"Failed writing UTF-16 LE BOM";
-                return false;
+                return abortSave(L"Failed writing UTF-16 LE BOM");
             }
         }
         else if (encoding == TextEncoding::Utf16Be)
@@ -449,9 +543,7 @@ namespace T27
             const uint8_t bom[2] = { 0xFE, 0xFF };
             if (!WriteAll(hFile, bom, 2))
             {
-                ::CloseHandle(hFile);
-                errorOut = L"Failed writing UTF-16 BE BOM";
-                return false;
+                return abortSave(L"Failed writing UTF-16 BE BOM");
             }
         }
 
@@ -460,13 +552,22 @@ namespace T27
 
         while (offset < totalLen)
         {
-            const Scintilla::Position chunkLen = std::min<Scintilla::Position>(totalLen - offset, static_cast<Scintilla::Position>(kChunkBytes));
+            Scintilla::Position chunkLen = std::min<Scintilla::Position>(totalLen - offset, static_cast<Scintilla::Position>(kChunkBytes));
             const char *ptr = static_cast<const char *>(sci.RangePointer(offset, chunkLen));
             if (!ptr)
             {
-                ::CloseHandle(hFile);
-                errorOut = L"Scintilla RangePointer returned null";
-                return false;
+                return abortSave(L"Scintilla RangePointer returned null");
+            }
+
+            // Avoid splitting a multi-byte UTF-8 sequence across chunks when transcoding.
+            if (offset + chunkLen < totalLen &&
+                (encoding == TextEncoding::Utf16Le || encoding == TextEncoding::Utf16Be || encoding == TextEncoding::Ansi))
+            {
+                const size_t safeLen = TrimIncompleteUtf8Tail(reinterpret_cast<const uint8_t *>(ptr), static_cast<size_t>(chunkLen));
+                if (safeLen > 0)
+                {
+                    chunkLen = static_cast<Scintilla::Position>(safeLen);
+                }
             }
 
             if (encoding == TextEncoding::Utf16Le || encoding == TextEncoding::Utf16Be)
@@ -485,9 +586,26 @@ namespace T27
                     }
                     if (!WriteAll(hFile, wide.data(), wide.size() * sizeof(wchar_t)))
                     {
-                        ::CloseHandle(hFile);
-                        errorOut = L"WriteFile failed";
-                        return false;
+                        return abortSave(L"WriteFile failed");
+                    }
+                }
+            }
+            else if (encoding == TextEncoding::Ansi)
+            {
+                const int wlen = ::MultiByteToWideChar(CP_UTF8, 0, ptr, static_cast<int>(chunkLen), nullptr, 0);
+                if (wlen > 0)
+                {
+                    std::wstring wide(static_cast<size_t>(wlen), L'\0');
+                    ::MultiByteToWideChar(CP_UTF8, 0, ptr, static_cast<int>(chunkLen), wide.data(), wlen);
+                    const int ansiLen = ::WideCharToMultiByte(CP_ACP, 0, wide.data(), wlen, nullptr, 0, nullptr, nullptr);
+                    if (ansiLen > 0)
+                    {
+                        std::string ansi(static_cast<size_t>(ansiLen), '\0');
+                        ::WideCharToMultiByte(CP_ACP, 0, wide.data(), wlen, ansi.data(), ansiLen, nullptr, nullptr);
+                        if (!WriteAll(hFile, ansi.data(), ansi.size()))
+                        {
+                            return abortSave(L"WriteFile failed");
+                        }
                     }
                 }
             }
@@ -495,16 +613,26 @@ namespace T27
             {
                 if (!WriteAll(hFile, ptr, static_cast<size_t>(chunkLen)))
                 {
-                    ::CloseHandle(hFile);
-                    errorOut = L"WriteFile failed";
-                    return false;
+                    return abortSave(L"WriteFile failed");
                 }
             }
 
             offset += chunkLen;
         }
 
+        if (!::FlushFileBuffers(hFile))
+        {
+            return abortSave(std::format(L"FlushFileBuffers failed (Win32 error {})", ::GetLastError()));
+        }
         ::CloseHandle(hFile);
+
+        if (!::MoveFileExW(tempPath.c_str(), filePath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        {
+            const DWORD err = ::GetLastError();
+            ::DeleteFileW(tempPath.c_str());
+            errorOut = std::format(L"Failed replacing target file (Win32 error {})", err);
+            return false;
+        }
         return true;
     }
 }
