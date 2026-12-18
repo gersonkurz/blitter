@@ -57,5 +57,6 @@ namespace Scintilla::Internal
         UINT32 m_pixelWidth = 0;
         UINT32 m_pixelHeight = 0;
         bool m_needsFullPresent = true;
+        bool m_inDeviceLost = false;
     };
 }

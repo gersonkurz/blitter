@@ -5,6 +5,7 @@
 #include "Editor/LexerRegistry.h"
 #include "Editor/Theme.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -123,6 +124,7 @@ private:
     int zoomLevel_ = 0;
     bool wordWrap_ = false;
     bool isShutdown_ = false;
+    std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 
 } // namespace blitter::editor

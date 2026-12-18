@@ -4,12 +4,87 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <microsoft.ui.xaml.media.dxinterop.h>
 
 using Microsoft::WRL::ComPtr;
 
 namespace Scintilla::Internal
 {
+    namespace
+    {
+        struct SharedDxDevices
+        {
+            std::mutex mutex;
+            ComPtr<ID3D11Device1> d3dDevice;
+            ComPtr<ID2D1Device> d2dDevice;
+
+            bool acquire(ComPtr<ID3D11Device1> &outD3d, ComPtr<ID2D1Device> &outD2d) noexcept
+            {
+                std::lock_guard lock(mutex);
+                if (d3dDevice && d2dDevice)
+                {
+                    if (SUCCEEDED(d3dDevice->GetDeviceRemovedReason()))
+                    {
+                        outD3d = d3dDevice;
+                        outD2d = d2dDevice;
+                        return true;
+                    }
+                    d2dDevice.Reset();
+                    d3dDevice.Reset();
+                }
+
+                if (!LoadD2DWinUI())
+                {
+                    return false;
+                }
+                ID2D1Factory1 *d2dFactory = GetD2DFactoryWinUI();
+                if (!d2dFactory)
+                {
+                    return false;
+                }
+
+                ComPtr<ID3D11Device1> newD3d;
+                if (FAILED(CreateD3D11DeviceWinUI(newD3d)) || !newD3d)
+                {
+                    return false;
+                }
+                ComPtr<IDXGIDevice> dxgiDevice;
+                if (FAILED(newD3d.As(&dxgiDevice)) || !dxgiDevice)
+                {
+                    return false;
+                }
+                ComPtr<ID2D1Device> newD2d;
+                if (FAILED(d2dFactory->CreateDevice(dxgiDevice.Get(), newD2d.ReleaseAndGetAddressOf())) || !newD2d)
+                {
+                    return false;
+                }
+
+                d3dDevice = newD3d;
+                d2dDevice = newD2d;
+                outD3d = d3dDevice;
+                outD2d = d2dDevice;
+                return true;
+            }
+
+            void invalidate(ID3D11Device1 *lostDevice) noexcept
+            {
+                std::lock_guard lock(mutex);
+                if (!lostDevice || d3dDevice.Get() == lostDevice)
+                {
+                    d2dDevice.Reset();
+                    d3dDevice.Reset();
+                }
+            }
+        };
+
+        SharedDxDevices &sharedDxDevices() noexcept
+        {
+            static SharedDxDevices instance;
+            return instance;
+        }
+    }
+
     SwapChainRenderer::SwapChainRenderer() noexcept = default;
 
     SwapChainRenderer::~SwapChainRenderer() noexcept
@@ -56,28 +131,7 @@ namespace Scintilla::Internal
             return true;
         }
 
-        if (!LoadD2DWinUI())
-        {
-            return false;
-        }
-        ID2D1Factory1 *d2dFactory = GetD2DFactoryWinUI();
-        if (!d2dFactory)
-        {
-            return false;
-        }
-
-        if (FAILED(CreateD3D11DeviceWinUI(m_d3dDevice)) || !m_d3dDevice)
-        {
-            return false;
-        }
-
-        ComPtr<IDXGIDevice> dxgiDevice;
-        if (FAILED(m_d3dDevice.As(&dxgiDevice)) || !dxgiDevice)
-        {
-            return false;
-        }
-
-        if (FAILED(d2dFactory->CreateDevice(dxgiDevice.Get(), m_d2dDevice.ReleaseAndGetAddressOf())) || !m_d2dDevice)
+        if (!sharedDxDevices().acquire(m_d3dDevice, m_d2dDevice))
         {
             return false;
         }
@@ -169,7 +223,7 @@ namespace Scintilla::Internal
             if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
             {
                 HandleDeviceLost();
-                return CreateOrResizeSwapChain();
+                return IsReady();
             }
             if (FAILED(hr))
             {
@@ -345,11 +399,18 @@ namespace Scintilla::Internal
 
     void SwapChainRenderer::HandleDeviceLost() noexcept
     {
+        if (m_inDeviceLost)
+        {
+            return;
+        }
+        m_inDeviceLost = true;
+
         if (m_panelNative)
         {
             m_panelNative->SetSwapChain(nullptr);
         }
         ReleaseSwapChainResources();
+        sharedDxDevices().invalidate(m_d3dDevice.Get());
         m_d2dContext.Reset();
         m_d2dDevice.Reset();
         m_d3dDevice.Reset();
@@ -358,5 +419,6 @@ namespace Scintilla::Internal
         {
             CreateOrResizeSwapChain();
         }
+        m_inDeviceLost = false;
     }
 }

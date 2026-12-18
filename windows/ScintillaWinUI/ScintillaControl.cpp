@@ -461,7 +461,12 @@ namespace ScintillaWinUI
 
     Scintilla::ScintillaCall &ScintillaControl::Call() noexcept
     {
-        return m_host->Call();
+        if (m_host)
+        {
+            return m_host->Call();
+        }
+        static Scintilla::ScintillaCall s_nullCall;
+        return s_nullCall;
     }
 
     Scintilla::sptr_t ScintillaControl::Send(Scintilla::Message message, Scintilla::uptr_t wParam, Scintilla::sptr_t lParam)

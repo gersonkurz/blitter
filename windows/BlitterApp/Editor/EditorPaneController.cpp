@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Editor/EditorPaneController.h"
+#include "ILoader.h"
 
 #include "blitter/core/Paths.hpp"
 
@@ -97,6 +98,7 @@ EditorPaneController::~EditorPaneController() {
 void EditorPaneController::shutdown() noexcept {
     if (isShutdown_) return;
     isShutdown_ = true;
+    if (alive_) alive_->store(false, std::memory_order_release);
     for (auto& tab : tabs_) {
         if (!tab) continue;
         if (tab->cancelLoad) tab->cancelLoad->store(true, std::memory_order_relaxed);
@@ -201,11 +203,15 @@ void EditorPaneController::buildChrome() {
             e.AcceptedOperation(Windows::ApplicationModel::DataTransfer::DataPackageOperation::Copy);
         }
     });
-    viewportGrid_.Drop([this](auto&&, DragEventArgs const& e) -> winrt::fire_and_forget {
+    auto alive = alive_;
+    viewportGrid_.Drop([this, alive](auto&&, DragEventArgs const& e) -> winrt::fire_and_forget {
         if (!e.DataView().Contains(Windows::ApplicationModel::DataTransfer::StandardDataFormats::StorageItems())) {
             co_return;
         }
         auto items = co_await e.DataView().GetStorageItemsAsync();
+        if (!alive->load(std::memory_order_acquire) || isShutdown_) {
+            co_return;
+        }
         for (auto const& item : items) {
             if (auto file = item.try_as<Windows::Storage::StorageFile>()) {
                 openFile(file.Path().c_str());
@@ -447,52 +453,66 @@ void EditorPaneController::openFile(const std::wstring& filePath) {
 
     std::weak_ptr<T27::DocumentTab> weakTab = tab;
     auto dispatcher = dispatcher_;
+    auto alive = alive_;
 
     T27::LoadFileAsync(
         tab->editor->Call(),
         normalized,
         kLargeFileThresholdBytes,
         tab->cancelLoad,
-        [this, weakTab, dispatcher](std::uint64_t readBytes, std::uint64_t totalBytes) {
-            dispatcher.TryEnqueue([this, weakTab, readBytes, totalBytes]() {
-                if (isShutdown_) return;
+        [this, alive, weakTab, dispatcher](std::uint64_t readBytes, std::uint64_t totalBytes) {
+            if (!alive->load(std::memory_order_acquire)) return;
+            dispatcher.TryEnqueue([this, alive, weakTab, readBytes, totalBytes]() {
+                if (!alive->load(std::memory_order_acquire) || isShutdown_) return;
                 auto locked = weakTab.lock();
                 if (!locked || activeTab() != locked) return;
                 const int pct = totalBytes > 0 ? static_cast<int>((readBytes * 100) / totalBytes) : 0;
                 statusLeftText_.Text(hstring(std::format(L"Loading {}... {}%", locked->title, pct)));
             });
         },
-        [this, weakTab, dispatcher](T27::FileLoadResult result) {
-            dispatcher.TryEnqueue([this, weakTab, result = std::move(result)]() mutable {
-                if (isShutdown_) {
+        [this, alive, weakTab, dispatcher](T27::FileLoadResult result) {
+            struct DocGuard {
+                T27::FileLoadResult result;
+                ~DocGuard() {
+                    if (result.docPointer) {
+                        static_cast<Scintilla::IDocumentEditable*>(result.docPointer)->Release();
+                        result.docPointer = nullptr;
+                    }
+                }
+            };
+            auto guard = std::make_shared<DocGuard>(DocGuard{std::move(result)});
+            if (!alive->load(std::memory_order_acquire)) {
+                return;
+            }
+            dispatcher.TryEnqueue([this, alive, weakTab, guard]() mutable {
+                if (!alive->load(std::memory_order_acquire) || isShutdown_) {
                     return;
                 }
                 auto locked = weakTab.lock();
                 if (!locked || !locked->editor) {
                     return;
                 }
+                auto& res = guard->result;
                 locked->isLoading = false;
-                if (!result.success) {
-                    if (result.docPointer) {
-                        locked->editor->Call().ReleaseDocument(static_cast<Scintilla::IDocumentEditable*>(result.docPointer));
-                    }
-                    statusLeftText_.Text(hstring(L"Open failed: " + result.errorMessage));
+                if (!res.success) {
+                    statusLeftText_.Text(hstring(L"Open failed: " + res.errorMessage));
                     return;
                 }
 
                 auto& sci = locked->editor->Call();
-                if (result.docPointer) {
-                    auto* doc = static_cast<Scintilla::IDocumentEditable*>(result.docPointer);
+                if (res.docPointer) {
+                    auto* doc = static_cast<Scintilla::IDocumentEditable*>(res.docPointer);
                     sci.SetDocPointer(doc);
                     sci.ReleaseDocument(doc);
+                    res.docPointer = nullptr;
                 }
-                locked->encoding = result.encoding;
-                locked->eol = result.eol;
-                locked->fileSizeBytes = result.fileSizeBytes;
-                locked->largeFileMode = result.largeFileMode;
+                locked->encoding = res.encoding;
+                locked->eol = res.eol;
+                locked->fileSizeBytes = res.fileSizeBytes;
+                locked->largeFileMode = res.largeFileMode;
                 locked->isDirty = false;
 
-                sci.SetEOLMode(result.eol);
+                sci.SetEOLMode(res.eol);
                 sci.SetSavePoint();
                 sci.EmptyUndoBuffer();
                 configureEditor(*locked);
@@ -516,7 +536,7 @@ void EditorPaneController::openFileDialog() {
     ofn.lpstrFilter = L"All Files (*.*)\0*.*\0Text & Code\0*.txt;*.cpp;*.h;*.hpp;*.c;*.cs;*.py;*.js;*.ts;*.json;*.xml;*.yaml;*.yml;*.toml;*.md;*.ps1;*.bat;*.swift\0\0";
     ofn.lpstrFile = fileBuf;
     ofn.nMaxFile = static_cast<DWORD>(std::size(fileBuf));
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
     if (GetOpenFileNameW(&ofn)) {
         openFile(fileBuf);
     }
@@ -554,7 +574,7 @@ bool EditorPaneController::saveAsActive() {
     ofn.lpstrFilter = L"All Files (*.*)\0*.*\0\0";
     ofn.lpstrFile = fileBuf;
     ofn.nMaxFile = static_cast<DWORD>(std::size(fileBuf));
-    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
     if (!GetSaveFileNameW(&ofn)) {
         return false;
     }
@@ -619,15 +639,29 @@ void EditorPaneController::closeTab(std::size_t index) {
     dlg.CloseButtonText(L"Cancel");
     dlg.DefaultButton(ContentDialogButton::Primary);
 
+    auto alive = alive_;
+    std::weak_ptr<T27::DocumentTab> weakTab = tab;
     auto op = dlg.ShowAsync();
-    op.Completed([this, index](auto const& asyncOp, auto const&) {
+    op.Completed([this, alive, weakTab](auto const& asyncOp, auto const& status) {
+        if (!alive->load(std::memory_order_acquire) || isShutdown_) return;
+        if (status != Windows::Foundation::AsyncStatus::Completed) return;
+        auto locked = weakTab.lock();
+        if (!locked) return;
+        auto it = std::find(tabs_.begin(), tabs_.end(), locked);
+        if (it == tabs_.end()) return;
+        const std::size_t currentIndex = static_cast<std::size_t>(std::distance(tabs_.begin(), it));
         const auto res = asyncOp.GetResults();
         if (res == ContentDialogResult::Primary) {
+            selectTab(currentIndex);
             if (saveActive()) {
-                removeTabImmediately(index);
+                // Re-lookup index in case saveAsActive triggered tab changes
+                auto it2 = std::find(tabs_.begin(), tabs_.end(), locked);
+                if (it2 != tabs_.end()) {
+                    removeTabImmediately(static_cast<std::size_t>(std::distance(tabs_.begin(), it2)));
+                }
             }
         } else if (res == ContentDialogResult::Secondary) {
-            removeTabImmediately(index);
+            removeTabImmediately(currentIndex);
         }
     });
 }
