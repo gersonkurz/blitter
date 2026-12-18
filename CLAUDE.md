@@ -1,8 +1,8 @@
 # Blitter
 
-A native, keyboard-driven two-sided file manager for macOS: a Path Finder replacement, in the tradition of
-Directory Opus. Released (0.5.0); scope and order live in the GitHub issues. This file is the ground rules and the
-decisions that hold; read it before starting any work.
+A native, keyboard-driven two-sided file manager and integrated editor for macOS and Windows: in the tradition of
+Directory Opus and Path Finder. Currently `0.6.0` (`VERSION` is the single source of truth); scope and order live in
+the GitHub issues. This file is the ground rules and the decisions that hold; read it before starting any work.
 
 ## Ground rules
 
@@ -29,19 +29,17 @@ decisions that hold; read it before starting any work.
 
 | Topic | Decision | Reason |
 |---|---|---|
-| Platform | macOS only | Most of the value is in macOS integration (APFS, FSEvents, File Provider, Quick Look, Spotlight), which wouldn't port anyway. |
-| UI toolkit | AppKit (`NSTableView`, `NSOutlineView`, `NSSplitView`) | Smooth with 100k+ rows and full keyboard control. SwiftUI only for preferences and dialogs. |
-| Language | Swift, no dependencies beyond Apple's frameworks and TOMLKit | One language, no bridging layer. Speed comes from calling the kernel directly, not from the language. |
-| Automation | A local socket with an MCP server, the `blitter` CLI and a Python module; no built-in scripting language | Claude or Codex can do more than a built-in scripting language. |
-| Distribution | Developer ID signed and notarized (since 0.4.0), not sandboxed, no App Store | A sandboxed file manager isn't practical; it needs Full Disk Access. |
+| Platform | Dual native: macOS + Windows | Native OS integration on each platform (macOS: APFS, FSEvents, File Provider, Quick Look; Windows: `FindFirstFileExW`, `ReadDirectoryChangesW`, OneDrive Files On-Demand, WinUI 3), kept in parity via `spec/features.md` and shared fixtures. |
+| UI toolkit | macOS: AppKit (`NSTableView`, `NSOutlineView`, `NSSplitView`; SwiftUI only for settings/dialogs). Windows: C++20 / WinUI 3 (`ListView`, `TreeView`, custom `ScintillaWinUI`). | Smooth with 100k+ rows, native look and feel, and full keyboard control on both OSes. |
+| Languages & deps | macOS: Swift + Obj-C++ bridge, Apple frameworks, TOMLKit, vendored Scintilla/Lexilla. Windows: C++20/WinRT + Win32, vendored Scintilla/Lexilla. | Direct kernel/OS API access with minimal third-party dependencies. |
+| Automation | A local transport (Unix domain socket on macOS, per-user Named Pipe on Windows) with an MCP server, the `blitter` CLI and a Python module; no built-in scripting language | AI assistants and scripts can do more than a built-in scripting language. |
+| Distribution | macOS: Developer ID signed and notarized DMG (not sandboxed). Windows: self-contained unpackaged MSI via MSIS (`just package`). | A sandboxed file manager isn't practical; it needs full filesystem access. |
 | Name | Blitter | After the Amiga chip. The earlier working name was too close to an existing trademark. |
-| Settings | One TOML file (`~/.config/blitter/settings.toml`), also edited by the Settings window | Readable, diffable, travels between Macs. |
+| Settings | One TOML file (`~/.config/blitter/settings.toml` on macOS, `%USERPROFILE%\.config\blitter\settings.toml` on Windows), also edited by the Settings window | Readable, diffable, travels between machines. |
 
-**Releases:** `MARKETING_VERSION` (and `CURRENT_PROJECT_VERSION`) in `project.yml` are the one source of the version.
-A release bumps them, runs `just package` (signs with `$MACOS_CODESIGN_IDENTITY`) and `just notarize` (keychain profile
-`blitter-notary`; notarizes and staples the app, then the DMG), commits the version, tags it (`v0.4.0`) and publishes
-the DMG and `checksums.txt` as a GitHub release with notes. README.md's Version history turns its Unreleased line
-into the new version's, in a few words (the details stay in the release notes).
+**Releases:** `VERSION` is the single source of the version for both platforms (synced to `MARKETING_VERSION` in `project.yml` on macOS and `BLITTER_VERSION_STR` in `windows/Directory.Build.props` on Windows).
+On macOS, a release runs `just package` (signs with `$MACOS_CODESIGN_IDENTITY`) and `just notarize` (keychain profile
+`blitter-notary`; notarizes and staples the app, then the DMG); on Windows, `just package` builds the x64 MSI and `just check-msi` validates it. Tag the release (`v0.6.0`) and publish the artifacts and `checksums.txt` as a GitHub release with notes. README.md's Version history turns its Unreleased line into the new version's, in a few words (the details stay in the release notes).
 
 ## Architecture
 
@@ -100,5 +98,5 @@ Everything goes through the `justfile` (`just` with no arguments lists the recip
 
 ## Workflow
 
-- Work is coordinated through GitHub issues on `gersonkurz/blitter`.
-- Git: work directly on `main`, one task per commit. Commit messages reference the issue (`Fixes #N`). Commit and push only after `just verify` passes and the review loop approves; pushing approved commits to `main` needs no further confirmation. Experimental or risky work goes on a short-lived branch that is merged or deleted afterwards. Releases are tagged (`v0.1.0`).
+- Work is coordinated through GitHub issues on `gersonkurz/blitter`. Prefix issue titles with `[WIN]`, `[MAC]`, or `[GENERAL]` so platform-specific work is immediately clear; assign issues while working on them and close them via `Fixes #N` in commit messages.
+- Git: work directly on `main`, one task per commit. Commit messages reference the issue (`Fixes #N`). Commit and push only after `just verify` (macOS) or `windows/scripts/verify.ps1` (Windows) passes; pushing verified commits to `main` needs no further confirmation. Experimental or risky work goes on a short-lived branch that is merged or deleted afterwards. Releases are tagged (`v0.6.0`).

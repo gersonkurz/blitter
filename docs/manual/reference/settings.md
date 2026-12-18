@@ -74,7 +74,7 @@ on = "files"
 
 # The file list's context menus: action names in order, "-" for a separator, and
 # { title = "…", items = […] } for a submenu. Only actions that fit what was clicked are shown.
-# Actions: open, open-with and always-open-with (submenus of the apps for the selected files),
+# Actions: open, edit-in-other-pane, edit-in-this-pane, open-with and always-open-with (submenus of the apps for the selected files),
 # quick-look, copy, copy-path, copy-name, rename, batch-rename, copy-to-other-side, move-to-other-side,
 # reveal-in-finder, move-to-trash, delete-immediately,
 # delete-immediately-without-asking, new-folder, folder-sizes, copy-folder-path, add-to-favorites,
