@@ -210,8 +210,6 @@ MainWindow::MainWindow()
     Closed([this](auto&&, auto&&) {
         isClosing_ = true;
         saveWindowState();
-        if (leftEditor_) leftEditor_->shutdown();
-        if (rightEditor_) rightEditor_->shutdown();
     });
     RootGrid().ActualThemeChanged([this](auto&&, auto&&) { applyThemeToChrome(); });
     workspace_.onChange = [this]() { render(); };

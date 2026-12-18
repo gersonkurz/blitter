@@ -6,6 +6,7 @@
 #include "blitter/core/ContentSearch.hpp"
 #include "blitter/core/DiffTools.hpp"
 #include "blitter/core/FileOperations.hpp"
+#include "blitter/core/GitProcess.hpp"
 #include "blitter/core/Paths.hpp"
 #include "blitter/core/Volumes.hpp"
 #include "blitter/model/BatchRename.hpp"
@@ -311,123 +312,663 @@ void MainWindow::chooseFontDialog(bool fixedPitchOnly) {
 }
 
 void MainWindow::OnSettingsClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
-    StackPanel panel;
-    panel.Spacing(12);
-    panel.MinWidth(480);
+    const std::wstring winKey = L"settings";
+    if (focusChildWindowIfOpen(winKey)) return;
 
-    // Normal UI Font
-    Grid fontGrid;
-    fontGrid.ColumnSpacing(10);
-    fontGrid.RowSpacing(8);
-    RowDefinition fgr0; fgr0.Height(GridLength{1, GridUnitType::Auto});
-    RowDefinition fgr1; fgr1.Height(GridLength{1, GridUnitType::Auto});
-    fontGrid.RowDefinitions().Append(fgr0);
-    fontGrid.RowDefinitions().Append(fgr1);
-    ColumnDefinition fgc0; fgc0.Width(GridLength{1, GridUnitType::Star});
-    ColumnDefinition fgc1; fgc1.Width(GridLength{1, GridUnitType::Auto});
-    fontGrid.ColumnDefinitions().Append(fgc0);
-    fontGrid.ColumnDefinitions().Append(fgc1);
+    struct SettingsSnapshot {
+        double fontSize = 13.0;
+        std::wstring fontFamily;
+        std::wstring monoFontFamily;
+        std::wstring rowSpacing;
+        std::wstring themeLight;
+        std::wstring themeDark;
+        std::wstring dateFormat;
+        std::wstring dragDrop;
+        bool confirmDelete = true;
+        bool gitColors = true;
+        bool showHidden = false;
+        bool showSizeCol = true;
+        bool showModCol = true;
+        bool showKindCol = true;
+        bool showAttrCol = false;
+        bool showGitCol = true;
+    };
 
-    TextBlock fontLabel;
-    fontLabel.Text(hstring(L"Normal Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
-    fontLabel.VerticalAlignment(VerticalAlignment::Center);
-    Grid::SetRow(fontLabel, 0); Grid::SetColumn(fontLabel, 0);
+    auto captureSnapshot = [this]() -> SettingsSnapshot {
+        SettingsSnapshot s;
+        s.fontSize = fontSize_;
+        s.fontFamily = fontFamilyName_;
+        s.monoFontFamily = monoFontFamilyName_;
+        s.rowSpacing = rowSpacing_;
+        s.themeLight = workspace_.settings().theme.light;
+        s.themeDark = workspace_.settings().theme.dark;
+        s.dateFormat = workspace_.settings().files.dateFormat;
+        s.dragDrop = workspace_.settings().files.dragDrop;
+        s.confirmDelete = workspace_.settings().files.confirmDelete;
+        s.gitColors = workspace_.settings().files.gitColors;
+        s.showHidden = workspace_.showsHiddenFiles();
+        s.showSizeCol = showSizeCol_;
+        s.showModCol = showModCol_;
+        s.showKindCol = showKindCol_;
+        s.showAttrCol = showAttrCol_;
+        s.showGitCol = showGitCol_;
+        return s;
+    };
 
-    Button chooseFontBtn;
-    chooseFontBtn.Content(box_value(L"Choose Normal Font\u2026"));
-    chooseFontBtn.Click([this, fontLabel](auto&&, auto&&) {
-        chooseFontDialog(false);
-        fontLabel.Text(hstring(L"Normal Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
-    });
-    Grid::SetRow(chooseFontBtn, 0); Grid::SetColumn(chooseFontBtn, 1);
+    auto baseline = std::make_shared<SettingsSnapshot>(captureSnapshot());
+    auto draft = std::make_shared<SettingsSnapshot>(*baseline);
+    auto dirty = std::make_shared<bool>(false);
+    auto closingFromSave = std::make_shared<bool>(false);
+    auto suppressEvents = std::make_shared<bool>(false);
 
-    // Fixed-Width Font
-    TextBlock monoLabel;
-    monoLabel.Text(hstring(L"Fixed-Width Font: " + monoFontFamilyName_));
-    monoLabel.VerticalAlignment(VerticalAlignment::Center);
-    Grid::SetRow(monoLabel, 1); Grid::SetColumn(monoLabel, 0);
+    Microsoft::UI::Xaml::Window settingsWin;
+    settingsWin.Title(L"Blitter Settings");
+    settingsWin.SystemBackdrop(Microsoft::UI::Xaml::Media::MicaBackdrop{});
+    settingsWin.ExtendsContentIntoTitleBar(true);
 
-    Button chooseMonoBtn;
-    chooseMonoBtn.Content(box_value(L"Choose Fixed-Width Font\u2026"));
-    chooseMonoBtn.Click([this, monoLabel](auto&&, auto&&) {
-        chooseFontDialog(true);
-        monoLabel.Text(hstring(L"Fixed-Width Font: " + monoFontFamilyName_));
-    });
-    Grid::SetRow(chooseMonoBtn, 1); Grid::SetColumn(chooseMonoBtn, 1);
+    const UINT dpi = hwnd_ ? GetDpiForWindow(hwnd_) : 96;
+    const double scale = static_cast<double>(dpi) / 96.0;
+    if (auto aw = settingsWin.AppWindow()) {
+        applyAppIcon(aw);
+        const int32_t w = static_cast<int32_t>(std::lround(880.0 * scale));
+        const int32_t h = static_cast<int32_t>(std::lround(640.0 * scale));
+        RECT pr{};
+        if (hwnd_ && GetWindowRect(hwnd_, &pr)) {
+            const int32_t cx = pr.left + ((pr.right - pr.left) - w) / 2;
+            const int32_t cy = pr.top + ((pr.bottom - pr.top) - h) / 2;
+            aw.MoveAndResize({cx, cy, w, h});
+        } else {
+            aw.Resize({w, h});
+        }
+    }
 
-    fontGrid.Children().Append(fontLabel);
-    fontGrid.Children().Append(chooseFontBtn);
-    fontGrid.Children().Append(monoLabel);
-    fontGrid.Children().Append(chooseMonoBtn);
+    auto cardBg = Application::Current().Resources().Lookup(box_value(L"CardBackgroundFillColorDefaultBrush")).try_as<Brush>();
+    auto cardBorder = Application::Current().Resources().Lookup(box_value(L"CardStrokeColorDefaultBrush")).try_as<Brush>();
+    auto dividerBrush = Application::Current().Resources().Lookup(box_value(L"DividerStrokeColorDefaultBrush")).try_as<Brush>();
+    auto layerBg = Application::Current().Resources().Lookup(box_value(L"LayerFillColorDefaultBrush")).try_as<Brush>();
 
-    Slider fontSlider;
-    fontSlider.Header(box_value(L"Font Size (also Ctrl+Mousewheel)"));
-    fontSlider.Minimum(8.0); fontSlider.Maximum(28.0); fontSlider.StepFrequency(1.0); fontSlider.Value(fontSize_);
-    fontSlider.ValueChanged([this, fontLabel](auto&&, RangeBaseValueChangedEventArgs const& e) {
-        setFontSize(e.NewValue());
-        fontLabel.Text(hstring(L"Normal Font: " + fontFamilyName_ + L" (" + std::to_wstring(static_cast<int>(fontSize_)) + L" pt)"));
-    });
+    // Root layout: Row 0 = Title bar, Row 1 = Sidebar | Content, Row 2 = Cancel / Apply / Save footer
+    Grid outerRoot;
+    RowDefinition or0; or0.Height(GridLength{40.0, GridUnitType::Pixel});
+    RowDefinition or1; or1.Height(GridLength{1.0, GridUnitType::Star});
+    RowDefinition or2; or2.Height(GridLength{0.0, GridUnitType::Auto});
+    outerRoot.RowDefinitions().Append(or0);
+    outerRoot.RowDefinitions().Append(or1);
+    outerRoot.RowDefinitions().Append(or2);
 
-    const std::wstring originalRowSpacing = rowSpacing_;
+    // Custom Title Bar
+    Grid titleBar;
+    titleBar.Padding({14, 0, 140, 0});
+    StackPanel titleStack;
+    titleStack.Orientation(Orientation::Horizontal);
+    titleStack.Spacing(8);
+    titleStack.VerticalAlignment(VerticalAlignment::Center);
+    FontIcon titleIcon; titleIcon.Glyph(L"\uE713"); titleIcon.FontSize(14);
+    TextBlock titleText; titleText.Text(L"Blitter Settings"); titleText.FontSize(13);
+    titleText.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+    titleStack.Children().Append(titleIcon);
+    titleStack.Children().Append(titleText);
+    titleBar.Children().Append(titleStack);
+    Grid::SetRow(titleBar, 0);
+    outerRoot.Children().Append(titleBar);
+    settingsWin.SetTitleBar(titleBar);
+
+    // Body: Left sidebar (228px) + Right content pane
+    Grid bodyGrid;
+    ColumnDefinition bc0; bc0.Width(GridLength{228.0, GridUnitType::Pixel});
+    ColumnDefinition bc1; bc1.Width(GridLength{1.0, GridUnitType::Star});
+    bodyGrid.ColumnDefinitions().Append(bc0);
+    bodyGrid.ColumnDefinitions().Append(bc1);
+    Grid::SetRow(bodyGrid, 1);
+    outerRoot.Children().Append(bodyGrid);
+
+    // Left Sidebar
+    Border sidebarBorder;
+    sidebarBorder.Padding({12, 8, 12, 12});
+    sidebarBorder.BorderThickness({0, 1, 1, 0});
+    if (dividerBrush) sidebarBorder.BorderBrush(dividerBrush);
+    if (layerBg) sidebarBorder.Background(layerBg);
+    Grid::SetColumn(sidebarBorder, 0);
+
+    Grid sidebarGrid;
+    RowDefinition sr0; sr0.Height(GridLength{0.0, GridUnitType::Auto});
+    RowDefinition sr1; sr1.Height(GridLength{1.0, GridUnitType::Star});
+    sidebarGrid.RowDefinitions().Append(sr0);
+    sidebarGrid.RowDefinitions().Append(sr1);
+    sidebarGrid.RowSpacing(10);
+
+    TextBox searchBox;
+    searchBox.PlaceholderText(L"Search settings\u2026");
+    Grid::SetRow(searchBox, 0);
+    sidebarGrid.Children().Append(searchBox);
+
+    struct CategoryDef {
+        const wchar_t* title;
+        const wchar_t* glyph;
+    };
+    const std::vector<CategoryDef> categories = {
+        {L"General & Files", L"\uE8B7"},
+        {L"Appearance",      L"\uE790"},
+        {L"Editor",          L"\uE70F"},
+        {L"Tools & Diff",    L"\uE756"},
+        {L"Git",             L"\uE895"},
+    };
+
+    ListView navList;
+    navList.SelectionMode(ListViewSelectionMode::Single);
+    for (const auto& cat : categories) {
+        StackPanel row;
+        row.Orientation(Orientation::Horizontal);
+        row.Spacing(10);
+        row.Padding({4, 6, 4, 6});
+        FontIcon ic; ic.Glyph(cat.glyph); ic.FontSize(14); ic.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock lbl; lbl.Text(cat.title); lbl.FontSize(13); lbl.VerticalAlignment(VerticalAlignment::Center);
+        row.Children().Append(ic);
+        row.Children().Append(lbl);
+        navList.Items().Append(row);
+    }
+    navList.SelectedIndex(0);
+    Grid::SetRow(navList, 1);
+    sidebarGrid.Children().Append(navList);
+    sidebarBorder.Child(sidebarGrid);
+    bodyGrid.Children().Append(sidebarBorder);
+
+    // Right Content Area
+    Border contentBorder;
+    contentBorder.BorderThickness({0, 1, 0, 0});
+    if (dividerBrush) contentBorder.BorderBrush(dividerBrush);
+    Grid::SetColumn(contentBorder, 1);
+
+    ScrollViewer contentScroll;
+    contentScroll.Padding({24, 16, 24, 24});
+    StackPanel contentStack;
+    contentStack.Spacing(10);
+    contentScroll.Content(contentStack);
+    contentBorder.Child(contentScroll);
+    bodyGrid.Children().Append(contentBorder);
+
+    // Footer Bar: status on left, Cancel / Apply / Save on right
+    Border footerBorder;
+    footerBorder.Padding({18, 12, 18, 12});
+    footerBorder.BorderThickness({0, 1, 0, 0});
+    if (dividerBrush) footerBorder.BorderBrush(dividerBrush);
+    if (layerBg) footerBorder.Background(layerBg);
+    Grid::SetRow(footerBorder, 2);
+
+    Grid footerGrid;
+    ColumnDefinition fc0; fc0.Width(GridLength{1.0, GridUnitType::Star});
+    ColumnDefinition fc1; fc1.Width(GridLength{0.0, GridUnitType::Auto});
+    footerGrid.ColumnDefinitions().Append(fc0);
+    footerGrid.ColumnDefinitions().Append(fc1);
+
+    TextBlock statusText;
+    statusText.Text(L"");
+    statusText.FontSize(12);
+    statusText.Opacity(0.75);
+    statusText.VerticalAlignment(VerticalAlignment::Center);
+    Grid::SetColumn(statusText, 0);
+
+    StackPanel btnRow;
+    btnRow.Orientation(Orientation::Horizontal);
+    btnRow.Spacing(8);
+    Grid::SetColumn(btnRow, 1);
+
+    Button cancelBtn; cancelBtn.Content(box_value(L"Cancel")); cancelBtn.MinWidth(88);
+    Button applyBtn; applyBtn.Content(box_value(L"Apply")); applyBtn.MinWidth(88); applyBtn.IsEnabled(false);
+    Button saveBtn; saveBtn.Content(box_value(L"Save")); saveBtn.MinWidth(88);
+    if (auto accentStyle = Application::Current().Resources().TryLookup(box_value(L"AccentButtonStyle")).try_as<Style>()) {
+        saveBtn.Style(accentStyle);
+    }
+    btnRow.Children().Append(cancelBtn);
+    btnRow.Children().Append(applyBtn);
+    btnRow.Children().Append(saveBtn);
+
+    footerGrid.Children().Append(statusText);
+    footerGrid.Children().Append(btnRow);
+    footerBorder.Child(footerGrid);
+    outerRoot.Children().Append(footerBorder);
+
+    // Helper: mark dirty
+    auto markDirty = [dirty, applyBtn, statusText, suppressEvents]() {
+        if (*suppressEvents) return;
+        *dirty = true;
+        applyBtn.IsEnabled(true);
+        statusText.Text(L"Unsaved changes");
+    };
+
+    // Helper: apply a snapshot live to MainWindow (optionally persisting)
+    auto weakSelf = get_weak();
+    auto applySnapshotToMain = [weakSelf](const SettingsSnapshot& snap, bool persist) {
+        auto strong = weakSelf.get();
+        if (!strong) return;
+        auto s = strong->workspace_.settings();
+        s.files.confirmDelete = snap.confirmDelete;
+        s.files.gitColors = snap.gitColors;
+        s.files.dateFormat = snap.dateFormat;
+        s.files.dragDrop = snap.dragDrop;
+        s.files.rowSpacing = snap.rowSpacing;
+        s.theme.light = snap.themeLight;
+        s.theme.dark = snap.themeDark;
+        strong->workspace_.setSettings(std::move(s));
+
+        if (strong->workspace_.showsHiddenFiles() != snap.showHidden) {
+            strong->workspace_.toggleHiddenFiles();
+        }
+        strong->dragCopies_ = (lowerStr(snap.dragDrop) == L"copy");
+        strong->DragCopiesMenuItem().IsChecked(strong->dragCopies_);
+
+        strong->showSizeCol_ = snap.showSizeCol;
+        strong->showModCol_ = snap.showModCol;
+        strong->showKindCol_ = snap.showKindCol;
+        strong->showAttrCol_ = snap.showAttrCol;
+        strong->showGitCol_ = snap.showGitCol;
+        strong->applyColumnWidths();
+
+        strong->setFontFamily(snap.fontFamily);
+        strong->setMonoFontFamily(snap.monoFontFamily);
+        strong->setFontSize(snap.fontSize);
+        strong->setRowSpacing(snap.rowSpacing);
+        strong->applyTheme();
+
+        if (persist) {
+            strong->saveWindowState();
+            strong->reloadBothSides();
+        }
+    };
+
+    // Card registry for tab switching & live cross-category search
+    struct SettingCard {
+        int categoryIndex = 0;
+        std::wstring categoryName;
+        std::wstring title;
+        std::wstring description;
+        std::wstring keywords;
+        Border card{nullptr};
+    };
+    auto cards = std::make_shared<std::vector<SettingCard>>();
+
+    auto addCard = [&](int catIdx, const wchar_t* title, const wchar_t* desc, const wchar_t* keywords, UIElement const& control) {
+        Border b;
+        b.CornerRadius({6, 6, 6, 6});
+        b.Padding({14, 12, 14, 12});
+        b.BorderThickness({1, 1, 1, 1});
+        if (cardBg) b.Background(cardBg);
+        if (cardBorder) b.BorderBrush(cardBorder);
+
+        Grid g;
+        g.ColumnSpacing(16);
+        ColumnDefinition gc0; gc0.Width(GridLength{1.0, GridUnitType::Star});
+        ColumnDefinition gc1; gc1.Width(GridLength{0.0, GridUnitType::Auto});
+        g.ColumnDefinitions().Append(gc0);
+        g.ColumnDefinitions().Append(gc1);
+
+        StackPanel textCol;
+        textCol.Spacing(2);
+        textCol.VerticalAlignment(VerticalAlignment::Center);
+        TextBlock t; t.Text(title); t.FontSize(13.5); t.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+        TextBlock d; d.Text(desc); d.FontSize(12); d.Opacity(0.75); d.TextWrapping(TextWrapping::Wrap);
+        textCol.Children().Append(t);
+        textCol.Children().Append(d);
+        Grid::SetColumn(textCol, 0);
+
+        if (auto fe = control.try_as<FrameworkElement>()) {
+            fe.VerticalAlignment(VerticalAlignment::Center);
+        }
+        Grid::SetColumn(control.as<FrameworkElement>(), 1);
+
+        g.Children().Append(textCol);
+        g.Children().Append(control);
+        b.Child(g);
+
+        SettingCard sc;
+        sc.categoryIndex = catIdx;
+        sc.categoryName = categories[static_cast<std::size_t>(catIdx)].title;
+        sc.title = title;
+        sc.description = desc;
+        sc.keywords = keywords;
+        sc.card = b;
+        cards->push_back(std::move(sc));
+    };
+
+    // ---- Tab 0: General & Files ----
     ComboBox spacingCombo;
-    spacingCombo.Header(box_value(L"Vertical Row Spacing (File List & Folder Tree)"));
-    spacingCombo.HorizontalAlignment(HorizontalAlignment::Stretch);
+    spacingCombo.MinWidth(180);
     spacingCombo.Items().Append(box_value(L"Low (Compact)"));
     spacingCombo.Items().Append(box_value(L"Medium (Default)"));
     spacingCombo.Items().Append(box_value(L"High (Comfortable)"));
-    if (rowSpacing_ == L"low") spacingCombo.SelectedIndex(0);
-    else if (rowSpacing_ == L"high") spacingCombo.SelectedIndex(2);
-    else spacingCombo.SelectedIndex(1);
-
-    auto spacingFromIndex = [](int32_t idx) -> std::wstring {
-        if (idx == 0) return L"low";
-        if (idx == 2) return L"high";
-        return L"medium";
-    };
-    spacingCombo.SelectionChanged([this, spacingCombo, spacingFromIndex](auto&&, auto&&) {
-        setRowSpacing(spacingFromIndex(spacingCombo.SelectedIndex()));
+    spacingCombo.SelectedIndex(draft->rowSpacing == L"low" ? 0 : (draft->rowSpacing == L"high" ? 2 : 1));
+    spacingCombo.SelectionChanged([draft, spacingCombo, markDirty, weakSelf, suppressEvents](auto&&, auto&&) {
+        if (*suppressEvents) return;
+        const int idx = spacingCombo.SelectedIndex();
+        draft->rowSpacing = (idx == 0) ? L"low" : (idx == 2 ? L"high" : L"medium");
+        if (auto s = weakSelf.get()) s->setRowSpacing(draft->rowSpacing);
+        markDirty();
     });
+    addCard(0, L"Vertical Row Spacing", L"Controls row height and padding in both file lists and folder trees.", L"density height compact padding rows", spacingCombo);
 
-    CheckBox confirmDelCheck;
-    confirmDelCheck.Content(box_value(L"Ask before Delete Immediately"));
-    confirmDelCheck.IsChecked(workspace_.settings().files.confirmDelete);
-
-    const auto diffTool = blitter::core::DiffTools::detectAuto();
-    TextBlock diffInfo;
-    diffInfo.Text(hstring(L"Auto-detected Diff Tool: " + (diffTool.has_value() ? diffTool->name + L" (" + diffTool->executablePath + L")" : L"None detected")));
-    diffInfo.TextWrapping(TextWrapping::Wrap);
-    diffInfo.Opacity(0.8);
-
-    panel.Children().Append(fontGrid);
-    panel.Children().Append(fontSlider);
-    panel.Children().Append(spacingCombo);
-    panel.Children().Append(confirmDelCheck);
-    panel.Children().Append(diffInfo);
-
-    ContentDialog dlg;
-    dlg.XamlRoot(RootGrid().XamlRoot());
-    dlg.Title(box_value(L"Blitter Settings"));
-    dlg.Content(panel);
-    dlg.PrimaryButtonText(L"Save");
-    dlg.CloseButtonText(L"Close");
-    dlg.DefaultButton(ContentDialogButton::Primary);
-
-    auto weakSelf = get_weak();
-    dlg.ShowAsync().Completed([weakSelf, confirmDelCheck, spacingCombo, spacingFromIndex, originalRowSpacing](auto const& op, auto const&) {
-        auto strong = weakSelf.get();
-        if (!strong) return;
-        if (op.GetResults() != ContentDialogResult::Primary) {
-            strong->setRowSpacing(originalRowSpacing);
-            return;
+    ToggleSwitch hiddenToggle;
+    hiddenToggle.OnContent(box_value(L"Shown"));
+    hiddenToggle.OffContent(box_value(L"Hidden"));
+    hiddenToggle.IsOn(draft->showHidden);
+    hiddenToggle.Toggled([draft, hiddenToggle, markDirty, weakSelf, suppressEvents](auto&&, auto&&) {
+        if (*suppressEvents) return;
+        draft->showHidden = hiddenToggle.IsOn();
+        if (auto s = weakSelf.get(); s && s->workspace_.showsHiddenFiles() != draft->showHidden) {
+            s->workspace_.toggleHiddenFiles();
         }
-        auto s = strong->workspace_.settings();
-        s.files.confirmDelete = confirmDelCheck.IsChecked().Value();
-        s.files.rowSpacing = spacingFromIndex(spacingCombo.SelectedIndex());
-        strong->setRowSpacing(s.files.rowSpacing);
-        strong->workspace_.setSettings(std::move(s));
-        strong->saveWindowState();
-        strong->reloadBothSides();
+        markDirty();
     });
+    addCard(0, L"Show Hidden Files", L"Display hidden files, dotfiles, and system items in both panes.", L"dotfiles hidden files visibility", hiddenToggle);
+
+    ToggleSwitch confirmDelToggle;
+    confirmDelToggle.OnContent(box_value(L"Ask"));
+    confirmDelToggle.OffContent(box_value(L"Direct"));
+    confirmDelToggle.IsOn(draft->confirmDelete);
+    confirmDelToggle.Toggled([draft, confirmDelToggle, markDirty, suppressEvents](auto&&, auto&&) {
+        if (*suppressEvents) return;
+        draft->confirmDelete = confirmDelToggle.IsOn();
+        markDirty();
+    });
+    addCard(0, L"Confirm Delete Immediately", L"Prompt for confirmation before permanently deleting items (Shift+Del).", L"delete trash recycle safety confirm", confirmDelToggle);
+
+    ComboBox dragCombo;
+    dragCombo.MinWidth(180);
+    dragCombo.Items().Append(box_value(L"Move"));
+    dragCombo.Items().Append(box_value(L"Copy"));
+    dragCombo.SelectedIndex(lowerStr(draft->dragDrop) == L"copy" ? 1 : 0);
+    dragCombo.SelectionChanged([draft, dragCombo, markDirty, suppressEvents](auto&&, auto&&) {
+        if (*suppressEvents) return;
+        draft->dragDrop = (dragCombo.SelectedIndex() == 1) ? L"copy" : L"move";
+        markDirty();
+    });
+    addCard(0, L"Default Drag & Drop Action", L"Choose whether dragging items between panes moves or copies by default.", L"drag drop copy move mouse", dragCombo);
+
+    StackPanel colsPanel;
+    colsPanel.Orientation(Orientation::Horizontal);
+    colsPanel.Spacing(10);
+    auto makeColCheck = [&](const wchar_t* label, bool initial, std::function<void(bool)> onToggle) {
+        CheckBox cb;
+        cb.Content(box_value(label));
+        cb.MinWidth(0);
+        cb.IsChecked(initial);
+        cb.Click([cb, onToggle = std::move(onToggle), markDirty, suppressEvents](auto&&, auto&&) {
+            if (*suppressEvents) return;
+            onToggle(cb.IsChecked().Value());
+            markDirty();
+        });
+        colsPanel.Children().Append(cb);
+    };
+    makeColCheck(L"Size", draft->showSizeCol, [draft, weakSelf](bool v) { draft->showSizeCol = v; if (auto s = weakSelf.get()) { s->showSizeCol_ = v; s->applyColumnWidths(); } });
+    makeColCheck(L"Modified", draft->showModCol, [draft, weakSelf](bool v) { draft->showModCol = v; if (auto s = weakSelf.get()) { s->showModCol_ = v; s->applyColumnWidths(); } });
+    makeColCheck(L"Kind", draft->showKindCol, [draft, weakSelf](bool v) { draft->showKindCol = v; if (auto s = weakSelf.get()) { s->showKindCol_ = v; s->applyColumnWidths(); } });
+    makeColCheck(L"Attr", draft->showAttrCol, [draft, weakSelf](bool v) { draft->showAttrCol = v; if (auto s = weakSelf.get()) { s->showAttrCol_ = v; s->applyColumnWidths(); } });
+    makeColCheck(L"Git", draft->showGitCol, [draft, weakSelf](bool v) { draft->showGitCol = v; if (auto s = weakSelf.get()) { s->showGitCol_ = v; s->applyColumnWidths(); } });
+    addCard(0, L"Visible Columns", L"Toggle detail columns shown in the left and right file lists.", L"columns size modified kind attributes git", colsPanel);
+
+    TextBox dateFormatBox;
+    dateFormatBox.Width(180);
+    dateFormatBox.Text(hstring(draft->dateFormat));
+    dateFormatBox.TextChanged([draft, dateFormatBox, markDirty, suppressEvents](auto&&, auto&&) {
+        if (*suppressEvents) return;
+        draft->dateFormat = dateFormatBox.Text().c_str();
+        markDirty();
+    });
+    addCard(0, L"Date Format", L"Format pattern for modified timestamps (e.g. dd.MM.yyyy HH:mm).", L"date time timestamp modified format", dateFormatBox);
+
+    // ---- Tab 1: Appearance ----
+    StackPanel uiFontCtrl;
+    uiFontCtrl.Orientation(Orientation::Horizontal);
+    uiFontCtrl.Spacing(8);
+    TextBlock uiFontVal; uiFontVal.Text(hstring(draft->fontFamily)); uiFontVal.Opacity(0.85); uiFontVal.VerticalAlignment(VerticalAlignment::Center);
+    Button chooseUiFontBtn; chooseUiFontBtn.Content(box_value(L"Choose\u2026"));
+    chooseUiFontBtn.Click([this, draft, uiFontVal, markDirty](auto&&, auto&&) {
+        chooseFontDialog(false);
+        draft->fontFamily = fontFamilyName_;
+        draft->fontSize = fontSize_;
+        uiFontVal.Text(hstring(draft->fontFamily));
+        markDirty();
+    });
+    uiFontCtrl.Children().Append(uiFontVal);
+    uiFontCtrl.Children().Append(chooseUiFontBtn);
+    addCard(1, L"Normal UI Font", L"Font family used for file names, folder trees, and chrome.", L"font typeface ui normal family", uiFontCtrl);
+
+    StackPanel monoFontCtrl;
+    monoFontCtrl.Orientation(Orientation::Horizontal);
+    monoFontCtrl.Spacing(8);
+    TextBlock monoFontVal; monoFontVal.Text(hstring(draft->monoFontFamily)); monoFontVal.Opacity(0.85); monoFontVal.VerticalAlignment(VerticalAlignment::Center);
+    Button chooseMonoFontBtn; chooseMonoFontBtn.Content(box_value(L"Choose\u2026"));
+    chooseMonoFontBtn.Click([this, draft, monoFontVal, markDirty](auto&&, auto&&) {
+        chooseFontDialog(true);
+        draft->monoFontFamily = monoFontFamilyName_;
+        monoFontVal.Text(hstring(draft->monoFontFamily));
+        markDirty();
+    });
+    monoFontCtrl.Children().Append(monoFontVal);
+    monoFontCtrl.Children().Append(chooseMonoFontBtn);
+    addCard(1, L"Fixed-Width Font", L"Monospace font used for file sizes, dates, paths, and the integrated editor.", L"font monospace fixed width consolas editor", monoFontCtrl);
+
+    StackPanel fontSizeCtrl;
+    fontSizeCtrl.Orientation(Orientation::Horizontal);
+    fontSizeCtrl.Spacing(10);
+    TextBlock fontSizeLbl; fontSizeLbl.Text(hstring(std::to_wstring(static_cast<int>(std::lround(draft->fontSize))) + L" pt"));
+    fontSizeLbl.MinWidth(38); fontSizeLbl.VerticalAlignment(VerticalAlignment::Center);
+    Slider fontSizeSlider;
+    fontSizeSlider.Width(160);
+    fontSizeSlider.Minimum(8.0); fontSizeSlider.Maximum(28.0); fontSizeSlider.StepFrequency(1.0);
+    fontSizeSlider.Value(draft->fontSize);
+    fontSizeSlider.ValueChanged([draft, fontSizeLbl, markDirty, weakSelf, suppressEvents](auto&&, RangeBaseValueChangedEventArgs const& e) {
+        if (*suppressEvents) return;
+        draft->fontSize = e.NewValue();
+        fontSizeLbl.Text(hstring(std::to_wstring(static_cast<int>(std::lround(draft->fontSize))) + L" pt"));
+        if (auto s = weakSelf.get()) s->setFontSize(draft->fontSize);
+        markDirty();
+    });
+    fontSizeCtrl.Children().Append(fontSizeSlider);
+    fontSizeCtrl.Children().Append(fontSizeLbl);
+    addCard(1, L"Font Size", L"Adjust list, tree, and editor font size (also Ctrl+Mousewheel).", L"font size zoom scale pt", fontSizeCtrl);
+
+    std::vector<std::pair<std::wstring, std::wstring>> themeEntries = {
+        {L"system", L"Use Windows setting"},
+        {L"light",  L"Windows Light"},
+        {L"dark",   L"Windows Dark"},
+    };
+    auto builtInThemes = blitter::model::ThemeCatalog::allBuiltIn();
+    std::sort(builtInThemes.begin(), builtInThemes.end(), [](const auto& a, const auto& b) {
+        if (a.isDark != b.isDark) return !a.isDark;
+        return lowerStr(a.title) < lowerStr(b.title);
+    });
+    for (const auto& t : builtInThemes) {
+        themeEntries.emplace_back(t.name, t.title + (t.isDark ? L" (Dark)" : L" (Light)"));
+    }
+    ComboBox themeCombo;
+    themeCombo.MinWidth(210);
+    int selectedThemeIdx = 0;
+    const std::wstring curThemeLow = lowerStr(draft->themeDark.empty() ? L"system" : draft->themeDark);
+    for (std::size_t i = 0; i < themeEntries.size(); ++i) {
+        themeCombo.Items().Append(box_value(hstring(themeEntries[i].second)));
+        if (lowerStr(themeEntries[i].first) == curThemeLow) selectedThemeIdx = static_cast<int>(i);
+    }
+    themeCombo.SelectedIndex(selectedThemeIdx);
+    themeCombo.SelectionChanged([draft, themeCombo, themeEntries, markDirty, weakSelf, suppressEvents](auto&&, auto&&) {
+        if (*suppressEvents) return;
+        const int idx = themeCombo.SelectedIndex();
+        if (idx < 0 || static_cast<std::size_t>(idx) >= themeEntries.size()) return;
+        draft->themeLight = themeEntries[static_cast<std::size_t>(idx)].first;
+        draft->themeDark = themeEntries[static_cast<std::size_t>(idx)].first;
+        if (auto s = weakSelf.get()) {
+            auto st = s->workspace_.settings();
+            st.theme.light = draft->themeLight;
+            st.theme.dark = draft->themeDark;
+            s->workspace_.setSettings(std::move(st));
+            s->applyTheme();
+        }
+        markDirty();
+    });
+    addCard(1, L"Color Scheme", L"Base16 / Base24 color palette synced across file lists, chrome, and Scintilla.", L"theme colors dark light base16 palette", themeCombo);
+
+    // ---- Tab 2: Editor ----
+    Button toggleWrapBtn; toggleWrapBtn.Content(box_value(L"Toggle Word Wrap"));
+    toggleWrapBtn.Click([weakSelf](auto&&, auto&&) {
+        if (auto s = weakSelf.get()) {
+            if (s->leftEditor_) s->leftEditor_->toggleWordWrap();
+            if (s->rightEditor_) s->rightEditor_->toggleWordWrap();
+        }
+    });
+    addCard(2, L"Editor Word Wrap", L"Toggle soft word wrapping in embedded Scintilla editor panes (Alt+Z).", L"editor scintilla wrap lines", toggleWrapBtn);
+
+    Button resetZoomBtn; resetZoomBtn.Content(box_value(L"Reset Editor Zoom"));
+    resetZoomBtn.Click([weakSelf](auto&&, auto&&) {
+        if (auto s = weakSelf.get()) {
+            if (s->leftEditor_) s->leftEditor_->resetZoom();
+            if (s->rightEditor_) s->rightEditor_->resetZoom();
+        }
+    });
+    addCard(2, L"Editor Zoom", L"Reset Scintilla zoom level to match the configured Fixed-Width Font size.", L"editor zoom scintilla reset", resetZoomBtn);
+
+    TextBlock largeFileInfo; largeFileInfo.Text(L"20 MB (auto)"); largeFileInfo.Opacity(0.8);
+    addCard(2, L"Large File Mode", L"Files above 20 MB stream asynchronously via Scintilla ILoader with lexing/wrap disabled.", L"editor large file threshold performance iloader", largeFileInfo);
+
+    // ---- Tab 3: Tools & Diff ----
+    const auto diffTool = blitter::core::DiffTools::detectAuto();
+    TextBlock diffVal;
+    diffVal.Text(hstring(diffTool.has_value() ? diffTool->name : L"None detected"));
+    diffVal.Opacity(0.85);
+    const std::wstring diffDesc = diffTool.has_value()
+        ? (L"Detected at: " + diffTool->executablePath)
+        : L"Install Beyond Compare, WinMerge, or VS Code to enable Compare Files & Folders.";
+    addCard(3, L"Compare / Diff Tool", diffDesc.c_str(), L"diff compare beyond compare winmerge vscode", diffVal);
+
+    TextBlock toolsCountLbl;
+    toolsCountLbl.Text(hstring(std::to_wstring(workspace_.settings().tools.size()) + L" configured"));
+    toolsCountLbl.Opacity(0.85);
+    addCard(3, L"External Tools", L"Custom tools defined in [tools.*] sections of settings.toml appear in the Tools and context menus.", L"tools external terminal vscode", toolsCountLbl);
+
+    Button openTomlBtn; openTomlBtn.Content(box_value(L"Open settings.toml"));
+    openTomlBtn.Click([weakSelf](auto&&, auto&&) {
+        if (auto s = weakSelf.get()) s->OnOpenSettingsFileClick(nullptr, nullptr);
+    });
+    addCard(3, L"Settings File (settings.toml)", blitter::core::Paths::defaultSettingsPath().c_str(), L"toml config file settings path", openTomlBtn);
+
+    // ---- Tab 4: Git ----
+    ToggleSwitch gitColorsToggle;
+    gitColorsToggle.OnContent(box_value(L"Enabled"));
+    gitColorsToggle.OffContent(box_value(L"Disabled"));
+    gitColorsToggle.IsOn(draft->gitColors);
+    gitColorsToggle.Toggled([draft, gitColorsToggle, markDirty, suppressEvents](auto&&, auto&&) {
+        if (*suppressEvents) return;
+        draft->gitColors = gitColorsToggle.IsOn();
+        markDirty();
+    });
+    addCard(4, L"Git Status Colors & Column", L"Color working-copy files and folders by Git status and show ahead/behind counts.", L"git colors status column working copy", gitColorsToggle);
+
+    TextBlock gitExeLbl; gitExeLbl.Text(L"Detecting\u2026"); gitExeLbl.Opacity(0.85);
+    addCard(4, L"Git Executable", L"Blitter invokes git.exe in background tasks for status, Log, Commit, Sync, Clone, and Clean.", L"git exe path binary", gitExeLbl);
+    {
+        auto disp = settingsWin.DispatcherQueue();
+        std::thread([disp, gitExeLbl]() {
+            const auto found = blitter::core::GitProcess::findGitExecutable();
+            disp.TryEnqueue([gitExeLbl, found]() {
+                gitExeLbl.Text(hstring(found.has_value() ? *found : L"git.exe not found"));
+            });
+        }).detach();
+    }
+
+    // Render active category or live search results
+    auto renderContent = [contentStack, cards, navList, searchBox, categories]() {
+        contentStack.Children().Clear();
+        const std::wstring query = lowerStr(searchBox.Text().c_str());
+        const bool searching = !query.empty();
+
+        TextBlock heading;
+        heading.FontSize(20);
+        heading.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+        heading.Margin({0, 0, 0, 6});
+
+        if (searching) {
+            heading.Text(hstring(L"Search Results for \"" + std::wstring(searchBox.Text().c_str()) + L"\""));
+            contentStack.Children().Append(heading);
+
+            int matchCount = 0;
+            int lastCat = -1;
+            for (const auto& sc : *cards) {
+                const std::wstring hay = lowerStr(sc.title + L" " + sc.description + L" " + sc.keywords + L" " + sc.categoryName);
+                if (hay.find(query) == std::wstring::npos) continue;
+                if (sc.categoryIndex != lastCat) {
+                    TextBlock catHeader;
+                    catHeader.Text(hstring(sc.categoryName));
+                    catHeader.FontSize(12);
+                    catHeader.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
+                    catHeader.Opacity(0.7);
+                    catHeader.Margin({2, matchCount > 0 ? 10.0 : 2.0, 0, 2});
+                    contentStack.Children().Append(catHeader);
+                    lastCat = sc.categoryIndex;
+                }
+                contentStack.Children().Append(sc.card);
+                ++matchCount;
+            }
+            if (matchCount == 0) {
+                TextBlock empty;
+                empty.Text(L"No settings match your search.");
+                empty.Opacity(0.65);
+                empty.Margin({2, 8, 0, 0});
+                contentStack.Children().Append(empty);
+            }
+        } else {
+            const int activeCat = std::max(0, navList.SelectedIndex());
+            heading.Text(categories[static_cast<std::size_t>(activeCat)].title);
+            contentStack.Children().Append(heading);
+            for (const auto& sc : *cards) {
+                if (sc.categoryIndex == activeCat) {
+                    contentStack.Children().Append(sc.card);
+                }
+            }
+        }
+    };
+
+    navList.SelectionChanged([renderContent, searchBox](auto&&, auto&&) {
+        if (!searchBox.Text().empty()) searchBox.Text(L"");
+        else renderContent();
+    });
+    searchBox.TextChanged([renderContent](auto&&, auto&&) { renderContent(); });
+
+    // Footer button handlers: Apply / Save / Cancel
+    applyBtn.Click([draft, baseline, dirty, applyBtn, statusText, applySnapshotToMain](auto&&, auto&&) {
+        applySnapshotToMain(*draft, true);
+        *baseline = *draft;
+        *dirty = false;
+        applyBtn.IsEnabled(false);
+        statusText.Text(L"Changes applied");
+    });
+
+    saveBtn.Click([draft, baseline, dirty, closingFromSave, applySnapshotToMain, settingsWin](auto&&, auto&&) {
+        applySnapshotToMain(*draft, true);
+        *baseline = *draft;
+        *dirty = false;
+        *closingFromSave = true;
+        settingsWin.Close();
+    });
+
+    cancelBtn.Click([settingsWin](auto&&, auto&&) {
+        settingsWin.Close();
+    });
+
+    settingsWin.Closed([baseline, dirty, closingFromSave, applySnapshotToMain](auto&&, auto&&) {
+        if (!*closingFromSave && *dirty) {
+            applySnapshotToMain(*baseline, false);
+        }
+    });
+
+    outerRoot.PreviewKeyDown([settingsWin](auto&&, KeyRoutedEventArgs const& e) {
+        if (e.Key() == Windows::System::VirtualKey::Escape) {
+            settingsWin.Close();
+            e.Handled(true);
+        }
+    });
+
+    renderContent();
+    settingsWin.Content(outerRoot);
+    registerChildWindow(winKey, L"Blitter Settings", settingsWin);
+    settingsWin.Activate();
 }
 
 void MainWindow::OnElevateClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
