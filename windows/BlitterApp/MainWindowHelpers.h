@@ -71,10 +71,34 @@ inline Microsoft::UI::Xaml::Media::SolidColorBrush makeBrush(blitter::model::Rgb
 inline void applyAppIcon(Microsoft::UI::Windowing::AppWindow const& aw) {
     if (!aw) return;
     wchar_t exePath[MAX_PATH]{};
-    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0) return;
-    const auto icoPath = blitter::core::Paths::join(blitter::core::Paths::parent(exePath), L"BlitterApp.ico");
-    if (GetFileAttributesW(icoPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
-        aw.SetIcon(hstring(icoPath));
+    std::wstring icoPath;
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
+        icoPath = blitter::core::Paths::join(blitter::core::Paths::parent(exePath), L"BlitterApp.ico");
+        if (GetFileAttributesW(icoPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            aw.SetIcon(hstring(icoPath));
+        }
+    }
+    const HWND hwnd = reinterpret_cast<HWND>(static_cast<std::uintptr_t>(aw.Id().Value));
+    if (hwnd && IsWindow(hwnd)) {
+        HINSTANCE hInst = GetModuleHandleW(nullptr);
+        HICON bigIcon = static_cast<HICON>(LoadImageW(
+            hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+            GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_SHARED));
+        HICON smallIcon = static_cast<HICON>(LoadImageW(
+            hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+        if (!bigIcon && !icoPath.empty()) {
+            bigIcon = static_cast<HICON>(LoadImageW(
+                nullptr, icoPath.c_str(), IMAGE_ICON,
+                GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_LOADFROMFILE));
+        }
+        if (!smallIcon && !icoPath.empty()) {
+            smallIcon = static_cast<HICON>(LoadImageW(
+                nullptr, icoPath.c_str(), IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE));
+        }
+        if (bigIcon) SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(bigIcon));
+        if (smallIcon) SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smallIcon));
     }
 }
 

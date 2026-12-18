@@ -292,6 +292,18 @@ MainWindow::~MainWindow() {
 void MainWindow::setupTitleBar() {
     ExtendsContentIntoTitleBar(true);
     SetTitleBar(TitleBarRow());
+    wchar_t exePath[MAX_PATH]{};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
+        std::wstring pngPath = blitter::core::Paths::join(blitter::core::Paths::parent(exePath), L"BlitterApp.png");
+        if (GetFileAttributesW(pngPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            std::replace(pngPath.begin(), pngPath.end(), L'\\', L'/');
+            try {
+                Windows::Foundation::Uri uri{hstring(L"file:///" + pngPath)};
+                TitleBarIcon().Source(Microsoft::UI::Xaml::Media::Imaging::BitmapImage{uri});
+            } catch (...) {
+            }
+        }
+    }
     if (auto appWindow = AppWindow()) {
         appWindow.TitleBar().PreferredHeightOption(Microsoft::UI::Windowing::TitleBarHeightOption::Tall);
     }
