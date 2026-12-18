@@ -68,7 +68,16 @@ bool isKnownAutomationAction(const std::string& actionId) {
            actionId == "copy-to-other-side" ||
            actionId == "move-to-other-side" ||
            actionId == "move-to-trash" ||
-           actionId == "undo";
+           actionId == "undo" ||
+           actionId == "new-tab" ||
+           actionId == "close-tab" ||
+           actionId == "next-tab" ||
+           actionId == "prev-tab" ||
+           actionId == "toggle-single-pane" ||
+           actionId == "reset-split-ratio" ||
+           actionId == "toggle-pane-mode" ||
+           actionId == "edit-in-other-pane" ||
+           actionId == "edit-in-this-pane";
 }
 
 } // namespace
@@ -197,7 +206,7 @@ std::string MainWindow::handleAutomationRequest(const std::string& requestLine, 
     }
 
     if (method == "actions") {
-        return rpcPrefix + R"("result":{"actions":["toggle-hidden-files","refresh","switch-side","select-differences","copy-to-other-side","move-to-other-side","move-to-trash","undo"]}})";
+        return rpcPrefix + R"("result":{"actions":["toggle-hidden-files","refresh","switch-side","select-differences","copy-to-other-side","move-to-other-side","move-to-trash","undo","new-tab","close-tab","next-tab","prev-tab","toggle-single-pane","reset-split-ratio","toggle-pane-mode","edit-in-other-pane","edit-in-this-pane"]}})";
     }
 
     if (method == "navigate") {
@@ -286,6 +295,22 @@ std::string MainWindow::handleAutomationRequest(const std::string& requestLine, 
                 else if (actionId == "move-to-other-side") strong->OnMoveToOtherSideClick(nullptr, nullptr);
                 else if (actionId == "move-to-trash") strong->OnTrashClick(nullptr, nullptr);
                 else if (actionId == "undo") strong->OnUndoClick(nullptr, nullptr);
+                else if (actionId == "new-tab") strong->OnNewTabClick(nullptr, nullptr);
+                else if (actionId == "close-tab") strong->OnCloseTabClick(nullptr, nullptr);
+                else if (actionId == "next-tab") strong->OnNextTabClick(nullptr, nullptr);
+                else if (actionId == "prev-tab") strong->OnPrevTabClick(nullptr, nullptr);
+                else if (actionId == "toggle-single-pane") strong->OnToggleSinglePaneClick(nullptr, nullptr);
+                else if (actionId == "reset-split-ratio") { strong->workspace_.resetSplitRatio(); strong->saveWindowState(); }
+                else if (actionId == "toggle-pane-mode") strong->OnTogglePaneModeClick(nullptr, nullptr);
+                else if (actionId == "edit-in-other-pane" || actionId == "edit-in-this-pane") {
+                    const auto side = strong->workspace_.activeSide();
+                    const auto& sideSt = strong->workspace_.state(side);
+                    if (sideSt.selection.size() == 1) {
+                        const auto full = blitter::core::Paths::join(sideSt.entriesLocation, *sideSt.selection.begin());
+                        const auto targetSide = (actionId == "edit-in-other-pane") ? blitter::model::opposite(side) : side;
+                        strong->openFileInEditor(targetSide, full);
+                    }
+                }
             }
         });
         return rpcPrefix + R"("result":{"ok":true,"action":")" + jsonEscape(actionId) + R"("}})";

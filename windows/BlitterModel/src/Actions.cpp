@@ -5,6 +5,9 @@ namespace blitter::model {
 const std::vector<ActionDescriptor>& ActionRegistry::builtIn() {
     static const std::vector<ActionDescriptor> actions = {
         {"open", L"Open", L"Enter", ActionEffect::Opens},
+        {"edit-in-other-pane", L"Edit in Other Pane", L"F4", ActionEffect::Opens},
+        {"edit-in-this-pane", L"Edit in This Pane", L"", ActionEffect::Opens},
+        {"switch-side", L"Switch Active Side", L"Tab", ActionEffect::View},
         {"copy", L"Copy", L"Ctrl+C", ActionEffect::NotAutomated},
         {"copy-path", L"Copy Path", L"Ctrl+Alt+C", ActionEffect::NotAutomated},
         {"copy-name", L"Copy Name", L"Ctrl+Shift+Alt+C", ActionEffect::NotAutomated},
