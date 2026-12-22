@@ -38,6 +38,24 @@ maximize an editor pane to full width (`⌘\`).
   status bar.
 - Choose **Editor → Encoding** (or the editor context menu) to convert the current document to
   another encoding on next save.
+- Choose **Editor → Line Endings** to switch and convert line endings between **LF (Unix)**,
+  **CRLF (Windows)**, and **CR (Classic Mac)**, or run **Convert Line Endings**.
+
+## Code editing, folding and completion
+
+- **Comments**: **⌘/** (**Editor → Block Comment**) toggles language-appropriate line comments
+  (`//`, `#`, `--`, etc.); **⌥⌘/** (**Stream Comment**) wraps or unwraps the selection (or word
+  at caret) with block/stream comment delimiters (`/* … */`, `<!-- … -->`, etc.).
+- **Lines & Case** (**Editor → Lines & Case**): Duplicate selection or line (**⌃⌘D**), Move Line
+  Up / Down (**⌥↑** / **⌥↓**), Make Uppercase (**⌃⌘U**), Make Lowercase (**⌃⇧⌘U**), Join Lines,
+  Split Lines, and Reverse Selected Lines.
+- **Auto-indent & indentation**: pressing **Return** preserves indentation (and indents after `{`
+  or `:`). **Editor → Change Indentation Settings…** adjusts Tab size, Indent size, and Tabs vs.
+  Spaces, with a **Convert** button to re-indent existing lines.
+- **Code folding**: click the fold margin next to line numbers, or use **⌥⌘[** (**Toggle Current
+  Fold**) and **⌥⌘]** (**Toggle All Folds**).
+- **Word completion**: press **⌃Space** (**Editor → Complete Word**) to pop up completions matching
+  words already in the current document.
 
 ## Syntax highlighting, themes and large files
 

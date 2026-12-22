@@ -7,9 +7,11 @@
 #import "SciLexer.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <fstream>
 #include <regex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -337,6 +339,7 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 @interface BlitterScintillaHost () <ScintillaNotificationProtocol>
 @property (nonatomic, strong) BlitterScintillaView *sciView;
 @property (nonatomic, assign) BOOL isLargeFileMode;
+@property (nonatomic, assign) BOOL autoIndentEnabled;
 @property (nonatomic, assign) sptr_t selectionSearchStart;
 @property (nonatomic, assign) sptr_t selectionSearchEnd;
 @property (nonatomic, assign) sptr_t lastSelectionMatchStart;
@@ -381,8 +384,10 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 }
 
 - (void)configureDefaults {
+    _autoIndentEnabled = YES;
     [_sciView message:SCI_SETCODEPAGE wParam:SC_CP_UTF8 lParam:0];
     [_sciView message:SCI_SETTABWIDTH wParam:4 lParam:0];
+    [_sciView message:SCI_SETINDENT wParam:4 lParam:0];
     [_sciView message:SCI_SETUSETABS wParam:0 lParam:0];
     [_sciView message:SCI_SETINDENTATIONGUIDES wParam:SC_IV_LOOKBOTH lParam:0];
     [_sciView message:SCI_SETMARGINTYPEN wParam:0 lParam:SC_MARGIN_NUMBER];
@@ -396,6 +401,14 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     [_sciView message:SCI_SETMARGINTYPEN wParam:2 lParam:SC_MARGIN_SYMBOL];
     [_sciView message:SCI_SETMARGINMASKN wParam:2 lParam:SC_MASK_FOLDERS];
     [_sciView message:SCI_SETMARGINSENSITIVEN wParam:2 lParam:1];
+    [_sciView message:SCI_MARKERDEFINE wParam:SC_MARKNUM_FOLDEROPEN lParam:SC_MARK_BOXMINUS];
+    [_sciView message:SCI_MARKERDEFINE wParam:SC_MARKNUM_FOLDER lParam:SC_MARK_BOXPLUS];
+    [_sciView message:SCI_MARKERDEFINE wParam:SC_MARKNUM_FOLDERSUB lParam:SC_MARK_VLINE];
+    [_sciView message:SCI_MARKERDEFINE wParam:SC_MARKNUM_FOLDERTAIL lParam:SC_MARK_LCORNER];
+    [_sciView message:SCI_MARKERDEFINE wParam:SC_MARKNUM_FOLDEREND lParam:SC_MARK_BOXPLUSCONNECTED];
+    [_sciView message:SCI_MARKERDEFINE wParam:SC_MARKNUM_FOLDEROPENMID lParam:SC_MARK_BOXMINUSCONNECTED];
+    [_sciView message:SCI_MARKERDEFINE wParam:SC_MARKNUM_FOLDERMIDTAIL lParam:SC_MARK_TCORNER];
+    [_sciView message:SCI_SETFOLDFLAGS wParam:SC_FOLDFLAG_LINEAFTER_CONTRACTED lParam:0];
     [_sciView message:SCI_SETAUTOMATICFOLD wParam:(SC_AUTOMATICFOLD_SHOW | SC_AUTOMATICFOLD_CLICK | SC_AUTOMATICFOLD_CHANGE) lParam:0];
     [_sciView message:SCI_SETMULTIPLESELECTION wParam:1 lParam:0];
     [_sciView message:SCI_SETADDITIONALSELECTIONTYPING wParam:1 lParam:0];
@@ -473,6 +486,11 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
                                                wParam:static_cast<uptr_t>(notification->position)
                                                lParam:0];
                 [self toggleBookmarkAtZeroBasedLine:line];
+            }
+            break;
+        case SCN_CHARADDED:
+            if (_autoIndentEnabled && !self.isLargeFileMode) {
+                [self maintainIndentationForChar:notification->ch];
             }
             break;
         case SCN_FOCUSIN:
@@ -939,6 +957,39 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     [_sciView message:SCI_SETEOLMODE wParam:static_cast<uptr_t>(eolMode) lParam:0];
 }
 
+- (NSInteger)tabWidth {
+    return static_cast<NSInteger>([_sciView message:SCI_GETTABWIDTH wParam:0 lParam:0]);
+}
+
+- (void)setTabWidth:(NSInteger)tabWidth {
+    [_sciView message:SCI_SETTABWIDTH wParam:static_cast<uptr_t>(MAX(1, MIN(32, tabWidth))) lParam:0];
+}
+
+- (NSInteger)indentWidth {
+    const NSInteger indent = static_cast<NSInteger>([_sciView message:SCI_GETINDENT wParam:0 lParam:0]);
+    return indent > 0 ? indent : self.tabWidth;
+}
+
+- (void)setIndentWidth:(NSInteger)indentWidth {
+    [_sciView message:SCI_SETINDENT wParam:static_cast<uptr_t>(MAX(1, MIN(32, indentWidth))) lParam:0];
+}
+
+- (BOOL)useTabs {
+    return [_sciView message:SCI_GETUSETABS wParam:0 lParam:0] != 0;
+}
+
+- (void)setUseTabs:(BOOL)useTabs {
+    [_sciView message:SCI_SETUSETABS wParam:(useTabs ? 1 : 0) lParam:0];
+}
+
+- (BOOL)autoIndent {
+    return _autoIndentEnabled;
+}
+
+- (void)setAutoIndent:(BOOL)autoIndent {
+    _autoIndentEnabled = autoIndent;
+}
+
 - (BOOL)readOnly {
     return [_sciView message:SCI_GETREADONLY wParam:0 lParam:0] != 0;
 }
@@ -1016,6 +1067,10 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     if (lexer) {
         [_sciView message:SCI_SETILEXER wParam:0 lParam:reinterpret_cast<sptr_t>(lexer)];
     }
+    [_sciView message:SCI_SETPROPERTY wParam:reinterpret_cast<uptr_t>("fold") lParam:reinterpret_cast<sptr_t>("1")];
+    [_sciView message:SCI_SETPROPERTY wParam:reinterpret_cast<uptr_t>("fold.compact") lParam:reinterpret_cast<sptr_t>("0")];
+    [_sciView message:SCI_SETPROPERTY wParam:reinterpret_cast<uptr_t>("fold.comment") lParam:reinterpret_cast<sptr_t>("1")];
+    [_sciView message:SCI_SETPROPERTY wParam:reinterpret_cast<uptr_t>("fold.preprocessor") lParam:reinterpret_cast<sptr_t>("1")];
 
     ScintillaView *sci = self.sciView;
     auto setKeywords = ^(int setIndex, const char *words) {
@@ -1116,6 +1171,14 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     [_sciView message:SCI_INDICSETFORE wParam:kMarkIndicator lParam:RgbToSci(base[0x0A])];
     [_sciView message:SCI_MARKERSETFORE wParam:kBookmarkMarker lParam:RgbToSci(base[0x0D])];
     [_sciView message:SCI_MARKERSETBACK wParam:kBookmarkMarker lParam:RgbToSci(base[0x0D])];
+    static const int foldMarkers[7] = {
+        SC_MARKNUM_FOLDEROPEN, SC_MARKNUM_FOLDER, SC_MARKNUM_FOLDERSUB, SC_MARKNUM_FOLDERTAIL,
+        SC_MARKNUM_FOLDEREND, SC_MARKNUM_FOLDEROPENMID, SC_MARKNUM_FOLDERMIDTAIL
+    };
+    for (int i = 0; i < 7; ++i) {
+        [_sciView message:SCI_MARKERSETFORE wParam:static_cast<uptr_t>(foldMarkers[i]) lParam:RgbToSci(base[0x01])];
+        [_sciView message:SCI_MARKERSETBACK wParam:static_cast<uptr_t>(foldMarkers[i]) lParam:RgbToSci(base[0x03])];
+    }
 
     if (isLargeFile) {
         [_sciView message:SCI_SETMARGINWIDTHN wParam:2 lParam:0];
@@ -1711,6 +1774,371 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 - (void)dropAdditionalSelections {
     const sptr_t pos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
     [_sciView message:SCI_SETEMPTYSELECTION wParam:static_cast<uptr_t>(pos) lParam:0];
+}
+
+#pragma mark - Editing, Comments, Indentation, EOL, Folding & Completion (#153)
+
+- (void)maintainIndentationForChar:(int)ch {
+    const sptr_t eolMode = [_sciView message:SCI_GETEOLMODE wParam:0 lParam:0];
+    const BOOL isNewline = ((eolMode == SC_EOL_CRLF || eolMode == SC_EOL_LF) && ch == '\n') ||
+                           (eolMode == SC_EOL_CR && ch == '\r');
+    if (!isNewline) {
+        return;
+    }
+    const sptr_t pos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    const sptr_t curLine = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(pos) lParam:0];
+    if (curLine <= 0) {
+        return;
+    }
+    sptr_t prevLine = curLine - 1;
+    while (prevLine > 0) {
+        const sptr_t start = [_sciView message:SCI_POSITIONFROMLINE wParam:static_cast<uptr_t>(prevLine) lParam:0];
+        const sptr_t end = [_sciView message:SCI_GETLINEENDPOSITION wParam:static_cast<uptr_t>(prevLine) lParam:0];
+        if (end > start) {
+            break;
+        }
+        prevLine -= 1;
+    }
+    sptr_t indent = [_sciView message:SCI_GETLINEINDENTATION wParam:static_cast<uptr_t>(prevLine) lParam:0];
+    // Increase indent by one step if previous non-empty line ends with '{' or ':'.
+    const sptr_t prevStart = [_sciView message:SCI_POSITIONFROMLINE wParam:static_cast<uptr_t>(prevLine) lParam:0];
+    sptr_t prevEnd = [_sciView message:SCI_GETLINEENDPOSITION wParam:static_cast<uptr_t>(prevLine) lParam:0];
+    while (prevEnd > prevStart) {
+        const char last = static_cast<char>([_sciView message:SCI_GETCHARAT
+                                                       wParam:static_cast<uptr_t>(prevEnd - 1)
+                                                       lParam:0]);
+        if (last == ' ' || last == '\t') {
+            prevEnd -= 1;
+            continue;
+        }
+        if (last == '{' || last == ':') {
+            indent += self.indentWidth;
+        }
+        break;
+    }
+    if (indent > 0) {
+        [_sciView message:SCI_SETLINEINDENTATION wParam:static_cast<uptr_t>(curLine) lParam:indent];
+        const sptr_t indentPos = [_sciView message:SCI_GETLINEINDENTPOSITION
+                                            wParam:static_cast<uptr_t>(curLine)
+                                            lParam:0];
+        [_sciView message:SCI_GOTOPOS wParam:static_cast<uptr_t>(indentPos) lParam:0];
+    }
+}
+
+- (void)toggleBlockCommentWithPrefix:(NSString *)prefix {
+    if (prefix.length == 0 || self.readOnly) {
+        return;
+    }
+    const std::string comment(prefix.UTF8String);
+    const std::string longComment = comment + " ";
+    sptr_t selStart = [_sciView message:SCI_GETSELECTIONSTART wParam:0 lParam:0];
+    sptr_t selEnd = [_sciView message:SCI_GETSELECTIONEND wParam:0 lParam:0];
+    const sptr_t caretPos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    const BOOL moveCaret = caretPos < selEnd;
+    const sptr_t startLine = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(selStart) lParam:0];
+    sptr_t endLine = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(selEnd) lParam:0];
+    if (endLine > startLine && selEnd == [_sciView message:SCI_POSITIONFROMLINE wParam:static_cast<uptr_t>(endLine) lParam:0]) {
+        endLine -= 1;
+    }
+    const sptr_t firstLineStart = [_sciView message:SCI_POSITIONFROMLINE wParam:static_cast<uptr_t>(startLine) lParam:0];
+
+    [_sciView message:SCI_BEGINUNDOACTION wParam:0 lParam:0];
+    for (sptr_t line = startLine; line <= endLine; ++line) {
+        const sptr_t lineIndent = [_sciView message:SCI_GETLINEINDENTPOSITION wParam:static_cast<uptr_t>(line) lParam:0];
+        const sptr_t lineEnd = [_sciView message:SCI_GETLINEENDPOSITION wParam:static_cast<uptr_t>(line) lParam:0];
+        if (lineEnd <= lineIndent) {
+            continue;
+        }
+        const sptr_t len = lineEnd - lineIndent;
+        std::string buf(static_cast<size_t>(len), '\0');
+        for (sptr_t k = 0; k < len; ++k) {
+            buf[static_cast<size_t>(k)] = static_cast<char>([_sciView message:SCI_GETCHARAT
+                                                                       wParam:static_cast<uptr_t>(lineIndent + k)
+                                                                       lParam:0]);
+        }
+        if (buf.rfind(comment, 0) == 0) {
+            const sptr_t removeLen = (buf.rfind(longComment, 0) == 0)
+                ? static_cast<sptr_t>(longComment.size())
+                : static_cast<sptr_t>(comment.size());
+            [_sciView message:SCI_SETTARGETSTART wParam:static_cast<uptr_t>(lineIndent) lParam:0];
+            [_sciView message:SCI_SETTARGETEND wParam:static_cast<uptr_t>(lineIndent + removeLen) lParam:0];
+            [_sciView message:SCI_REPLACETARGET wParam:0 lParam:reinterpret_cast<sptr_t>("")];
+            if (line == startLine) selStart -= removeLen;
+            selEnd -= removeLen;
+        } else {
+            const sptr_t addLen = static_cast<sptr_t>(longComment.size());
+            [_sciView message:SCI_INSERTTEXT
+                       wParam:static_cast<uptr_t>(lineIndent)
+                       lParam:reinterpret_cast<sptr_t>(longComment.c_str())];
+            if (line == startLine) selStart += addLen;
+            selEnd += addLen;
+        }
+    }
+    [_sciView message:SCI_ENDUNDOACTION wParam:0 lParam:0];
+
+    if (selStart < firstLineStart) {
+        if (selStart >= selEnd - static_cast<sptr_t>(longComment.size() - 1)) {
+            selEnd = firstLineStart;
+        }
+        selStart = firstLineStart;
+    }
+    if (moveCaret) {
+        [_sciView message:SCI_GOTOPOS wParam:static_cast<uptr_t>(selEnd) lParam:0];
+        [_sciView message:SCI_SETCURRENTPOS wParam:static_cast<uptr_t>(selStart) lParam:0];
+    } else {
+        [_sciView message:SCI_SETSEL wParam:static_cast<uptr_t>(selStart) lParam:selEnd];
+    }
+}
+
+- (void)toggleStreamCommentWithStart:(NSString *)startToken end:(NSString *)endToken {
+    if (startToken.length == 0 || endToken.length == 0 || self.readOnly) {
+        return;
+    }
+    const std::string rawStart(startToken.UTF8String);
+    const std::string rawEnd(endToken.UTF8String);
+    const std::string openTok = rawStart + " ";
+    const std::string closeTok = " " + rawEnd;
+
+    sptr_t selStart = [_sciView message:SCI_GETSELECTIONSTART wParam:0 lParam:0];
+    sptr_t selEnd = [_sciView message:SCI_GETSELECTIONEND wParam:0 lParam:0];
+    if (selStart == selEnd) {
+        selStart = [_sciView message:SCI_WORDSTARTPOSITION wParam:static_cast<uptr_t>(selStart) lParam:1];
+        selEnd = [_sciView message:SCI_WORDENDPOSITION wParam:static_cast<uptr_t>(selEnd) lParam:1];
+        if (selStart == selEnd) {
+            return;
+        }
+    }
+
+    const sptr_t len = selEnd - selStart;
+    std::string selected(static_cast<size_t>(len), '\0');
+    for (sptr_t k = 0; k < len; ++k) {
+        selected[static_cast<size_t>(k)] = static_cast<char>([_sciView message:SCI_GETCHARAT
+                                                                        wParam:static_cast<uptr_t>(selStart + k)
+                                                                        lParam:0]);
+    }
+
+    [_sciView message:SCI_BEGINUNDOACTION wParam:0 lParam:0];
+    if (selected.size() >= rawStart.size() + rawEnd.size() &&
+        selected.rfind(rawStart, 0) == 0 &&
+        selected.compare(selected.size() - rawEnd.size(), rawEnd.size(), rawEnd) == 0) {
+        size_t trimStart = (selected.rfind(openTok, 0) == 0) ? openTok.size() : rawStart.size();
+        size_t trimEnd = (selected.size() >= trimStart + closeTok.size() &&
+                          selected.compare(selected.size() - closeTok.size(), closeTok.size(), closeTok) == 0)
+            ? closeTok.size()
+            : rawEnd.size();
+        const std::string unwrapped = selected.substr(trimStart, selected.size() - trimStart - trimEnd);
+        [_sciView message:SCI_SETTARGETSTART wParam:static_cast<uptr_t>(selStart) lParam:0];
+        [_sciView message:SCI_SETTARGETEND wParam:static_cast<uptr_t>(selEnd) lParam:0];
+        [_sciView message:SCI_REPLACETARGET
+                   wParam:static_cast<uptr_t>(unwrapped.size())
+                   lParam:reinterpret_cast<sptr_t>(unwrapped.c_str())];
+        [_sciView message:SCI_SETSEL wParam:static_cast<uptr_t>(selStart) lParam:(selStart + static_cast<sptr_t>(unwrapped.size()))];
+    } else {
+        [_sciView message:SCI_INSERTTEXT wParam:static_cast<uptr_t>(selStart) lParam:reinterpret_cast<sptr_t>(openTok.c_str())];
+        selEnd += static_cast<sptr_t>(openTok.size());
+        [_sciView message:SCI_INSERTTEXT wParam:static_cast<uptr_t>(selEnd) lParam:reinterpret_cast<sptr_t>(closeTok.c_str())];
+        selEnd += static_cast<sptr_t>(closeTok.size());
+        [_sciView message:SCI_SETSEL wParam:static_cast<uptr_t>(selStart) lParam:selEnd];
+    }
+    [_sciView message:SCI_ENDUNDOACTION wParam:0 lParam:0];
+}
+
+- (void)duplicateSelectionOrLine {
+    [_sciView message:SCI_SELECTIONDUPLICATE wParam:0 lParam:0];
+}
+
+- (void)moveSelectedLinesUp {
+    [_sciView message:SCI_MOVESELECTEDLINESUP wParam:0 lParam:0];
+}
+
+- (void)moveSelectedLinesDown {
+    [_sciView message:SCI_MOVESELECTEDLINESDOWN wParam:0 lParam:0];
+}
+
+- (void)uppercaseSelection {
+    [_sciView message:SCI_UPPERCASE wParam:0 lParam:0];
+}
+
+- (void)lowercaseSelection {
+    [_sciView message:SCI_LOWERCASE wParam:0 lParam:0];
+}
+
+- (void)joinSelectedLines {
+    [_sciView message:SCI_TARGETFROMSELECTION wParam:0 lParam:0];
+    [_sciView message:SCI_LINESJOIN wParam:0 lParam:0];
+}
+
+- (void)splitSelectedLines {
+    [_sciView message:SCI_TARGETFROMSELECTION wParam:0 lParam:0];
+    [_sciView message:SCI_LINESSPLIT wParam:0 lParam:0];
+}
+
+- (void)reverseSelectedLines {
+    [_sciView message:SCI_LINEREVERSE wParam:0 lParam:0];
+}
+
+- (void)convertEOLsToMode:(NSInteger)eolMode {
+    [_sciView message:SCI_SETEOLMODE wParam:static_cast<uptr_t>(eolMode) lParam:0];
+    [_sciView message:SCI_CONVERTEOLS wParam:static_cast<uptr_t>(eolMode) lParam:0];
+}
+
+- (void)convertIndentationToUseTabs:(BOOL)useTabs {
+    if (self.readOnly) {
+        return;
+    }
+    self.useTabs = useTabs;
+    const NSInteger totalLines = self.lineCount;
+    const sptr_t tabW = MAX(1, self.tabWidth);
+
+    [_sciView message:SCI_BEGINUNDOACTION wParam:0 lParam:0];
+    for (sptr_t line = 0; line < totalLines; ++line) {
+        const sptr_t lineStart = [_sciView message:SCI_POSITIONFROMLINE wParam:static_cast<uptr_t>(line) lParam:0];
+        const sptr_t indentPos = [_sciView message:SCI_GETLINEINDENTPOSITION wParam:static_cast<uptr_t>(line) lParam:0];
+        if (indentPos <= lineStart) {
+            continue;
+        }
+        const sptr_t cols = [_sciView message:SCI_GETLINEINDENTATION wParam:static_cast<uptr_t>(line) lParam:0];
+        std::string replacement;
+        if (useTabs) {
+            replacement.append(static_cast<size_t>(cols / tabW), '\t');
+            replacement.append(static_cast<size_t>(cols % tabW), ' ');
+        } else {
+            replacement.append(static_cast<size_t>(cols), ' ');
+        }
+        [_sciView message:SCI_SETTARGETSTART wParam:static_cast<uptr_t>(lineStart) lParam:0];
+        [_sciView message:SCI_SETTARGETEND wParam:static_cast<uptr_t>(indentPos) lParam:0];
+        [_sciView message:SCI_REPLACETARGET
+                   wParam:static_cast<uptr_t>(replacement.size())
+                   lParam:reinterpret_cast<sptr_t>(replacement.c_str())];
+    }
+    [_sciView message:SCI_ENDUNDOACTION wParam:0 lParam:0];
+}
+
+- (void)toggleCurrentFold {
+    [_sciView message:SCI_COLOURISE wParam:0 lParam:-1];
+    const sptr_t pos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    sptr_t line = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(pos) lParam:0];
+    const sptr_t level = [_sciView message:SCI_GETFOLDLEVEL wParam:static_cast<uptr_t>(line) lParam:0];
+    if ((level & SC_FOLDLEVELHEADERFLAG) == 0) {
+        const sptr_t parent = [_sciView message:SCI_GETFOLDPARENT wParam:static_cast<uptr_t>(line) lParam:0];
+        if (parent >= 0) {
+            line = parent;
+        }
+    }
+    [_sciView message:SCI_TOGGLEFOLD wParam:static_cast<uptr_t>(line) lParam:0];
+}
+
+- (void)toggleAllFolds {
+    [_sciView message:SCI_COLOURISE wParam:0 lParam:-1];
+    const sptr_t maxLine = [_sciView message:SCI_GETLINECOUNT wParam:0 lParam:0];
+    BOOL expanding = YES;
+    for (sptr_t line = 0; line < maxLine; ++line) {
+        const sptr_t level = [_sciView message:SCI_GETFOLDLEVEL wParam:static_cast<uptr_t>(line) lParam:0];
+        if ((level & SC_FOLDLEVELHEADERFLAG) != 0) {
+            expanding = [_sciView message:SCI_GETFOLDEXPANDED wParam:static_cast<uptr_t>(line) lParam:0] == 0;
+            break;
+        }
+    }
+    const int action = expanding ? SC_FOLDACTION_EXPAND : SC_FOLDACTION_CONTRACT;
+    [_sciView message:SCI_FOLDALL wParam:static_cast<uptr_t>(action) lParam:0];
+}
+
+- (BOOL)isLineVisible:(NSInteger)oneBasedLine {
+    if (oneBasedLine < 1) return NO;
+    return [_sciView message:SCI_GETLINEVISIBLE wParam:static_cast<uptr_t>(oneBasedLine - 1) lParam:0] != 0;
+}
+
+- (NSArray<NSString *> *)wordCompletionsAtCaret {
+    const sptr_t docLen = [_sciView message:SCI_GETLENGTH wParam:0 lParam:0];
+    const char *rawPtr = reinterpret_cast<const char *>([_sciView message:SCI_GETCHARACTERPOINTER wParam:0 lParam:0]);
+    if (!rawPtr || docLen <= 0) {
+        return @[];
+    }
+    auto isWordChar = [](unsigned char c) -> bool {
+        return std::isalnum(c) != 0 || c == '_';
+    };
+    const sptr_t caret = MIN(docLen, [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0]);
+    sptr_t wordStart = caret;
+    bool allDigits = true;
+    while (wordStart > 0 && isWordChar(static_cast<unsigned char>(rawPtr[wordStart - 1]))) {
+        wordStart -= 1;
+        if (!std::isdigit(static_cast<unsigned char>(rawPtr[wordStart]))) {
+            allDigits = false;
+        }
+    }
+    const sptr_t rootLen = caret - wordStart;
+    if (rootLen <= 0 || allDigits) {
+        return @[];
+    }
+    std::string root(rawPtr + wordStart, static_cast<size_t>(rootLen));
+    std::string lowerRoot = root;
+    std::transform(lowerRoot.begin(), lowerRoot.end(), lowerRoot.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    struct CaseInsensitiveLess {
+        bool operator()(const std::string &a, const std::string &b) const {
+            const size_t n = std::min(a.size(), b.size());
+            for (size_t i = 0; i < n; ++i) {
+                const int ca = std::tolower(static_cast<unsigned char>(a[i]));
+                const int cb = std::tolower(static_cast<unsigned char>(b[i]));
+                if (ca != cb) return ca < cb;
+            }
+            if (a.size() != b.size()) return a.size() < b.size();
+            return a < b;
+        }
+    };
+    std::set<std::string, CaseInsensitiveLess> matches;
+
+    sptr_t pos = 0;
+    while (pos < docLen) {
+        while (pos < docLen && !isWordChar(static_cast<unsigned char>(rawPtr[pos]))) {
+            pos += 1;
+        }
+        const sptr_t start = pos;
+        while (pos < docLen && isWordChar(static_cast<unsigned char>(rawPtr[pos]))) {
+            pos += 1;
+        }
+        const sptr_t len = pos - start;
+        if (start != wordStart && len > rootLen) {
+            bool prefixMatch = true;
+            for (sptr_t k = 0; k < rootLen; ++k) {
+                if (std::tolower(static_cast<unsigned char>(rawPtr[start + k])) !=
+                    static_cast<unsigned char>(lowerRoot[static_cast<size_t>(k)])) {
+                    prefixMatch = false;
+                    break;
+                }
+            }
+            if (prefixMatch) {
+                matches.emplace(rawPtr + start, static_cast<size_t>(len));
+            }
+        }
+    }
+
+    NSMutableArray<NSString *> *result = [NSMutableArray arrayWithCapacity:matches.size()];
+    for (const std::string &w : matches) {
+        NSString *ns = [[NSString alloc] initWithBytes:w.data() length:w.size() encoding:NSUTF8StringEncoding];
+        if (ns) {
+            [result addObject:ns];
+        }
+    }
+    return result;
+}
+
+- (BOOL)showWordAutoCompletion {
+    NSArray<NSString *> *words = [self wordCompletionsAtCaret];
+    if (words.count == 0) {
+        [_sciView message:SCI_AUTOCCANCEL wParam:0 lParam:0];
+        return NO;
+    }
+    const sptr_t caret = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    const sptr_t start = [_sciView message:SCI_WORDSTARTPOSITION wParam:static_cast<uptr_t>(caret) lParam:1];
+    const sptr_t rootLen = MAX(0, caret - start);
+    NSString *joined = [words componentsJoinedByString:@"\n"];
+    [_sciView message:SCI_AUTOCSETIGNORECASE wParam:1 lParam:0];
+    [_sciView message:SCI_AUTOCSETSEPARATOR wParam:'\n' lParam:0];
+    [_sciView message:SCI_AUTOCSETMAXHEIGHT wParam:10 lParam:0];
+    [_sciView message:SCI_AUTOCSHOW wParam:static_cast<uptr_t>(rootLen) lParam:reinterpret_cast<sptr_t>(joined.UTF8String)];
+    return YES;
 }
 
 #pragma mark - Filter Lines (SCI_HIDELINES / SCI_SHOWLINES)

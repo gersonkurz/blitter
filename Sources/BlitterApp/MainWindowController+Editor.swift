@@ -67,6 +67,16 @@ extension MainWindowController {
         return panel
     }
 
+    private func indentationPanel() -> EditorIndentationPanelController {
+        if let existing = editorIndentationPanel {
+            return existing
+        }
+        let panel = EditorIndentationPanelController()
+        panel.targetProvider = { [weak self] in self?.targetEditorController() }
+        editorIndentationPanel = panel
+        return panel
+    }
+
     func windowDidBecomeKey(_: Notification) {
         for sideController in sideControllers {
             sideController.editorController.checkExternalChanges()
@@ -89,6 +99,7 @@ extension MainWindowController {
         editorReplacePanel?.close()
         editorFilterPanel?.close()
         editorGoToLinePanel?.close()
+        editorIndentationPanel?.close()
     }
 
     /// Whether either side's integrated editor has unsaved changes (#133).
@@ -183,6 +194,10 @@ extension MainWindowController {
 
     func showEditorGoToLine() {
         goToLinePanel().show()
+    }
+
+    func showEditorIndentationSettings() {
+        indentationPanel().show()
     }
 
     func showEditorIncrementalSearch() {
@@ -310,14 +325,24 @@ extension MainWindowController {
             _ = editorFindNext(reverse: true)
             return true
         }
-        // F2 / Shift+F2 act as Bookmark Next/Previous only when the active side is in Editor mode.
+        // F2 / Shift+F2 act as Bookmark Next/Previous and Option+Up/Down move lines in Editor mode.
         if workspace.paneMode(of: workspace.activeSide) == .editor {
+            let upKey = AppDelegate.keyEquivalent(Shortcut(.upArrow))
+            let downKey = AppDelegate.keyEquivalent(Shortcut(.downArrow))
             if flags.isEmpty, chars == f2Key {
                 editor.nextBookmark()
                 return true
             }
             if flags == .shift, chars == f2Key {
                 editor.previousBookmark()
+                return true
+            }
+            if flags == .option, chars == upKey {
+                editor.moveSelectedLinesUp()
+                return true
+            }
+            if flags == .option, chars == downKey {
+                editor.moveSelectedLinesDown()
                 return true
             }
         }

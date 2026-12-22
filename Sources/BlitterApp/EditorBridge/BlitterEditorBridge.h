@@ -70,6 +70,10 @@ typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
 @property (nonatomic, readonly) NSString *wordAtCaret;
 @property (nonatomic, readonly) NSString *tokenAtCaret;
 @property (nonatomic, assign) NSInteger eolMode;         // 0 = CRLF, 1 = CR, 2 = LF
+@property (nonatomic, assign) NSInteger tabWidth;
+@property (nonatomic, assign) NSInteger indentWidth;
+@property (nonatomic, assign) BOOL useTabs;
+@property (nonatomic, assign) BOOL autoIndent;
 @property (nonatomic, assign) BOOL readOnly;
 @property (nonatomic, assign) BOOL wordWrap;
 @property (nonatomic, assign) BOOL showWhitespace;
@@ -146,6 +150,25 @@ typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
 - (void)selectionAddNext;
 - (void)selectionAddEach;
 - (void)dropAdditionalSelections;
+
+/// SciTE Milestone 3 editing, comments, indentation, EOL, folding & word completion (#153).
+- (void)toggleBlockCommentWithPrefix:(NSString *)prefix;
+- (void)toggleStreamCommentWithStart:(NSString *)startToken end:(NSString *)endToken;
+- (void)duplicateSelectionOrLine;
+- (void)moveSelectedLinesUp;
+- (void)moveSelectedLinesDown;
+- (void)uppercaseSelection;
+- (void)lowercaseSelection;
+- (void)joinSelectedLines;
+- (void)splitSelectedLines;
+- (void)reverseSelectedLines;
+- (void)convertEOLsToMode:(NSInteger)eolMode;
+- (void)convertIndentationToUseTabs:(BOOL)useTabs;
+- (void)toggleCurrentFold;
+- (void)toggleAllFolds;
+- (BOOL)isLineVisible:(NSInteger)oneBasedLine;
+- (NSArray<NSString *> *)wordCompletionsAtCaret;
+- (BOOL)showWordAutoCompletion;
 
 /// In-place Filter Lines (keeps line 0 visible, hides non-matching lines via SCI_HIDELINES).
 - (BlitterEditorFilterResult *)filterLinesMatching:(NSString *)pattern

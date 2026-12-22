@@ -76,6 +76,11 @@ and Edit menus' action shortcuts can be changed in Settings… → Tools & Menus
 | ⌃F2 / ⌥F2 / ⌥⇧F2 | Toggle / Next / Previous Bookmark (`F2` / `⇧F2` in Editor mode) |
 | ⌃] / ⇧⌃] | Match Brace / Select to Brace |
 | ⌘D / ⇧⌘D | Selection Add Next / Selection Add Each (multi-caret) |
+| ⌘/ / ⌥⌘/ | Block Comment / Stream Comment |
+| ⌃Space | Complete Word from current document |
+| ⌃⌘D / ⌥↑ / ⌥↓ | Duplicate line or selection / Move line up or down |
+| ⌃⌘U / ⌃⇧⌘U | Make selection uppercase / lowercase |
+| ⌥⌘[ / ⌥⌘] | Toggle current code fold / Toggle all folds |
 | ⇧⌘L | Editor Filter Lines |
 | ⌥Z | toggle editor Word Wrap |
 | ⇧⌘O | toggle Output / Find in Files pane |
