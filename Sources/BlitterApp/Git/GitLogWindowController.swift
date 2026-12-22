@@ -111,6 +111,7 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         changesTable.target = self
         changesTable.doubleAction = #selector(compareClicked(_:))
         changesTable.onReturn = { [weak self] in self?.compareSelected() }
+        commitsTable.allowsMultipleSelection = true
         commitsTable.target = self
         commitsTable.doubleAction = #selector(compareCommitClicked(_:))
         commitsTable.onReturn = { [weak self] in self?.log.perform(.compareCommit) }
@@ -119,7 +120,7 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         compareCommitButton.toolTip = "Show the commit's changed files, before and after, in the diff tool"
         cherryPickButton.target = self
         cherryPickButton.action = #selector(cherryPickSelected(_:))
-        cherryPickButton.toolTip = "Apply the selected commit onto the current branch"
+        cherryPickButton.toolTip = "Apply the selected commit(s) onto the current branch"
     }
 
     /// The selected commit's message (#89): read-only, selectable, in the fixed-width font commit
@@ -204,14 +205,21 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
             renderedMessage = message
             messageView.string = message
         }
-        if log.shown != renderedCommits {
+        let commitsChanged = log.shown != renderedCommits
+        if commitsChanged {
             renderedCommits = log.shown
             commitsTable.reloadData()
         }
         let row = log.selected.flatMap { selected in renderedCommits.firstIndex { $0.hash == selected.hash } }
-        if commitsTable.selectedRowIndexes != (row.map { IndexSet(integer: $0) } ?? IndexSet()) {
-            commitsTable.selectRowIndexes(row.map { IndexSet(integer: $0) } ?? IndexSet(), byExtendingSelection: false)
+        let selectedRows = commitsTable.selectedRowIndexes
+        let keepMultiSelection = !commitsChanged && selectedRows.count > 1 && row.map(selectedRows.contains) == true
+        if !keepMultiSelection {
+            let expected = row.map { IndexSet(integer: $0) } ?? IndexSet()
+            if selectedRows != expected {
+                commitsTable.selectRowIndexes(expected, byExtendingSelection: false)
+            }
         }
+        cherryPickButton.isEnabled = !selectedCommitHashes().isEmpty && !log.isBusy
         if log.changes != renderedChanges {
             renderedChanges = log.changes
             changesTable.reloadData()
@@ -244,8 +252,9 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
     }
 
     @objc private func cherryPickSelected(_: Any?) {
-        guard let selected = log.selected else { return }
-        log.perform(.cherryPick([selected.hash]))
+        let hashes = selectedCommitHashes()
+        guard !hashes.isEmpty else { return }
+        log.perform(.cherryPick(hashes))
     }
 
     func tableView(_ tableView: NSTableView, sortDescriptorsDidChange _: [NSSortDescriptor]) {
@@ -357,5 +366,23 @@ extension GitLogWindowController {
 
     func tableView(_ table: NSTableView, rowViewForRow _: Int) -> NSTableRowView? {
         ListRowView.make(in: table, palette: rows, lines: true)
+    }
+
+    /// Selected commit hashes ordered oldest-first according to git log history so multi-commit
+    /// cherry-picks apply parent commits before their descendants.
+    func selectedCommitHashes() -> [String] {
+        let rows = commitsTable.selectedRowIndexes.filter { $0 >= 0 && $0 < renderedCommits.count }
+        let selectedHashes: [String] = if !rows.isEmpty {
+            rows.map { renderedCommits[$0].hash }
+        } else if let selected = log.selected {
+            [selected.hash]
+        } else {
+            []
+        }
+        guard selectedHashes.count > 1 else {
+            return selectedHashes
+        }
+        let order = Dictionary(uniqueKeysWithValues: log.commits.enumerated().map { ($1.hash, $0) })
+        return selectedHashes.sorted { (order[$0] ?? -1) > (order[$1] ?? -1) }
     }
 }

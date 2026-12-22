@@ -25,6 +25,7 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
     let rebaseRow = NSStackView()
     private let dateFormatter: DateFormatter
     private var renderedBranches: [String] = []
+    private var renderedCurrentBranch: String?
     private var renderedOutgoing: [GitCommit] = []
 
     init(workspace: Workspace, path: String, access: GitSyncAccess = .real) {
@@ -51,6 +52,8 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Layout
 
     private func makeContent() -> NSView {
+        branchPopup.target = self
+        branchPopup.action = #selector(branchSelectionChanged(_:))
         switchBranchButton.target = self
         switchBranchButton.action = #selector(switchBranchClicked(_:))
         let branchRow = NSStackView(views: [branchLabel, branchPopup, switchBranchButton])
@@ -171,14 +174,24 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
         let hasBranches = !branches.isEmpty
         branchPopup.isHidden = !hasBranches
         switchBranchButton.isHidden = !hasBranches
-        if branches != renderedBranches {
+        let branchesChanged = branches != renderedBranches
+        let currentChanged = current != renderedCurrentBranch
+        if branchesChanged {
             renderedBranches = branches
             branchPopup.removeAllItems()
             branchPopup.addItems(withTitles: branches)
+        }
+        if branchesChanged || currentChanged {
+            renderedCurrentBranch = current
             if let current, branches.contains(current) {
                 branchPopup.selectItem(withTitle: current)
             }
         }
+        updateBranchSwitchControls(current: current)
+    }
+
+    private func updateBranchSwitchControls(current: String?) {
+        let hasBranches = !sync.localBranches.isEmpty
         let canSwitch = !sync.isBusy && !sync.isRebasing && hasBranches
         branchPopup.isEnabled = canSwitch
         switchBranchButton.isEnabled = canSwitch && branchPopup.titleOfSelectedItem != current
@@ -233,6 +246,10 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         sync.perform(.run(operation))
+    }
+
+    @objc private func branchSelectionChanged(_: Any?) {
+        updateBranchSwitchControls(current: sync.status?.branch)
     }
 
     @objc private func switchBranchClicked(_: Any?) {

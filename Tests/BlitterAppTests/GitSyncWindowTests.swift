@@ -136,6 +136,58 @@ final class GitSyncWindowTests {
         }
         #expect(!window.statusLabel.stringValue.hasPrefix("A rebase"))
     }
+
+    /// #132: picking another branch enables Switch, and branch changes update the popup even when
+    /// the local branch list itself did not change.
+    @Test func branchPopupEnablesSwitchAndTracksBranchChanges() async throws {
+        let current = Box("main")
+        let workspace = Workspace(initialLocation: "/fake", home: "/home", lister: { _ in [] },
+                                  directoryCheck: { _ in false }, volumes: { [] }, watcher: FakeWatcher.factory)
+        workspace.gitRepositories[folder] = KnownRepository(GitRepoStatus(), checked: Date())
+        let access = GitSyncAccess(
+            status: { _, _ in
+                var status = GitRepoStatus()
+                status.branch = current.value
+                return status
+            },
+            lastFetch: { _, _ in nil },
+            branches: { _, _ in ["main", "feature"] },
+            git: "/usr/bin/true"
+        )
+        let window = GitSyncWindowController(workspace: workspace, path: folder, access: access)
+        defer { window.close() }
+        try await waitUntil { window.branchLabel.stringValue == "main" && window.branchPopup.numberOfItems == 2 }
+        #expect(window.branchPopup.titleOfSelectedItem == "main")
+        #expect(!window.switchBranchButton.isEnabled)
+
+        window.branchPopup.selectItem(withTitle: "feature")
+        if let action = window.branchPopup.action {
+            NSApp.sendAction(action, to: window.branchPopup.target, from: window.branchPopup)
+        }
+        #expect(window.switchBranchButton.isEnabled)
+
+        // Branch changes externally while the branch list stays identical.
+        current.value = "feature"
+        window.sync.perform(.refresh)
+        try await waitUntil { window.branchLabel.stringValue == "feature" }
+        #expect(window.branchPopup.titleOfSelectedItem == "feature")
+        #expect(!window.switchBranchButton.isEnabled)
+    }
+}
+
+/// Thread-safe mutable box for pretend git closures.
+private final class Box<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: T
+
+    init(_ value: T) {
+        stored = value
+    }
+
+    var value: T {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
 }
 
 /// On or off, shared with the pretend git's closures while the test changes it.

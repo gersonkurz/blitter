@@ -185,6 +185,34 @@ final class GitLogWindowTests {
         #expect(closedController == nil)
         #expect(closedLog == nil)
     }
+
+    /// #132: multi-select in Git Log stays intact across renders and cherry-picks oldest-first.
+    @Test func multiSelectCherryPickPassesAllSelectedCommitsOldestFirst() async throws {
+        let picked = LaunchRecorder()
+        let multiAccess = GitHistoryAccess(
+            log: access.log,
+            changes: access.changes,
+            contents: access.contents,
+            message: access.message,
+            cherryPick: { _, hashes in
+                picked.append(hashes)
+                return (true, "")
+            }
+        )
+        let controller = GitLogWindowController(workspace: workspace, path: "/repo", access: multiAccess)
+        controller.showWindow(nil)
+        defer { controller.close() }
+        try await waitUntil { controller.commitsTable.numberOfRows == 2 }
+        #expect(controller.commitsTable.allowsMultipleSelection)
+
+        controller.commitsTable.selectRowIndexes(IndexSet([0, 1]), byExtendingSelection: false)
+        try await waitUntil { controller.cherryPickButton.isEnabled }
+        #expect(controller.commitsTable.selectedRowIndexes == IndexSet([0, 1]))
+
+        controller.cherryPickButton.performClick(nil)
+        try await waitUntil { !picked.calls.isEmpty }
+        #expect(picked.calls.first == ["aaaa", "bbbbbbbbbbbb"])
+    }
 }
 
 /// Collects launched command lines from any thread.
