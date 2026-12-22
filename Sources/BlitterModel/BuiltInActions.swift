@@ -132,6 +132,11 @@ extension ActionRegistry {
         { workspace, side in
             .present(DialogRequest(kind: DialogRequest.gitCommit, path: workspace.workingCopyTarget(on: side)))
         },
+        Action("git-stash", "Git Stash…", scope: .workingCopy, effect: .view,
+               symbol: "tray.and.arrow.down")
+        { workspace, side in
+            .present(DialogRequest(kind: DialogRequest.gitStash, path: workspace.workingCopyTarget(on: side)))
+        },
         // #72: the selected folder, or the side's folder, joins the tree's Favorites.
         Action("add-to-favorites", "Add to Favorites", scope: .oneFolder, worksInFind: false,
                effect: .notAutomated, symbol: "star")

@@ -97,6 +97,7 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | `git-sync` | Git Sync (`git-sync`) & Branch/Merge Manager | `cross-platform` | Branch & remote-tracking switcher, Create/Rename/Delete/Merge branch, remote URL, upstream, ahead/behind, Outgoing & Incoming commits, Fetch, Pull (rebase), Pull (merge), Fetch & Rebase, Push (never `--force`), Abort Rebase & Abort Merge. | ✓ | ✓ |
 | `git-clone` | Git Clone (`git-clone`) | `cross-platform` | Clones repository URL/path as a background job, auto-derives folder name. | ✓ | ✓ |
 | `git-clean` | Git Clean (`git-clean`) | `cross-platform` | Previews `git clean -n` (`-d`, `-x` toggles), moves exact previewed list to Trash/Recycle Bin or permanent delete. | ✓ | ✓ |
+| `git-stash` | Git Stash (`git-stash`) | `cross-platform` | Stash Save (optional message + `--include-untracked`), stash stack browser with inline unified diff preview, Apply, Pop, and Drop (with confirmation). | ✓ | Planned |
 
 ## 7. Settings, Tools, Menus & Themes
 

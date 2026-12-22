@@ -22,7 +22,7 @@ public struct ContextMenus: Equatable, Sendable {
             .action("rename"), .action("batch-rename"), .action("move-to-trash"), .action("delete-immediately"),
             .separator,
             .action("compare-files"), .action("git-log"), .action("git-diff"), .action("git-commit"),
-            .action("git-sync"), .action("git-clean"),
+            .action("git-sync"), .action("git-stash"), .action("git-clean"),
             .separator,
             .action("reveal-in-finder"), .action("add-to-favorites"), .action("open-in-terminal"),
             .action("open-in-code"),
@@ -32,8 +32,8 @@ public struct ContextMenus: Equatable, Sendable {
             .action("new-folder"), .action("folder-sizes"), .separator, .action("copy-folder-path"),
             .action("add-to-favorites"),
             .action("compare-folders"), .action("git-clone"),
-            .action("git-log"), .action("git-diff"), .action("git-commit"), .action("git-sync"), .action("git-clean"),
-            .separator,
+            .action("git-log"), .action("git-diff"), .action("git-commit"), .action("git-sync"),
+            .action("git-stash"), .action("git-clean"), .separator,
             .action("open-in-terminal"), .action("open-in-code"), .separator, .action("eject"),
         ]
     )

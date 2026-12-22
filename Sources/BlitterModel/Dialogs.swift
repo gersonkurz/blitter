@@ -22,6 +22,8 @@ public struct DialogRequest: Equatable, Sendable {
     public static let gitClone = "git-clone"
     /// Remove the untracked files of a working copy's folder (#71).
     public static let gitClean = "git-clean"
+    /// Manage stashes of a working copy (#157).
+    public static let gitStash = "git-stash"
 }
 
 extension Workspace {

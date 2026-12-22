@@ -28,5 +28,8 @@ extension AppDelegate {
         DialogHost.register(DialogRequest.gitClean) { request, workspace in
             GitCleanWindowController(workspace: workspace, path: request.path)
         }
+        DialogHost.register(DialogRequest.gitStash) { request, workspace in
+            GitStashWindowController(workspace: workspace, path: request.path)
+        }
     }
 }

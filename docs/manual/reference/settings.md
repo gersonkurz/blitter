@@ -82,7 +82,7 @@ on = "files"
 # reveal-in-finder, move-to-trash, delete-immediately,
 # delete-immediately-without-asking, new-folder, folder-sizes, copy-folder-path, add-to-favorites,
 # compare-files, compare-folders, undo, eject, toggle-hidden-files, toggle-drag-copies, refresh,
-# git-clone, git-log, git-diff, git-commit, git-sync and git-clean (only inside a git working copy), and the
+# git-clone, git-log, git-diff, git-commit, git-sync, git-stash and git-clean (inside a working copy), and the
 # tools above.
 [context_menu]
 # For the clicked or selected items.
@@ -90,13 +90,13 @@ items = [
     "open", "edit-in-other-pane", "edit-in-this-pane", "open-with", "always-open-with", "quick-look", "folder-sizes", "-",
     "copy-path", "copy-name", "-",
     "rename", "batch-rename", "move-to-trash", "delete-immediately", "-",
-    "compare-files", "git-log", "git-diff", "git-commit", "git-sync", "git-clean", "-",
+    "compare-files", "git-log", "git-diff", "git-commit", "git-sync", "git-stash", "git-clean", "-",
     "reveal-in-finder", "add-to-favorites", "open-in-terminal", "open-in-code", "open-in-text-editor",
 ]
 # For the folder itself (a click on empty space).
 folder = [
     "new-folder", "folder-sizes", "-",
-    "copy-folder-path", "add-to-favorites", "compare-folders", "git-clone", "git-log", "git-diff", "git-commit", "git-sync", "git-clean", "-",
+    "copy-folder-path", "add-to-favorites", "compare-folders", "git-clone", "git-log", "git-diff", "git-commit", "git-sync", "git-stash", "git-clean", "-",
     "open-in-terminal", "open-in-code", "-",
     "eject",
 ]

@@ -94,4 +94,8 @@ offered: select one, or clear the selection for the folder.
   rebase or merge stops on a conflict, **Abort Rebase** or **Abort Merge** undoes it, or **Open in
   Terminal** lets you finish it there.
 
+- **Git Stash…**: save working-tree changes onto the stash stack (with an optional message and
+  **Include untracked (-u)**), browse stashes with an inline syntax-colored diff preview, and
+  **Apply**, **Pop**, or **Drop…** stashes.
+
 [Back to the contents](index.md)
