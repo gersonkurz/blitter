@@ -19,6 +19,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     var editorFilterPanel: EditorFilterLinesPanelController?
     var editorGoToLinePanel: EditorGoToLinePanelController?
     var editorIndentationPanel: EditorIndentationPanelController?
+    var editorRunCommandPanel: EditorRunCommandPanelController?
     private var lastAppliedLayout: SplitLayoutMode = .dual
     private var lastAppliedModePair: (PaneMode, PaneMode) = (.files, .files)
     private var lastAppliedRatio = -1.0

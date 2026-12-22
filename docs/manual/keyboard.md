@@ -84,6 +84,9 @@ and Edit menus' action shortcuts can be changed in Settings… → Tools & Menus
 | ⇧⌘L | Editor Filter Lines |
 | ⌥Z | toggle editor Word Wrap |
 | ⇧⌘O | toggle Output / Find in Files pane |
+| ⌃⌘R | run command in Output pane |
+| ⌃F4 / ⌃⇧F4 | next / previous message in Output pane |
+| ⌃F6 | switch focus between editor and Output pane |
 
 ## View and settings
 

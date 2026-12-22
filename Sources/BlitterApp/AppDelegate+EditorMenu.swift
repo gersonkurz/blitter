@@ -15,6 +15,10 @@ extension AppDelegate {
         menu.addItem(.separator())
         addEditingAndFoldingItems(to: menu)
         menu.addItem(.separator())
+        menu.addItem(withTitle: "View", action: nil, keyEquivalent: "").submenu = makeEditorViewMenu()
+        menu.addItem(withTitle: "Language", action: nil, keyEquivalent: "").submenu = makeLanguageMenu()
+        menu.addItem(withTitle: "Output", action: nil, keyEquivalent: "").submenu = makeOutputMenu()
+        menu.addItem(.separator())
         addItem(to: menu, title: "Read-Only", action: #selector(toggleEditorReadOnly(_:)), key: "", modifiers: [])
         menu.addItem(withTitle: "Encoding", action: nil, keyEquivalent: "").submenu = makeEncodingMenu()
         menu.addItem(withTitle: "Line Endings", action: nil, keyEquivalent: "").submenu = makeLineEndingsMenu()
@@ -108,6 +112,51 @@ extension AppDelegate {
         return menu
     }
 
+    private func makeEditorViewMenu() -> NSMenu {
+        let menu = NSMenu(title: "View")
+        addItem(to: menu, title: "Word Wrap", action: #selector(editorToggleWordWrap(_:)),
+                key: "z", modifiers: [.option])
+        addItem(to: menu, title: "Whitespace", action: #selector(editorToggleWhitespace(_:)), key: "", modifiers: [])
+        addItem(to: menu, title: "End of Line", action: #selector(editorToggleEOL(_:)), key: "", modifiers: [])
+        addItem(to: menu, title: "Line Numbers", action: #selector(editorToggleLineNumbers(_:)),
+                key: "", modifiers: [])
+        addItem(to: menu, title: "Indentation Guides", action: #selector(editorToggleIndentGuides(_:)),
+                key: "", modifiers: [])
+        addItem(to: menu, title: "Fold Margin", action: #selector(editorToggleFoldMargin(_:)), key: "", modifiers: [])
+        addItem(to: menu, title: "Long Line Guide (120)", action: #selector(editorToggleLongLineGuide(_:)),
+                key: "", modifiers: [])
+        return menu
+    }
+
+    private func makeLanguageMenu() -> NSMenu {
+        let menu = NSMenu(title: "Language")
+        for lexer in BlitterScintillaHost.supportedLexers() {
+            let title = BlitterScintillaHost.displayName(forLexer: lexer)
+            let item = menu.addItem(withTitle: title, action: #selector(selectEditorLanguage(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = lexer
+        }
+        return menu
+    }
+
+    private func makeOutputMenu() -> NSMenu {
+        let menu = NSMenu(title: "Output")
+        let f4Key = Self.keyEquivalent(Shortcut(.function(4)))
+        let f6Key = Self.keyEquivalent(Shortcut(.function(6)))
+        addItem(to: menu, title: "Run Command…", action: #selector(editorRunCommand(_:)),
+                key: "r", modifiers: [.command, .control])
+        addItem(to: menu, title: "Stop Command", action: #selector(editorStopCommand(_:)), key: "", modifiers: [])
+        addItem(to: menu, title: "Clear Output", action: #selector(editorClearOutput(_:)), key: "", modifiers: [])
+        menu.addItem(.separator())
+        addItem(to: menu, title: "Next Message", action: #selector(editorNextMessage(_:)),
+                key: f4Key, modifiers: [.control])
+        addItem(to: menu, title: "Previous Message", action: #selector(editorPreviousMessage(_:)),
+                key: f4Key, modifiers: [.control, .shift])
+        addItem(to: menu, title: "Switch Editor / Output Focus", action: #selector(editorSwitchOutputFocus(_:)),
+                key: f6Key, modifiers: [.control])
+        return menu
+    }
+
     private func makeEncodingMenu() -> NSMenu {
         let menu = NSMenu(title: "Encoding")
         for entry in EditorDocumentTab.allEncodings {
@@ -134,18 +183,18 @@ extension AppDelegate {
 
     func validateEditorMenuItem(_ menuItem: NSMenuItem) -> Bool? {
         let editor = windowController?.targetEditorController()
+        if let toggleResult = validateEditorToggleItem(menuItem, editor: editor) {
+            return toggleResult
+        }
         switch menuItem.action {
         case #selector(revertDocument(_:)), #selector(copyDocumentPath(_:)):
             return editor?.activeTab?.path != nil
-        case #selector(toggleEditorReadOnly(_:)):
-            menuItem.state = editor?.activeTab?.isReadOnly == true ? .on : .off
-            return editor != nil
-        case #selector(selectEditorEncoding(_:)):
-            menuItem.state = editor?.activeTab?.encoding.rawValue == menuItem.tag ? .on : .off
-            return editor != nil
-        case #selector(selectEditorEOL(_:)):
-            menuItem.state = editor?.activeTab?.eolMode == menuItem.tag ? .on : .off
-            return editor != nil
+        case #selector(editorRunCommand(_:)), #selector(editorClearOutput(_:)),
+             #selector(editorNextMessage(_:)), #selector(editorPreviousMessage(_:)),
+             #selector(editorSwitchOutputFocus(_:)):
+            return windowController != nil
+        case #selector(editorStopCommand(_:)):
+            return windowController?.outputController.isCommandRunning == true
         case #selector(openSelectedFilename(_:)), #selector(saveCopy(_:)), #selector(closeAllEditorTabs(_:)),
              #selector(editorFindNext(_:)), #selector(editorFindPrevious(_:)),
              #selector(editorUseSelectionForFind(_:)), #selector(editorFindNextSelection(_:)),
@@ -167,6 +216,36 @@ extension AppDelegate {
         default:
             return nil
         }
+    }
+
+    private func validateEditorToggleItem(_ item: NSMenuItem, editor: EditorPaneController?) -> Bool? {
+        switch item.action {
+        case #selector(toggleEditorReadOnly(_:)):
+            item.state = editor?.activeTab?.isReadOnly == true ? .on : .off
+        case #selector(selectEditorEncoding(_:)):
+            item.state = editor?.activeTab?.encoding.rawValue == item.tag ? .on : .off
+        case #selector(selectEditorEOL(_:)):
+            item.state = editor?.activeTab?.eolMode == item.tag ? .on : .off
+        case #selector(selectEditorLanguage(_:)):
+            item.state = (item.representedObject as? String) == editor?.activeTab?.lexerName ? .on : .off
+        case #selector(editorToggleWordWrap(_:)):
+            item.state = editor?.host.wordWrap == true ? .on : .off
+        case #selector(editorToggleWhitespace(_:)):
+            item.state = editor?.host.showWhitespace == true ? .on : .off
+        case #selector(editorToggleEOL(_:)):
+            item.state = editor?.host.showEOL == true ? .on : .off
+        case #selector(editorToggleLineNumbers(_:)):
+            item.state = editor?.host.showLineNumbers == true ? .on : .off
+        case #selector(editorToggleIndentGuides(_:)):
+            item.state = editor?.host.showIndentationGuides == true ? .on : .off
+        case #selector(editorToggleFoldMargin(_:)):
+            item.state = editor?.host.showFoldMargin == true ? .on : .off
+        case #selector(editorToggleLongLineGuide(_:)):
+            item.state = editor?.host.showLongLineGuide == true ? .on : .off
+        default:
+            return nil
+        }
+        return editor != nil
     }
 
     @objc func openSelectedFilename(_: Any?) { windowController?.targetEditorController()?.openSelectedFilename() }
@@ -210,6 +289,25 @@ extension AppDelegate {
     @objc func editorToggleAllFolds(_: Any?) { windowController?.targetEditorController()?.toggleAllFolds() }
     @objc func convertEditorEOLs(_: Any?) { windowController?.targetEditorController()?.convertEOLsToCurrentMode() }
     @objc func editorIndentationSettings(_: Any?) { windowController?.showEditorIndentationSettings() }
+    @objc func editorToggleWordWrap(_: Any?) { windowController?.targetEditorController()?.toggleWrapClicked(nil) }
+    @objc func editorToggleWhitespace(_: Any?) {
+        windowController?.targetEditorController()?.toggleWhitespaceClicked(nil)
+    }
+
+    @objc func editorToggleEOL(_: Any?) { windowController?.targetEditorController()?.toggleShowEOL() }
+    @objc func editorToggleLineNumbers(_: Any?) { windowController?.targetEditorController()?.toggleLineNumbers() }
+    @objc func editorToggleIndentGuides(_: Any?) {
+        windowController?.targetEditorController()?.toggleIndentationGuides()
+    }
+
+    @objc func editorToggleFoldMargin(_: Any?) { windowController?.targetEditorController()?.toggleFoldMargin() }
+    @objc func editorToggleLongLineGuide(_: Any?) { windowController?.targetEditorController()?.toggleLongLineGuide() }
+    @objc func editorRunCommand(_: Any?) { windowController?.showEditorRunCommand() }
+    @objc func editorStopCommand(_: Any?) { windowController?.outputController.stopCommand() }
+    @objc func editorClearOutput(_: Any?) { windowController?.outputController.clearOutput() }
+    @objc func editorNextMessage(_: Any?) { windowController?.stepOutputMessage(forward: true) }
+    @objc func editorPreviousMessage(_: Any?) { windowController?.stepOutputMessage(forward: false) }
+    @objc func editorSwitchOutputFocus(_: Any?) { windowController?.switchEditorOutputFocus() }
 
     @objc func selectEditorEncoding(_ sender: NSMenuItem) {
         if let encoding = BlitterEditorEncoding(rawValue: sender.tag) {
@@ -219,5 +317,11 @@ extension AppDelegate {
 
     @objc func selectEditorEOL(_ sender: NSMenuItem) {
         windowController?.targetEditorController()?.setEOLMode(sender.tag, convert: true)
+    }
+
+    @objc func selectEditorLanguage(_ sender: NSMenuItem) {
+        if let lexer = sender.representedObject as? String {
+            windowController?.targetEditorController()?.setLanguage(lexer)
+        }
     }
 }

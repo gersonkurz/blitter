@@ -60,9 +60,13 @@ maximize an editor pane to full width (`⌘\`).
 ## Syntax highlighting, themes and large files
 
 - Language syntax highlighting is detected automatically from the filename or extension via Lexilla
-  (Swift, C/C++, Rust, Python, JSON, YAML, TOML, Markdown, Shell, SQL, Diff, Makefile, and more).
+  (Swift, C/C++, Rust, Python, JSON, YAML, TOML, Markdown, Shell, SQL, Diff, Makefile, and more),
+  and can be overridden per tab via **Editor → Language**.
 - Editor colors and font stay synchronized live with Blitter's active Base16/Base24 theme and
-  fixed-width font.
+  fixed-width font. While an editor pane is active, **⌘+** / **⌘−** / **⌘0** zoom the editor
+  text independently of the file list font size.
+- **Editor → View** toggles Word Wrap (**⌥Z**), Whitespace, End-of-Line markers, Line Numbers,
+  Indentation Guides, Fold Margin, and a 120-column Long Line Guide.
 - Files load asynchronously off the main thread. Files of 20 MB or larger open in **Large File
   Mode** (indicated by the `LARGE FILE` badge), disabling syntax lexing and word-wrap overhead so
   jumping to the end remains instant.
@@ -96,12 +100,17 @@ maximize an editor pane to full width (`⌘\`).
   successive occurrences; **⇧⌘D** (**Selection Add Each**) selects every occurrence in the document
   for simultaneous multi-caret editing.
 
-## Output and Find in Files
+## Output, command runner and Find in Files
 
 - **⇧⌘O** (**View → Toggle Output / Find in Files**) opens a dockable pane at the bottom or right
   edge of the window (**Dock Right** / **Bottom**).
 - Searching scans text files below the chosen folder in the background (skipping binary files and
   build directories). Double-clicking any `file(line):` or `file:line:` result opens that file in
   the editor and jumps straight to the matching line.
+- **⌃⌘R** (**Editor → Output → Run Command…**) runs a shell or build command in the working folder
+  and streams stdout/stderr live into the Output pane; **Stop Command** cancels a running command.
+- **⌃F4** (**Next Message**) and **⌃⇧F4** (**Previous Message**) step through `file:line:` and
+  `file(line):` diagnostics or search hits in the Output pane, resolving relative paths against the
+  command's working folder; **⌃F6** switches focus between the editor and the Output pane.
 
 [Back to the contents](index.md)

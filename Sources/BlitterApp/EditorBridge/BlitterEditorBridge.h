@@ -39,6 +39,7 @@ typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
 
 + (NSString *)detectLexerForPath:(NSString *)filePath;
 + (NSString *)displayNameForLexer:(NSString *)lexerName;
++ (NSArray<NSString *> *)supportedLexers;
 
 /// Document lifecycle (supports multi-document tabs with zero reload cost).
 - (nullable void *)createDocumentLarge:(BOOL)isLarge;
@@ -77,6 +78,13 @@ typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
 @property (nonatomic, assign) BOOL readOnly;
 @property (nonatomic, assign) BOOL wordWrap;
 @property (nonatomic, assign) BOOL showWhitespace;
+@property (nonatomic, assign) BOOL showEOL;
+@property (nonatomic, assign) BOOL showLineNumbers;
+@property (nonatomic, assign) BOOL showIndentationGuides;
+@property (nonatomic, assign) BOOL showFoldMargin;
+@property (nonatomic, assign) BOOL showLongLineGuide;
+@property (nonatomic, assign) NSInteger longLineColumn;
+@property (nonatomic, readonly) NSInteger zoomLevel;
 
 - (void)setSavePoint;
 - (void)emptyUndoBuffer;

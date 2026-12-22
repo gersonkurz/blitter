@@ -11,7 +11,7 @@ enum OutputLineParser {
 
     static func parse(_ lineText: String) -> Location? {
         let trimmed = lineText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty, !trimmed.hasPrefix(">") else { return nil }
         // Match `/path/file.ext(123):` or `/path/file.ext(123,4):`
         let parenPattern = #/^(.+?)\((\d+)(?:,\d+)?\):/#
         if let match = trimmed.firstMatch(of: parenPattern), let lineNum = Int(match.output.2), lineNum > 0 {
@@ -35,24 +35,27 @@ final class OutputPaneController: NSViewController {
         case right
     }
 
-    private let workspace: Workspace
+    let workspace: Workspace
     private(set) var dockSide: DockSide = .bottom
-    private(set) var lines: [String] = []
-    private var searchTask: Task<Void, Never>?
+    var lines: [String] = []
+    var searchTask: Task<Void, Never>?
+    var runningProcess: Process?
+    var runningWorkingDir = ""
+    var lastMessageRow = -1
 
     private let headerBar = NSView()
     private var headerLayoutConstraints: [NSLayoutConstraint] = []
     private var headerHeightConstraint: NSLayoutConstraint?
-    private let queryField = NSSearchField()
-    private let folderField = NSTextField()
+    let queryField = NSSearchField()
+    let folderField = NSTextField()
     private let matchCaseCheck = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
-    private let searchButton = NSButton(title: "Find in Files", target: nil, action: nil)
+    let searchButton = NSButton(title: "Find in Files", target: nil, action: nil)
     private let clearButton = NSButton(title: "Clear", target: nil, action: nil)
     private let dockButton = NSButton(title: "Dock Right", target: nil, action: nil)
     private let closeButton = NSButton()
-    private let statusLabel = NSTextField(labelWithString: "")
+    let statusLabel = NSTextField(labelWithString: "")
     private let scrollView = NSScrollView()
-    private let tableView = NSTableView()
+    let tableView = NSTableView()
 
     var onOpenLocation: ((String, Int) -> Void)?
     var onDockChanged: ((DockSide) -> Void)?
@@ -262,6 +265,7 @@ final class OutputPaneController: NSViewController {
     func clearOutput() {
         searchTask?.cancel()
         searchTask = nil
+        lastMessageRow = -1
         lines.removeAll()
         tableView.reloadData()
         statusLabel.stringValue = ""
@@ -290,9 +294,8 @@ final class OutputPaneController: NSViewController {
 
     @objc private func rowActivated(_: Any?) {
         let row = tableView.selectedRow
-        guard lines.indices.contains(row), let loc = OutputLineParser.parse(lines[row]) else {
-            return
-        }
+        guard lines.indices.contains(row), let loc = resolveLocation(for: lines[row]) else { return }
+        lastMessageRow = row
         onOpenLocation?(loc.path, loc.line)
     }
 
@@ -311,19 +314,13 @@ final class OutputPaneController: NSViewController {
         startFindInFiles(query: queryField.stringValue, folder: folder, matchCase: matchCaseCheck.state == .on)
     }
 
-    @objc private func clearClicked(_: Any?) {
-        clearOutput()
-    }
+    @objc private func clearClicked(_: Any?) { clearOutput() }
+    @objc private func closeClicked(_: Any?) { view.isHidden = true; onClose?() }
 
     @objc private func toggleDockClicked(_: Any?) {
         dockSide = dockSide == .bottom ? .right : .bottom
         applyHeaderLayout()
         onDockChanged?(dockSide)
-    }
-
-    @objc private func closeClicked(_: Any?) {
-        view.isHidden = true
-        onClose?()
     }
 }
 

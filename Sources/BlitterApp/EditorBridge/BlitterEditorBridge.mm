@@ -340,6 +340,8 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 @property (nonatomic, strong) BlitterScintillaView *sciView;
 @property (nonatomic, assign) BOOL isLargeFileMode;
 @property (nonatomic, assign) BOOL autoIndentEnabled;
+@property (nonatomic, assign) BOOL lineNumbersVisible;
+@property (nonatomic, assign) BOOL foldMarginVisible;
 @property (nonatomic, assign) sptr_t selectionSearchStart;
 @property (nonatomic, assign) sptr_t selectionSearchEnd;
 @property (nonatomic, assign) sptr_t lastSelectionMatchStart;
@@ -385,7 +387,11 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 
 - (void)configureDefaults {
     _autoIndentEnabled = YES;
+    _lineNumbersVisible = YES;
+    _foldMarginVisible = YES;
     [_sciView message:SCI_SETCODEPAGE wParam:SC_CP_UTF8 lParam:0];
+    [_sciView message:SCI_SETEDGECOLUMN wParam:120 lParam:0];
+    [_sciView message:SCI_SETEDGEMODE wParam:EDGE_NONE lParam:0];
     [_sciView message:SCI_SETTABWIDTH wParam:4 lParam:0];
     [_sciView message:SCI_SETINDENT wParam:4 lParam:0];
     [_sciView message:SCI_SETUSETABS wParam:0 lParam:0];
@@ -504,6 +510,10 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 }
 
 - (void)updateLineNumberMarginWidth {
+    if (!_lineNumbersVisible) {
+        [_sciView message:SCI_SETMARGINWIDTHN wParam:0 lParam:0];
+        return;
+    }
     const NSInteger lines = MAX(1, self.lineCount);
     NSInteger digits = 1;
     NSInteger n = lines;
@@ -564,6 +574,7 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         names = @{
+            @"null": @"Plain Text",
             @"cpp": @"C / C++ / Swift",
             @"rust": @"Rust",
             @"python": @"Python",
@@ -586,6 +597,14 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
         };
     });
     return names[lexerName] ?: @"Plain Text";
+}
+
++ (NSArray<NSString *> *)supportedLexers {
+    return @[
+        @"null", @"cpp", @"rust", @"python", @"json", @"yaml", @"toml", @"markdown",
+        @"xml", @"hypertext", @"css", @"bash", @"powershell", @"batch", @"sql",
+        @"lua", @"diff", @"cmake", @"makefile", @"props"
+    ];
 }
 
 #pragma mark - Document Lifecycle & Async ILoader
@@ -1014,6 +1033,60 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     [_sciView message:SCI_SETVIEWWS wParam:(showWhitespace ? SCWS_VISIBLEALWAYS : SCWS_INVISIBLE) lParam:0];
 }
 
+- (BOOL)showEOL {
+    return [_sciView message:SCI_GETVIEWEOL wParam:0 lParam:0] != 0;
+}
+
+- (void)setShowEOL:(BOOL)showEOL {
+    [_sciView message:SCI_SETVIEWEOL wParam:(showEOL ? 1 : 0) lParam:0];
+}
+
+- (BOOL)showLineNumbers {
+    return _lineNumbersVisible;
+}
+
+- (void)setShowLineNumbers:(BOOL)showLineNumbers {
+    _lineNumbersVisible = showLineNumbers;
+    [self updateLineNumberMarginWidth];
+}
+
+- (BOOL)showIndentationGuides {
+    return [_sciView message:SCI_GETINDENTATIONGUIDES wParam:0 lParam:0] != SC_IV_NONE;
+}
+
+- (void)setShowIndentationGuides:(BOOL)showIndentationGuides {
+    [_sciView message:SCI_SETINDENTATIONGUIDES wParam:(showIndentationGuides ? SC_IV_LOOKBOTH : SC_IV_NONE) lParam:0];
+}
+
+- (BOOL)showFoldMargin {
+    return _foldMarginVisible;
+}
+
+- (void)setShowFoldMargin:(BOOL)showFoldMargin {
+    _foldMarginVisible = showFoldMargin;
+    [_sciView message:SCI_SETMARGINWIDTHN wParam:2 lParam:(showFoldMargin && !self.isLargeFileMode ? 14 : 0)];
+}
+
+- (BOOL)showLongLineGuide {
+    return [_sciView message:SCI_GETEDGEMODE wParam:0 lParam:0] != EDGE_NONE;
+}
+
+- (void)setShowLongLineGuide:(BOOL)showLongLineGuide {
+    [_sciView message:SCI_SETEDGEMODE wParam:(showLongLineGuide ? EDGE_LINE : EDGE_NONE) lParam:0];
+}
+
+- (NSInteger)longLineColumn {
+    return static_cast<NSInteger>([_sciView message:SCI_GETEDGECOLUMN wParam:0 lParam:0]);
+}
+
+- (void)setLongLineColumn:(NSInteger)longLineColumn {
+    [_sciView message:SCI_SETEDGECOLUMN wParam:static_cast<uptr_t>(MAX(20, MIN(500, longLineColumn))) lParam:0];
+}
+
+- (NSInteger)zoomLevel {
+    return static_cast<NSInteger>([_sciView message:SCI_GETZOOM wParam:0 lParam:0]);
+}
+
 - (void)setSavePoint {
     [_sciView message:SCI_SETSAVEPOINT wParam:0 lParam:0];
 }
@@ -1168,6 +1241,7 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     [_sciView message:SCI_SETELEMENTCOLOUR wParam:SC_ELEMENT_SELECTION_INACTIVE_BACK lParam:RgbaToSci(base[0x02], 0x88)];
     [_sciView message:SCI_SETFOLDMARGINCOLOUR wParam:1 lParam:RgbToSci(base[0x01])];
     [_sciView message:SCI_SETFOLDMARGINHICOLOUR wParam:1 lParam:RgbToSci(base[0x01])];
+    [_sciView message:SCI_SETEDGECOLOUR wParam:RgbToSci(base[0x02]) lParam:0];
     [_sciView message:SCI_INDICSETFORE wParam:kMarkIndicator lParam:RgbToSci(base[0x0A])];
     [_sciView message:SCI_MARKERSETFORE wParam:kBookmarkMarker lParam:RgbToSci(base[0x0D])];
     [_sciView message:SCI_MARKERSETBACK wParam:kBookmarkMarker lParam:RgbToSci(base[0x0D])];
@@ -1188,7 +1262,7 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
         return;
     }
 
-    [_sciView message:SCI_SETMARGINWIDTHN wParam:2 lParam:14];
+    [_sciView message:SCI_SETMARGINWIDTHN wParam:2 lParam:(_foldMarginVisible ? 14 : 0)];
     [self applyLexerNamed:lexerName];
 
     const std::string lex = (lexerName.length > 0) ? std::string(lexerName.UTF8String) : "null";

@@ -77,6 +77,23 @@ extension MainWindowController {
         return panel
     }
 
+    private func runCommandPanel() -> EditorRunCommandPanelController {
+        if let existing = editorRunCommandPanel {
+            return existing
+        }
+        let panel = EditorRunCommandPanelController()
+        panel.onRun = { [weak self] command, folder in
+            guard let self else { return }
+            if outputController.view.isHidden {
+                outputController.show(defaultFolder: folder)
+                applyOutputVisibility()
+            }
+            outputController.runShellCommand(command, in: folder)
+        }
+        editorRunCommandPanel = panel
+        return panel
+    }
+
     func windowDidBecomeKey(_: Notification) {
         for sideController in sideControllers {
             sideController.editorController.checkExternalChanges()
@@ -100,6 +117,8 @@ extension MainWindowController {
         editorFilterPanel?.close()
         editorGoToLinePanel?.close()
         editorIndentationPanel?.close()
+        editorRunCommandPanel?.close()
+        outputController.stopCommand()
     }
 
     /// Whether either side's integrated editor has unsaved changes (#133).
@@ -198,6 +217,36 @@ extension MainWindowController {
 
     func showEditorIndentationSettings() {
         indentationPanel().show()
+    }
+
+    func showEditorRunCommand() {
+        let docDir = targetEditorController()?.activeTab?.path.map { ($0 as NSString).deletingLastPathComponent }
+        let defaultFolder = docDir ?? workspace.state(of: workspace.activeSide).location
+        runCommandPanel().show(defaultFolder: defaultFolder)
+    }
+
+    @discardableResult
+    func stepOutputMessage(forward: Bool) -> Bool {
+        if outputController.view.isHidden {
+            outputController.show(defaultFolder: workspace.state(of: workspace.activeSide).location)
+            applyOutputVisibility()
+        }
+        return outputController.stepMessage(forward: forward)
+    }
+
+    func switchEditorOutputFocus() {
+        if let responderView = window?.firstResponder as? NSView,
+           responderView.isDescendant(of: outputController.view)
+        {
+            targetEditorController()?.host.focusEditor()
+            return
+        }
+        if outputController.view.isHidden {
+            let folder = workspace.state(of: workspace.activeSide).location
+            outputController.show(defaultFolder: folder)
+            applyOutputVisibility()
+        }
+        outputController.focusOutput()
     }
 
     func showEditorIncrementalSearch() {

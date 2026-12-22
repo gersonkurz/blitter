@@ -4,16 +4,36 @@ import BlitterModel
 /// The lists' font size (#63): the View menu's zoom items; and quitting: jobs not done (#112),
 /// and saving a zoomed size.
 extension AppDelegate {
+    private func focusedEditorForZoom() -> EditorPaneController? {
+        guard let windowController else { return nil }
+        if workspace.paneMode(of: workspace.activeSide) == .editor {
+            return windowController.sideController(of: workspace.activeSide)?.editorController
+        }
+        return nil
+    }
+
     @objc func zoomIn(_: Any?) {
-        workspace.perform(.zoomFont(.larger))
+        if let editor = focusedEditorForZoom() {
+            editor.host.zoomInEditor()
+        } else {
+            workspace.perform(.zoomFont(.larger))
+        }
     }
 
     @objc func zoomOut(_: Any?) {
-        workspace.perform(.zoomFont(.smaller))
+        if let editor = focusedEditorForZoom() {
+            editor.host.zoomOutEditor()
+        } else {
+            workspace.perform(.zoomFont(.smaller))
+        }
     }
 
     @objc func actualSize(_: Any?) {
-        workspace.perform(.zoomFont(.actualSize))
+        if let editor = focusedEditorForZoom() {
+            editor.host.resetZoomEditor()
+        } else {
+            workspace.perform(.zoomFont(.actualSize))
+        }
     }
 
     /// Jobs not done (#112) are not left behind silently: Blitter asks, and on Quit cancels them
