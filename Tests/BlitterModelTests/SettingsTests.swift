@@ -146,6 +146,19 @@ struct SettingsParsingTests {
         #expect(bad.problems.allSatisfy { $0.contains("\"bold italic\"") })
         #expect(Settings.defaultFile.contains("folder_style = \"regular\"\nfile_style = \"regular\""))
     }
+
+    /// #147: vertical row spacing parses low/medium/high, round-trips, and rejects invalid values.
+    @Test func verticalRowSpacing() {
+        for spacing in RowSpacing.allCases {
+            var settings = Settings()
+            settings.rowSpacing = spacing
+            let read = Settings.parse(Settings.fileText(settings))
+            #expect(read.problems.isEmpty && read.settings.rowSpacing == spacing)
+        }
+        let bad = Settings.parse("[files]\nrow_spacing = \"huge\"\n")
+        #expect(bad.settings.rowSpacing == .medium && bad.problems.count == 1)
+        #expect(Settings.defaultFile.contains("row_spacing = \"medium\""))
+    }
 }
 
 /// The settings file as the workspace uses it: read at launch, re-read on changes, problems as

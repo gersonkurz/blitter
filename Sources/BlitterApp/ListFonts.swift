@@ -6,6 +6,7 @@ import BlitterModel
 @MainActor
 struct ListFonts {
     let settings: FontSettings
+    let rowSpacing: RowSpacing
     /// The columns without their own font; names are drawn in `name(_:emphasized:)`.
     let text: NSFont
     /// The text font in each style, in `FontStyle.allCases` order (#77).
@@ -22,17 +23,18 @@ struct ListFonts {
 
     private static var cached: ListFonts?
 
-    static func current(_ settings: FontSettings) -> ListFonts {
-        if let cached, cached.settings == settings {
+    static func current(_ settings: FontSettings, rowSpacing: RowSpacing = .medium) -> ListFonts {
+        if let cached, cached.settings == settings, cached.rowSpacing == rowSpacing {
             return cached
         }
-        let fonts = ListFonts(settings)
+        let fonts = ListFonts(settings, rowSpacing: rowSpacing)
         cached = fonts
         return fonts
     }
 
-    private init(_ settings: FontSettings) {
+    private init(_ settings: FontSettings, rowSpacing: RowSpacing) {
         self.settings = settings
+        self.rowSpacing = rowSpacing
         let size = CGFloat(settings.size)
         let manager = NSFontManager.shared
         if let face = settings.face, let font = manager.font(withFamily: face, traits: [], weight: 5, size: size) {
@@ -50,7 +52,13 @@ struct ListFonts {
         self.styled = styled
         let names = [settings.folderStyle, settings.fileStyle].map { styled[$0.index] }
         let lineHeight = ([text, mono] + names).map(Self.lineHeight).max() ?? 0
-        rowHeight = max(lineHeight + Self.rowPadding, Self.iconSize)
+        let extraPadding: CGFloat = switch rowSpacing {
+        case .low: -3
+        case .medium: 0
+        case .high: 6
+        }
+        let minHeight = rowSpacing == .high ? Self.iconSize + 4 : Self.iconSize
+        rowHeight = max(lineHeight + max(Self.rowPadding + extraPadding, 0), minHeight)
     }
 
     /// A folder's or file's name in its style. A fast-filter match (#39) is emphasized: bold, or,

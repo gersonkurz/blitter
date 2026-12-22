@@ -10,6 +10,19 @@ public enum DragOperation: String, CaseIterable, Sendable {
     }
 }
 
+/// Vertical row spacing for the file lists and folder trees (#138, #147).
+public enum RowSpacing: String, CaseIterable, Sendable {
+    case low, medium, high
+
+    public var label: String {
+        switch self {
+        case .low: "Low (Compact)"
+        case .medium: "Medium (Default)"
+        case .high: "High (Comfortable)"
+        }
+    }
+}
+
 /// The user's configuration from the settings file (TOML). Every entry has a default; a missing
 /// file means all defaults. New tickets add their sections here.
 public struct Settings: Equatable, Sendable {
@@ -26,6 +39,8 @@ public struct Settings: Equatable, Sendable {
     /// What dragging items onto a file list does without ⌥ or ⌘ held (#107); the View menu
     /// switches it for the session.
     public var dragDrop = DragOperation.move
+    /// Vertical row spacing in the file lists and folder trees (#138, #147).
+    public var rowSpacing = RowSpacing.medium
     /// External apps to open items with (#18), in menu order.
     public var tools = Tool.defaults
     /// The file list's context menus (#19).
@@ -266,6 +281,13 @@ public struct Settings: Equatable, Sendable {
                     return "expected \"move\" or \"copy\"."
                 }
                 settings.dragDrop = operation
+                return nil
+            },
+            "row_spacing": { settings, value in
+                guard let spacing = value.string.flatMap(RowSpacing.init(rawValue:)) else {
+                    return "expected \"low\", \"medium\" or \"high\"."
+                }
+                settings.rowSpacing = spacing
                 return nil
             },
             "confirm_delete": { settings, value in

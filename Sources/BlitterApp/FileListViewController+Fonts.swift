@@ -6,8 +6,8 @@ extension FileListViewController {
     /// New fonts from the settings: every row in the new fonts and height, and the columns laid
     /// out again for what their content needs in them (#123).
     func renderFonts() {
-        let new = ListFonts.current(workspace.settings.font)
-        guard new.settings != fonts.settings else {
+        let new = ListFonts.current(workspace.settings.font, rowSpacing: workspace.settings.rowSpacing)
+        guard new.settings != fonts.settings || new.rowSpacing != fonts.rowSpacing else {
             return
         }
         fonts = new

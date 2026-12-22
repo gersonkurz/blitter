@@ -159,6 +159,22 @@ final class ListFontsTests {
         #expect(controller.tableView.rowHeight == ListFonts.current(workspace.settings.font).rowHeight)
     }
 
+    /// #147: row_spacing low / medium / high changes both file list and folder tree row heights live.
+    @Test func verticalRowSpacingUpdatesListAndTreeRowHeights() {
+        let low = ListFonts.current(FontSettings(), rowSpacing: .low).rowHeight
+        let medium = ListFonts.current(FontSettings(), rowSpacing: .medium).rowHeight
+        let high = ListFonts.current(FontSettings(), rowSpacing: .high).rowHeight
+        #expect(low < medium && medium < high)
+
+        workspace.settings.rowSpacing = .high
+        workspace.onChange?()
+        #expect(controller.tableView.rowHeight == high && tree.outlineView.rowHeight == high)
+
+        workspace.settings.rowSpacing = .low
+        workspace.onChange?()
+        #expect(controller.tableView.rowHeight == low && tree.outlineView.rowHeight == low)
+    }
+
     /// A mouse wheel's notch, as the window server sends it (not a trackpad's smooth scrolling).
     private func wheel(lines: Int32, control: Bool) throws -> NSEvent {
         let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines,

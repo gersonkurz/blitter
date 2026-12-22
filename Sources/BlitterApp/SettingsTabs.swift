@@ -37,6 +37,9 @@ struct FilesSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
+                Picker("Vertical row spacing", selection: $draft.rowSpacing) {
+                    ForEach(RowSpacing.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
                 Toggle("Ask before Delete Immediately", isOn: $draft.confirmDelete)
                 Toggle("Color git working copies by their state", isOn: $draft.gitColors)
             }

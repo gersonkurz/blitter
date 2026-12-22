@@ -26,6 +26,8 @@ git_colors = true
 # ⌥ always copies and ⌘ always moves. View > Drag and Drop Copies (⇧⌘M) switches it until
 # Blitter quits.
 drag_drop = "move"
+# Vertical row spacing in the file lists and folder trees: "low", "medium" or "high".
+row_spacing = "medium"
 
 # The tree's Favorites, in order; "~" is your home folder. Go > Favorites (ctrl-1 to ctrl-9)
 # goes to them. Without a list here, the Favorites set up in the tree stay as they are; the

@@ -44,6 +44,8 @@ public extension Settings {
         # ⌥ always copies and ⌘ always moves. View > Drag and Drop Copies (⇧⌘M) switches it until
         # Blitter quits.
         drag_drop = \(quoted(settings.dragDrop.rawValue))
+        # Vertical row spacing in the file lists and folder trees: "low", "medium" or "high".
+        row_spacing = \(quoted(settings.rowSpacing.rawValue))
         """
     }
 

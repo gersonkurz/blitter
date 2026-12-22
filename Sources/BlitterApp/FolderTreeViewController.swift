@@ -83,8 +83,8 @@ final class FolderTreeViewController: NSViewController, NSOutlineViewDataSource,
         if renderPalette() {
             renderedVersion = -1 // rebuild: every row and cell in the new colors
         }
-        let newFonts = ListFonts.current(workspace.settings.font)
-        if newFonts.settings != fonts.settings {
+        let newFonts = ListFonts.current(workspace.settings.font, rowSpacing: workspace.settings.rowSpacing)
+        if newFonts.settings != fonts.settings || newFonts.rowSpacing != fonts.rowSpacing {
             fonts = newFonts
             outlineView.rowHeight = newFonts.rowHeight
             renderedVersion = -1 // rebuild: every row in the new fonts and height
