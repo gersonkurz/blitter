@@ -15,7 +15,7 @@ and Edit menus' action shortcuts can be changed in Settings… → Tools & Menus
 | ⌘↑ | enclosing folder |
 | ⌘[ / ⌘] | back / forward (see below) |
 | ⇧⌘G | type a path into the active side's path field |
-| ⌘Y | the active side's [recent folders](navigation.md#recent-folders); ↓ in the path field too |
+| ⌘Y | the active side's [Favorites & Recent Folders](navigation.md#favorites-and-recent-folders); ↓ in the path field too |
 | ⌃1 … ⌃9 | go to the first nine Favorites |
 | Escape | in the path field: drop what was typed |
 | ⌘R | read the folder again |
@@ -55,6 +55,23 @@ and Edit menus' action shortcuts can be changed in Settings… → Tools & Menus
 | ⌥⌘D / ⌥⇧⌘D | compare files / compare the two sides' folders |
 | ⌥⌘R | reveal in Finder |
 | ⌘E | eject the volume the side is on |
+
+## Tabs, layout and editor
+
+| Keys | |
+|---|---|
+| ⌘T / ⌘W | new tab / close tab (or document tab in [Editor mode](editor.md)) |
+| ⌃Tab / ⇧⌃Tab | next / previous tab |
+| ⌘1 … ⌘9 | select tab 1–9 on the active side |
+| ⇧⌘E | switch active side between Files and Editor mode |
+| ⌘\\ | toggle dual-pane / single-pane layout |
+| ⇧⌘0 | reset split ratio for the active pane-mode pair |
+| F4 / ⇧F4 | open selected file in the other pane's / this pane's editor |
+| ⌘O / ⌘S / ⇧⌘S | open in editor / save / save as |
+| ⌘F / ⌥⌘F | Find (file Find in Files mode; Editor Find in Editor mode) / Editor Replace |
+| ⇧⌘L | Editor Filter Lines |
+| ⌥Z | toggle editor Word Wrap |
+| ⇧⌘O | toggle Output / Find in Files pane |
 
 ## View and settings
 

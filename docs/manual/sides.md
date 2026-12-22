@@ -29,6 +29,21 @@ recent folders and active side.
 - Blitter keeps each window's sides and place, and opens them all again at the next launch.
   Closing the last window quits Blitter.
 
+## Tabs, pane modes and split layout
+
+Each side has a header bar with per-side tabs and a **Files | Editor** mode switcher:
+
+- **⌘T** opens a new tab on the active side, **⌘W** closes the current tab, **⌃Tab** / **⇧⌃Tab**
+  cycle tabs, and **⌘1**–**⌘9** select tabs directly. Each file tab keeps its own folder, history,
+  sort order, selection and fast filter.
+- **⇧⌘E** (or the **Files | Editor** control) switches a side between file browsing and the
+  [integrated editor](editor.md).
+- **⌘\\** toggles between dual-pane and single-pane (maximized active side) layout.
+- Blitter remembers the center split ratio separately for each pane-mode pair (`Files | Files`,
+  `Files | Editor`, `Editor | Files`, `Editor | Editor`). Double-click the center divider or press
+  **⇧⌘0** (**View → Layout → Reset Split Ratio**) to reset, or pick **30 / 70**, **50 / 50**, or
+  **70 / 30** from **View → Layout**.
+
 ## Sizes
 
 - The splitter between the two sides, and the one between each side's tree and list, can be

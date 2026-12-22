@@ -43,8 +43,9 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 |---|---|---|---|---|---|
 | `nav-history` | Per-side back/forward history | `cross-platform` | Each side maintains independent `backStack` and `forwardStack`. Navigating to a new folder pushes current location to `backStack` and clears `forwardStack`. | ✓ | ✓ |
 | `nav-parent` | Go to parent folder | `cross-platform` | Moves up one directory level and sets `pendingSelection` to the child folder we came from. Stops at root (`/` on macOS; drive root / UNC root on Windows). | ✓ | ✓ |
-| `nav-recent` | Recent folders menu | `cross-platform` | Per-side MRU list of visited folders, accessible from the path bar and shortcut (`⌘Y` / `Ctrl+Y`). | ✓ | ✓ |
-| `nav-favorites` | Favorites in tree & Go menu | `platform-adapted` | Ordered list of favorite folders in `[favorites].folders`. Default favorites adapt to OS (`~/Desktop`, `~/Documents`, `~/Downloads`, plus `/Applications` on macOS or drives on Windows). | ✓ | ✓ |
+| `nav-recent` | Recent folders & smart path dropdown | `cross-platform` | Per-side dropdown at the path bar (`⌘Y` / `Ctrl+Y`) combining Favorites, deduplicated Recent Locations (excluding current path and breadcrumb ancestors), and quick path/favorites actions. | ✓ | ✓ |
+| `nav-breadcrumbs` | Clickable path breadcrumbs & star toggle | `cross-platform` | Path bar renders clickable ancestor segments; clicking empty space or using Go to Folder enters text edit mode (Escape/Return/blur exits). Inline star button toggles Favorite status for the current folder. | ✓ | ✓ |
+| `nav-favorites` | Favorites in tree & Go menu | `platform-adapted` | Ordered list of favorite folders in `[favorites].folders` with optional custom display names (`"Name\|path"`). Default favorites adapt to OS (`~/Desktop`, `~/Documents`, `~/Downloads`, plus `/Applications` on macOS or drives on Windows). | ✓ | ✓ |
 | `nav-drives-roots` | Drive roots, UNC & WSL | `windows-only` | Folder tree root shows drives (`C:\`, `D:\`, etc.), network shares (`\\server\share`), and WSL roots (`\\wsl$\`). | — | ✓ |
 | `nav-volumes-eject` | Volumes & Eject (`eject`) | `platform-adapted` | Lists mounted volumes in tree; `eject` unmounts non-system volumes (DiskArbitration on macOS; Safely Remove / `IOCTL_STORAGE_EJECT_MEDIA` on Windows). | ✓ | ✓ |
 
@@ -57,6 +58,7 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | `sorting` | Stable folder-first sorting | `cross-platform` | Folders always sort before files in both ascending and descending directions. Sort columns: `name`, `size`, `modified`, `kind`, `permissions`. Ties break by natural case-insensitive name order (`StrCmpLogicalW` on Windows). | ✓ | ✓ |
 | `hidden-files` | Toggle hidden files (`toggle-hidden-files`) | `platform-adapted` | Shared across sides. macOS: leading `.` or `UF_HIDDEN`. Windows: `FILE_ATTRIBUTE_HIDDEN` or leading `.`. | ✓ | ✓ |
 | `columns` | Configurable columns | `cross-platform` | `name` (always shown), `size`, `modified`, `kind`, `permissions`, `git`. Configurable in `[files].columns`. | ✓ | ✓ |
+| `row-spacing` | Configurable vertical row spacing | `cross-platform` | `[files].row_spacing` (`low`, `medium`, `high`) controls vertical row density for both file lists and folder trees with live updates from Settings. | ✓ | ✓ |
 | `quick-filter` | Fast filter (highlight / filter) | `cross-platform` | Matches case-insensitive substrings / wildcard patterns (`*`, `?`); `Escape` clears it. Verified against `spec/fixtures/quick-filter-cases.tsv`. | ✓ | ✓ |
 | `pattern-selection` | Select by Pattern | `cross-platform` | Select items matching glob patterns (e.g., `*.cpp`, `IMG_*.jpg`). | ✓ | ✓ |
 | `select-differences` | Select Differences (`select-differences`) | `cross-platform` | Compares left and right folders and selects items missing or newer/different on the opposite side. | ✓ | ✓ |

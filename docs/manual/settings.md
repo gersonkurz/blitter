@@ -35,6 +35,8 @@ if they cannot be, the window stays open and says why.
 - **Dragging items onto a list**: whether a drop moves or copies them; **⌥** always copies,
   **⌘** always moves. **⇧⌘M** switches it until Blitter quits (see
   [Drag and drop](file-operations.md#drag-and-drop)).
+- **Vertical row spacing**: `Low (Compact)`, `Medium (Default)`, or `High (Comfortable)` for both
+  file lists and folder trees (`row_spacing` in `[files]`).
 - **Ask before Delete Immediately**: whether **⌥⌘⌫** asks first.
 - **Color git working copies by their state**: see [Git](git.md).
 
@@ -42,9 +44,9 @@ if they cannot be, the window stays open and says why.
 
 ![The Favorites tab](images/settings-favorites-light.png)
 
-The folders at the top of each side's tree, in order: **Add Folder…** adds one, a selected one
-can be typed over (`~` is your home folder), moved with ↑ ↓ or removed with −. See
-[Navigation](navigation.md#favorites).
+The folders at the top of each side's tree, in order: **Add Folder…** adds one, and a selected
+favorite can be given an optional custom **Name** as well as an edited **Folder** path (`~` is your
+home folder), moved with ↑ ↓ or removed with −. See [Navigation](navigation.md#favorites).
 
 ### Fonts and zoom
 
@@ -78,8 +80,10 @@ schemes too; the stripes take the scheme's `stripe` color. The Git windows take 
 they open.
 
 Blitter takes its colors from [Base16 or Base24](https://github.com/tinted-theming/home)
-schemes: one for light mode, one for dark mode. Pick each from its list; every scheme shows its
-colors. **System** keeps macOS's own colors.
+schemes: one for light mode, one for dark mode. Use **Filter themes…** to search built-in schemes
+by name or author; each scheme shows its color swatches, and live **Light Preview** / **Dark
+Preview** cards below show sample folder, file, and git colors. **System** keeps macOS's own
+colors.
 
 What you choose here, and Lines or Stripes, shows in the whole window at once, so you can try it
 on your own folders. **Save** keeps it; **Revert**, or closing the Settings window without saving,

@@ -12,6 +12,7 @@ compare work from one to the other.
 - [The two sides](sides.md)
 - [Navigation](navigation.md)
 - [The file list](file-list.md)
+- [The integrated editor](editor.md)
 - [File operations and jobs](file-operations.md)
 - [Find](find.md)
 - [Git](git.md)

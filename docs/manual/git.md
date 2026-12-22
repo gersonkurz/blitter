@@ -67,22 +67,23 @@ All three are in the context menus, inside a working copy. They act on the one s
 or on the side's folder when nothing is selected. With several items selected they are not
 offered: select one, or clear the selection for the folder.
 
-- **Git Log…**: the commits, newest first, with a filter by message, author or hash. Select a
-  commit to see its whole message and the files it changed; a double-click (or **Return**) on a
-  file shows it before and after in the [compare tool](file-operations.md#compare). A
-  double-click (or **Return**) on the commit, or **Compare Commit**, shows the whole commit
-  there: two folders with the files it changed, before and after. A file it added is only in
-  the second folder, one it deleted only in the first. For a file or a folder, the log shows
-  only the commits that changed it.
+- **Git Log…**: the commits, newest first, with sortable columns, `Ctrl` + mouse wheel font zoom,
+  and smart filter syntax (`"phrase"`, `-exclude`, `author:`, `msg:`, `hash:`, `date>=`, `date<`).
+  Select a commit to see its whole message and the files it changed; a double-click (or **Return**)
+  on a file shows it before and after in the [compare tool](file-operations.md#compare). A
+  double-click (or **Return**) on the commit, or **Compare Commit**, shows the whole commit there:
+  two folders with the files it changed, before and after. Select one or more commits and click
+  **Cherry-Pick** to apply them onto the current branch in chronological order. For a file or a
+  folder, the log shows only the commits that changed it.
 - **Git Commit…**: the changed and untracked files, each with a checkbox. **Space** checks or
   unchecks the selected files; **Check All** and **Uncheck All** do all of them. A
   double-click shows a file's changes in the compare tool. Write the message, or pick one under
   **Recent Messages**, then **Commit** or **Commit & Push**. Only the checked files are
   committed.
-- **Git Sync…**: the branch, its upstream, how far ahead or behind it is, and the last fetch.
-  **Fetch**, **Pull (rebase)**, **Fetch & Rebase** and **Push** run as jobs; their output shows
-  in the window. Blitter never pushes with `--force`: a rejected push is shown, not retried. If
-  a rebase stops on a conflict, **Abort Rebase** undoes it, or **Open in Terminal** lets you
-  finish it there.
+- **Git Sync…**: the current branch with a local branch switcher (**Switch**), its upstream, how
+  far ahead or behind it is, outgoing unpushed commits, and the last fetch. **Fetch**, **Pull
+  (rebase)**, **Fetch & Rebase** and **Push** run as jobs; their output shows in the window.
+  Blitter never pushes with `--force`: a rejected push is shown, not retried. If a rebase stops on
+  a conflict, **Abort Rebase** undoes it, or **Open in Terminal** lets you finish it there.
 
 [Back to the contents](index.md)

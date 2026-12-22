@@ -26,30 +26,36 @@ Each side keeps its own history.
 - **⌘[** or **‹** goes back, **⌘]** or **›** goes forward.
 - The Go menu does the same for the active side.
 
-## The path field
+## The path bar and breadcrumbs
 
-The field at the top of each side shows its folder. You can type a path into it:
+The bar at the top of each side shows the folder as clickable ancestor breadcrumbs:
 
-- **⇧⌘G** (Go → Go to Folder…) puts the cursor in the active side's field.
-- Press **Return** to go there. **Escape** drops what you typed.
+- Click any segment in the breadcrumb trail to jump directly to that parent folder.
+- Click empty space in the path bar, or press **⇧⌘G** (Go → Go to Folder…), to switch to the
+  editable path field.
+- Press **Return** to go there. **Escape** (or leaving the field) drops what you typed and returns
+  to breadcrumbs.
 - `~` is your home folder. A path without a leading `/` is taken relative to the side's folder,
   and `..` goes up, e.g. `../other`.
 - Typing the side's own folder again reads it again.
+- The **★** button at the right of the path bar toggles whether the current folder is in your
+  Favorites.
 
-## Recent folders
+## Favorites and recent folders
 
-The **⌄** button at the right of the path field lists the folders the side was in recently.
-**⌘Y** (Go → Recent Folders) opens the list for the active side, and so does **↓** while you type
-in the path field. Type the start of a path to jump to it in the list.
+The **⌄** button at the right of the path bar opens a unified **Favorites & Recent Folders** menu
+(**⌘Y** or **↓** while editing the path):
 
-- Pinned folders come first, with a pin, in the order you pinned them.
-- The others follow by frecency: folders you go to often and lately come first. The list shows
-  the 20 most frecent; the folder the side shows is left out.
-- Choose a folder to go there.
-- **Pin This Folder** at the bottom pins the side's own folder; **Unpin This Folder** unpins it.
-- Hold **⌥** while the list is open: a pinned folder then offers **Unpin**, the others **Remove
-  from Recent Folders**.
-- Each side has its own list, and Blitter keeps it for the next launch.
+- **Favorites** appear at the top with their custom display names (if set).
+- **Recent Locations** follow below, pinned folders first (with a pin) and then by frecency,
+  automatically omitting the current folder, its breadcrumb ancestors, and folders already shown
+  under Favorites.
+- Choose any folder to go there.
+- **Pin This Folder** / **Unpin This Folder** pins or unpins the current folder; hold **⌥** while
+  the menu is open to **Unpin** or **Remove from Recent Folders**.
+- **Add / Remove Current Folder**, **Edit Path…**, and **Manage Favorites…** sit at the bottom of
+  the menu.
+- Each side keeps its own recent list across launches.
 
 ## The folder tree
 
@@ -76,7 +82,8 @@ The Favorites are the folders at the top of each side's tree.
   selected folder, or (a right-click on empty space) the side's folder.
 - On a favorite in the tree: **Move Up in Favorites**, **Move Down in Favorites**, **Remove from
   Favorites**.
-- **Settings… → Favorites** shows the list to reorder, edit or add to (**Add Folder…**).
+- **Settings… → Favorites** shows the list to reorder, add (**Add Folder…**), edit paths, or give
+  any favorite a custom display name (stored as `"Name|path"` in `[favorites] folders`).
 
 They are kept in the [settings file](settings.md) as `[favorites] folders`, with `~` for your home
 folder, so they travel with your settings. A change from the tree or the file list writes only

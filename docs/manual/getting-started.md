@@ -18,13 +18,15 @@ Blitter.
 ![The main window](images/main-window-light.png)
 
 The window shows two [sides](sides.md) next to each other; its title says which version of
-Blitter you run (for example **Blitter 0.5.0**; the pictures in this manual leave it out). Each
-side has:
+Blitter you run (for example **Blitter 0.6.0**; the pictures in this manual leave it out). Each
+side has a header bar with per-side tabs and a **Files | Editor** mode switcher (for the
+[integrated editor](editor.md)), and in Files mode:
 
 - a **folder tree** on the left: your Favorites, the mounted volumes, iCloud Drive and other
   cloud drives;
-- **Back**, **Up** and **Forward** buttons, a **path field** you can type into, and the
-  **⌄** button with the side's [recent folders](navigation.md#recent-folders);
+- **Back**, **Up** and **Forward** buttons, clickable **path breadcrumbs** (click empty space or
+  press **⇧⌘G** to type a path), a **★** Favorite toggle, and the **⌄** button with
+  [Favorites & Recent Folders](navigation.md#favorites-and-recent-folders);
 - the **file list** of the side's folder;
 - a **status line**: how many items, how many selected and their size, and the free space on
   the volume.
