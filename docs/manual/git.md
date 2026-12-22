@@ -86,10 +86,12 @@ offered: select one, or clear the selection for the folder.
   commit** to amend the previous commit (prefilling its message if empty). Write the message, or
   pick one under **Recent Messages**, then **Commit** or **Commit & Push**. Only the checked files
   are committed.
-- **Git Sync…**: the current branch with a local branch switcher (**Switch**), its upstream, how
-  far ahead or behind it is, outgoing unpushed commits, and the last fetch. **Fetch**, **Pull
-  (rebase)**, **Fetch & Rebase** and **Push** run as jobs; their output shows in the window.
-  Blitter never pushes with `--force`: a rejected push is shown, not retried. If a rebase stops on
-  a conflict, **Abort Rebase** undoes it, or **Open in Terminal** lets you finish it there.
+- **Git Sync…**: the current branch with local and remote-tracking branch switching (**Switch**),
+  branch management (**New…**, **Rename…**, **Delete…**, **Merge…**), upstream, remote URL, ahead/behind
+  counts, **Outgoing** and **Incoming** commit lists, and the last fetch time. **Fetch**, **Pull
+  (rebase)**, **Pull (merge)**, **Fetch & Rebase**, and **Push** run as jobs; their output shows in
+  the window. Blitter never pushes with `--force`: a rejected push is shown, not retried. If a
+  rebase or merge stops on a conflict, **Abort Rebase** or **Abort Merge** undoes it, or **Open in
+  Terminal** lets you finish it there.
 
 [Back to the contents](index.md)

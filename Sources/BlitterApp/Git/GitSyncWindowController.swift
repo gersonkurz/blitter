@@ -3,35 +3,47 @@ import BlitterCore
 import BlitterGit
 import BlitterModel
 
-/// The Git Sync window (#43): branch switcher, upstream status, outgoing/unpushed commits list,
-/// Fetch, Pull (rebase), Fetch & Rebase (#45), Push, and command output.
+/// The Git Sync window (#43, #156): branch & merge management, remote URL, outgoing & incoming
+/// commits, Fetch, Pull (rebase), Pull (merge), Fetch & Rebase, Push, and command output.
 @MainActor
 final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
     let sync: GitSync
     let branchLabel = NSTextField(labelWithString: "")
     let branchPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let switchBranchButton = NSButton(title: "Switch", target: nil, action: nil)
+    let newBranchButton = NSButton(title: "New…", target: nil, action: nil)
+    let renameBranchButton = NSButton(title: "Rename…", target: nil, action: nil)
+    let deleteBranchButton = NSButton(title: "Delete…", target: nil, action: nil)
+    let mergeBranchButton = NSButton(title: "Merge…", target: nil, action: nil)
     let upstreamLabel = NSTextField(labelWithString: "")
+    let remoteURLLabel = NSTextField(labelWithString: "")
     let stateLabel = NSTextField(labelWithString: "")
     let fetchedLabel = NSTextField(labelWithString: "")
     let outgoingHeader = NSTextField(labelWithString: "Outgoing commits")
+    let incomingHeader = NSTextField(labelWithString: "Incoming commits")
     let outgoingTable = NSTableView()
+    let incomingTable = NSTableView()
     let statusLabel = NSTextField(labelWithString: "")
     let outputView = NSTextView()
     private(set) var operationButtons: [GitSync.Operation: NSButton] = [:]
     let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
     let terminalButton = NSButton(title: "Open in Terminal", target: nil, action: nil)
-    /// Abort Rebase and Open in Terminal, shown while a rebase is under way.
-    let rebaseRow = NSStackView()
-    private let dateFormatter: DateFormatter
-    private var renderedBranches: [String] = []
-    private var renderedCurrentBranch: String?
-    private var renderedOutgoing: [GitCommit] = []
+    /// Abort Rebase / Abort Merge and Open in Terminal, shown during a conflict.
+    let conflictRow = NSStackView()
+    let dateFormatter: DateFormatter
+    var renderedLocalBranches: [String] = []
+    var renderedRemoteBranches: [String] = []
+    var renderedCurrentBranch: String?
+    var renderedOutgoing: [GitCommit] = []
+    var renderedIncoming: [GitCommit] = []
+
+    /// Alias kept for existing tests referencing `rebaseRow`.
+    var rebaseRow: NSStackView { conflictRow }
 
     init(workspace: Workspace, path: String, access: GitSyncAccess = .real) {
         sync = GitSync(workspace: workspace, path: path, access: access)
         dateFormatter = Formatting.dateFormatter(workspace.settings.dateFormat)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 580),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 880, height: 640),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered,
                               defer: false)
         window.title = "Git Sync — " + ((sync.root ?? path) as NSString).lastPathComponent
@@ -52,22 +64,58 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Layout
 
     private func makeContent() -> NSView {
+        let facts = makeFactsGrid()
+        let operationsRow = makeOperationsRow()
+        let commitsSplit = makeCommitsSplit()
+        let outputScroll = makeOutputPane()
+        statusLabel.lineBreakMode = .byTruncatingTail
+
+        let stack = NSStackView(views: [facts, operationsRow, conflictRow, commitsSplit, outputScroll, statusLabel])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        commitsSplit.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        commitsSplit.heightAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        outputScroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
+        outputScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 130).isActive = true
+        return stack
+    }
+
+    private func makeFactsGrid() -> NSGridView {
         branchPopup.target = self
         branchPopup.action = #selector(branchSelectionChanged(_:))
         switchBranchButton.target = self
         switchBranchButton.action = #selector(switchBranchClicked(_:))
-        let branchRow = NSStackView(views: [branchLabel, branchPopup, switchBranchButton])
-        branchRow.spacing = 8
+        newBranchButton.target = self
+        newBranchButton.action = #selector(newBranchClicked(_:))
+        renameBranchButton.target = self
+        renameBranchButton.action = #selector(renameBranchClicked(_:))
+        deleteBranchButton.target = self
+        deleteBranchButton.action = #selector(deleteBranchClicked(_:))
+        mergeBranchButton.target = self
+        mergeBranchButton.action = #selector(mergeBranchClicked(_:))
+        let branchRow = NSStackView(views: [
+            branchLabel, branchPopup, switchBranchButton, newBranchButton,
+            renameBranchButton, deleteBranchButton, mergeBranchButton,
+        ])
+        branchRow.spacing = 6
+        remoteURLLabel.textColor = .secondaryLabelColor
+        remoteURLLabel.lineBreakMode = .byTruncatingMiddle
 
         let facts = NSGridView(views: [
             [NSTextField(labelWithString: "Branch:"), branchRow],
             [NSTextField(labelWithString: "Upstream:"), upstreamLabel],
+            [NSTextField(labelWithString: "Remote:"), remoteURLLabel],
             [NSTextField(labelWithString: "State:"), stateLabel],
             [NSTextField(labelWithString: "Last fetch:"), fetchedLabel],
         ])
         facts.column(at: 0).xPlacement = .trailing
         facts.rowSpacing = 4
+        return facts
+    }
 
+    private func makeOperationsRow() -> NSStackView {
         for operation in GitSync.Operation.allCases {
             let button = NSButton(title: operation.title, target: self, action: #selector(runOperation(_:)))
             button.identifier = NSUserInterfaceItemIdentifier(operation.rawValue)
@@ -79,55 +127,48 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
         row.spacing = 8
         terminalButton.target = self
         terminalButton.action = #selector(openTerminal(_:))
-        for view in [operationButtons[.abortRebase], terminalButton].compactMap(\.self) {
-            rebaseRow.addArrangedSubview(view)
+        for view in [operationButtons[.abortRebase], operationButtons[.abortMerge], terminalButton].compactMap(\.self) {
+            conflictRow.addArrangedSubview(view)
         }
-        rebaseRow.spacing = 8
-
-        let outgoingScroll = makeOutgoingPane()
-        let outputScroll = makeOutputPane()
-        statusLabel.lineBreakMode = .byTruncatingTail
-
-        let stack = NSStackView(views: [
-            facts,
-            row,
-            rebaseRow,
-            outgoingHeader,
-            outgoingScroll,
-            outputScroll,
-            statusLabel,
-        ])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-        outgoingScroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
-        outgoingScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 110).isActive = true
-        outputScroll.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
-        outputScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
-        return stack
+        conflictRow.spacing = 8
+        return row
     }
 
-    private func makeOutgoingPane() -> NSScrollView {
-        outgoingHeader.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
-        outgoingHeader.textColor = .secondaryLabelColor
-        for (id, title, width) in [("subject", "Outgoing Commit", 380), ("author", "Author", 140),
-                                   ("date", "Date", 120), ("hash", "Hash", 80)]
-        {
+    private func makeCommitsSplit() -> NSSplitView {
+        let outBox = makeCommitPane(header: outgoingHeader, table: outgoingTable, title: "Outgoing Commit")
+        let inBox = makeCommitPane(header: incomingHeader, table: incomingTable, title: "Incoming Commit")
+        let split = NSSplitView()
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.addArrangedSubview(outBox)
+        split.addArrangedSubview(inBox)
+        return split
+    }
+
+    private func makeCommitPane(header: NSTextField, table: NSTableView, title: String) -> NSView {
+        header.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        header.textColor = .secondaryLabelColor
+        for (id, colTitle, width) in [("subject", title, 220), ("author", "Author", 100), ("hash", "Hash", 72)] {
             let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-            col.title = title
+            col.title = colTitle
             col.width = CGFloat(width)
-            outgoingTable.addTableColumn(col)
+            table.addTableColumn(col)
         }
-        outgoingTable.rowSizeStyle = .small
-        outgoingTable.usesAlternatingRowBackgroundColors = true
-        outgoingTable.dataSource = self
-        outgoingTable.delegate = self
+        table.rowSizeStyle = .small
+        table.usesAlternatingRowBackgroundColors = true
+        table.dataSource = self
+        table.delegate = self
         let scroll = NSScrollView()
-        scroll.documentView = outgoingTable
+        scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
-        return scroll
+
+        let container = NSStackView(views: [header, scroll])
+        container.orientation = .vertical
+        container.alignment = .leading
+        container.spacing = 4
+        scroll.widthAnchor.constraint(equalTo: container.widthAnchor).isActive = true
+        return container
     }
 
     private func makeOutputPane() -> NSScrollView {
@@ -148,17 +189,20 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
         let status = sync.status
         branchLabel.stringValue = status.map { $0.branch ?? "(detached HEAD)" } ?? "…"
         upstreamLabel.stringValue = status.map { $0.upstream ?? "none" } ?? "…"
+        remoteURLLabel.stringValue = sync.remoteURL ?? "none"
         stateLabel.stringValue = status.map(Self.describe) ?? "…"
         fetchedLabel.stringValue = sync.lastFetch.map(dateFormatter.string(from:)) ?? "never"
 
         renderBranches(current: status?.branch)
-        renderOutgoing()
+        renderCommits()
 
         for (operation, button) in operationButtons {
             button.isEnabled = sync.canRun(operation)
         }
-        rebaseRow.isHidden = !sync.isRebasing
-        terminalButton.isEnabled = sync.isRebasing
+        operationButtons[.abortRebase]?.isHidden = !sync.isRebasing
+        operationButtons[.abortMerge]?.isHidden = !sync.isMerging
+        conflictRow.isHidden = !sync.hasConflictState
+        terminalButton.isEnabled = sync.hasConflictState
         cancelButton.isEnabled = sync.running != nil || sync.isSwitchingBranch
         if outputView.string != sync.output {
             outputView.string = sync.output
@@ -167,43 +211,6 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
         let (text, failed) = Self.statusLine(sync)
         statusLabel.stringValue = text
         statusLabel.textColor = failed ? .systemRed : .secondaryLabelColor
-    }
-
-    private func renderBranches(current: String?) {
-        let branches = sync.localBranches
-        let hasBranches = !branches.isEmpty
-        branchPopup.isHidden = !hasBranches
-        switchBranchButton.isHidden = !hasBranches
-        let branchesChanged = branches != renderedBranches
-        let currentChanged = current != renderedCurrentBranch
-        if branchesChanged {
-            renderedBranches = branches
-            branchPopup.removeAllItems()
-            branchPopup.addItems(withTitles: branches)
-        }
-        if branchesChanged || currentChanged {
-            renderedCurrentBranch = current
-            if let current, branches.contains(current) {
-                branchPopup.selectItem(withTitle: current)
-            }
-        }
-        updateBranchSwitchControls(current: current)
-    }
-
-    private func updateBranchSwitchControls(current: String?) {
-        let hasBranches = !sync.localBranches.isEmpty
-        let canSwitch = !sync.isBusy && !sync.isRebasing && hasBranches
-        branchPopup.isEnabled = canSwitch
-        switchBranchButton.isEnabled = canSwitch && branchPopup.titleOfSelectedItem != current
-    }
-
-    private func renderOutgoing() {
-        let count = sync.outgoingCommits.count
-        outgoingHeader.stringValue = count == 0 ? "Outgoing commits (none)" : "Outgoing commits (\(count))"
-        if sync.outgoingCommits != renderedOutgoing {
-            renderedOutgoing = sync.outgoingCommits
-            outgoingTable.reloadData()
-        }
     }
 
     static func describe(_ status: GitRepoStatus) -> String {
@@ -223,13 +230,16 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
             return (problem, true)
         }
         if sync.isSwitchingBranch {
-            return ("Switching branch…", false)
+            return ("\(sync.activeBranchAction ?? "Switching branch")…", false)
         }
         if let running = sync.running {
             return ("\(running.title)…", false)
         }
         if sync.isRebasing {
             return ("A rebase has stopped, most likely on a conflict: abort it, or finish it in the terminal.", true)
+        }
+        if sync.isMerging {
+            return ("A merge has stopped on conflicts: abort it, or finish it in the terminal.", true)
         }
         switch sync.outcome {
         case let .succeeded(operation): return ("\(operation.title) done.", false)
@@ -239,64 +249,7 @@ final class GitSyncWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    // MARK: Input
-
-    @objc private func runOperation(_ sender: NSButton) {
-        guard let name = sender.identifier?.rawValue, let operation = GitSync.Operation(rawValue: name) else {
-            return
-        }
-        sync.perform(.run(operation))
-    }
-
-    @objc private func branchSelectionChanged(_: Any?) {
-        updateBranchSwitchControls(current: sync.status?.branch)
-    }
-
-    @objc private func switchBranchClicked(_: Any?) {
-        guard let branch = branchPopup.titleOfSelectedItem, !branch.isEmpty else {
-            return
-        }
-        sync.perform(.switchBranch(branch))
-    }
-
-    @objc private func cancelRunning(_: Any?) {
-        sync.perform(.cancel)
-    }
-
-    @objc private func openTerminal(_: Any?) {
-        sync.perform(.openTerminal)
-    }
-
-    /// Back from the terminal (or anywhere): what happened there shows, a rebase finished or
-    /// aborted there included (#45 review).
     func windowDidBecomeKey(_: Notification) {
         sync.perform(.refresh)
-    }
-}
-
-extension GitSyncWindowController: NSTableViewDataSource, NSTableViewDelegate {
-    func numberOfRows(in _: NSTableView) -> Int {
-        renderedOutgoing.count
-    }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let column = tableColumn, row < renderedOutgoing.count else {
-            return nil
-        }
-        let commit = renderedOutgoing[row]
-        let label = (tableView.makeView(withIdentifier: column.identifier, owner: self) as? NSTextField)
-            ?? NSTextField(labelWithString: "")
-        label.identifier = column.identifier
-        label.lineBreakMode = .byTruncatingTail
-        label.font = column.identifier.rawValue == "hash"
-            ? .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-            : .systemFont(ofSize: NSFont.smallSystemFontSize)
-        label.stringValue = switch column.identifier.rawValue {
-        case "subject": commit.subject
-        case "author": commit.author
-        case "date": dateFormatter.string(from: commit.date)
-        default: String(commit.hash.prefix(10))
-        }
-        return label
     }
 }

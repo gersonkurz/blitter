@@ -94,7 +94,7 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 | `git-status-colors` | Working copy colors & Git column | `cross-platform` | Colors tracked clean (green), modified (red), ahead/behind (orange) items and parent folders; Git column shows status and `↑N ↓M`. Disabled completely when `[files].git_colors = false`. | ✓ | ✓ |
 | `git-log` | Git Log (`git-log`) | `cross-platform` | Commit history for repo/folder, filterable by message/author/hash, changed files list, revision export for diffing. | ✓ | ✓ |
 | `git-commit` | Git Commit (`git-commit`) & Git Diff (`git-diff`) | `cross-platform` | Changed + untracked files with checkboxes, inline syntax-colored unified diff preview, Revert/Discard changes (Trash for untracked), Amend last commit, commit message, Commit and Commit & Push, plus standalone `Git Diff…` working-tree viewer. | ✓ | ✓ |
-| `git-sync` | Git Sync (`git-sync`) | `cross-platform` | Branch, upstream, ahead/behind, Fetch, Pull (rebase), Fetch & Rebase, Push (never `--force`), Abort Rebase. | ✓ | ✓ |
+| `git-sync` | Git Sync (`git-sync`) & Branch/Merge Manager | `cross-platform` | Branch & remote-tracking switcher, Create/Rename/Delete/Merge branch, remote URL, upstream, ahead/behind, Outgoing & Incoming commits, Fetch, Pull (rebase), Pull (merge), Fetch & Rebase, Push (never `--force`), Abort Rebase & Abort Merge. | ✓ | ✓ |
 | `git-clone` | Git Clone (`git-clone`) | `cross-platform` | Clones repository URL/path as a background job, auto-derives folder name. | ✓ | ✓ |
 | `git-clean` | Git Clean (`git-clean`) | `cross-platform` | Previews `git clean -n` (`-d`, `-x` toggles), moves exact previewed list to Trash/Recycle Bin or permanent delete. | ✓ | ✓ |
 
