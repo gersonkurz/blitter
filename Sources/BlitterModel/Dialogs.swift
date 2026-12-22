@@ -24,6 +24,8 @@ public struct DialogRequest: Equatable, Sendable {
     public static let gitClean = "git-clean"
     /// Manage stashes of a working copy (#157).
     public static let gitStash = "git-stash"
+    /// Show line-by-line git blame for a tracked file (#158).
+    public static let gitBlame = "git-blame"
 }
 
 extension Workspace {

@@ -18,7 +18,7 @@ struct ContextMenuSettingsTests {
             "batch-rename",
             "move-to-trash",
             "delete-immediately",
-            "compare-files", "git-log", "git-diff", "git-commit", "git-sync", "git-stash", "git-clean",
+            "compare-files", "git-log", "git-diff", "git-blame", "git-commit", "git-sync", "git-stash", "git-clean",
             "reveal-in-finder", "add-to-favorites",
             "open-in-terminal",
             "open-in-code",

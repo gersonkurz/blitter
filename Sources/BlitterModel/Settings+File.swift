@@ -104,7 +104,7 @@ public extension Settings {
         # reveal-in-finder, move-to-trash, delete-immediately,
         # delete-immediately-without-asking, new-folder, folder-sizes, copy-folder-path, add-to-favorites,
         # compare-files, compare-folders, undo, eject, toggle-hidden-files, toggle-drag-copies, refresh,
-        # git-clone, git-log, git-diff, git-commit, git-sync, git-stash and git-clean (inside a working copy), and the
+        # git-clone, git-log, git-diff, git-blame, git-commit, git-sync, git-stash and git-clean (working copy), and
         # tools above.
         [context_menu]
         # For the clicked or selected items.

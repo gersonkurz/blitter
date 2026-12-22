@@ -14,6 +14,20 @@ public struct GitHistoryAccess: Sendable {
     /// Unified diff of a changed file in a commit (#155).
     public var diff: @Sendable (_ root: String, _ commit: GitCommit, _ change: GitChange,
                                 _ cancelled: CancellationFlag) -> String?
+    /// Scoped log supporting `--all` and explicit ref selection (#158). Nil falls back to `log`.
+    public var logScoped: (@Sendable (_ root: String, _ path: String?, _ ref: String?, _ allBranches: Bool,
+                                      _ cancelled: CancellationFlag) -> [GitCommit]?)?
+    /// Local/remote branches and tags for the Git Log ref picker (#158).
+    public var refs: @Sendable (_ root: String, _ cancelled: CancellationFlag) -> [String]
+    public var createBranch: @Sendable (_ root: String, _ name: String, _ hash: String,
+                                        _ switchTo: Bool) -> (ok: Bool, output: String)
+    public var createTag: @Sendable (_ root: String, _ name: String, _ hash: String,
+                                     _ message: String?) -> (ok: Bool, output: String)
+    public var revertCommit: @Sendable (_ root: String, _ hash: String) -> (ok: Bool, output: String)
+    public var resetBranch: @Sendable (_ root: String, _ hash: String,
+                                       _ mode: GitResetMode) -> (ok: Bool, output: String)
+    public var diffCommits: @Sendable (_ root: String, _ older: String, _ newer: String,
+                                       _ cancelled: CancellationFlag) -> String?
 
     public static let real = GitHistoryAccess(
         log: { Git.log(of: $0, path: $1, cancelled: $2) },
@@ -21,7 +35,14 @@ public struct GitHistoryAccess: Sendable {
         contents: { Git.contents(of: $1, at: $2, in: $0, cancelled: $3) },
         message: { Git.message(of: $1, in: $0, cancelled: $2) },
         cherryPick: { Git.cherryPick($1, in: $0) },
-        diff: { Git.commitFileDiff(of: $2, in: $0, commit: $1, cancelled: $3) }
+        diff: { Git.commitFileDiff(of: $2, in: $0, commit: $1, cancelled: $3) },
+        logScoped: { Git.log(of: $0, path: $1, ref: $2, allBranches: $3, cancelled: $4) },
+        refs: { Git.branchesAndTags(in: $0, cancelled: $1) },
+        createBranch: { Git.createBranch(named: $1, at: $2, switchTo: $3, in: $0) },
+        createTag: { Git.createTag(named: $1, at: $2, message: $3, in: $0) },
+        revertCommit: { Git.revertCommit($1, in: $0) },
+        resetBranch: { Git.resetBranch(to: $1, mode: $2, in: $0) },
+        diffCommits: { Git.diffBetweenCommits($1, $2, in: $0, cancelled: $3) }
     )
 
     public init(log: @escaping @Sendable (String, String?, CancellationFlag) -> [GitCommit]?,
@@ -31,6 +52,21 @@ public struct GitHistoryAccess: Sendable {
                 cherryPick: @escaping @Sendable (String, [String]) -> (Bool, String) = { _, _ in (false, "") },
                 diff: @escaping @Sendable (String, GitCommit, GitChange, CancellationFlag) -> String? = { _, _, _, _ in
                     nil
+                },
+                logScoped: (@Sendable (String, String?, String?, Bool, CancellationFlag) -> [GitCommit]?)? = nil,
+                refs: @escaping @Sendable (String, CancellationFlag) -> [String] = { _, _ in [] },
+                createBranch: @escaping @Sendable (String, String, String, Bool) -> (Bool, String) = { _, _, _, _ in
+                    (false, "")
+                },
+                createTag: @escaping @Sendable (String, String, String, String?) -> (Bool, String) = { _, _, _, _ in
+                    (false, "")
+                },
+                revertCommit: @escaping @Sendable (String, String) -> (Bool, String) = { _, _ in (false, "") },
+                resetBranch: @escaping @Sendable (String, String, GitResetMode) -> (Bool, String) = { _, _, _ in
+                    (false, "")
+                },
+                diffCommits: @escaping @Sendable (String, String, String, CancellationFlag) -> String? = { _, _, _, _ in
+                    nil
                 })
     {
         self.log = log
@@ -39,6 +75,13 @@ public struct GitHistoryAccess: Sendable {
         self.message = message
         self.cherryPick = cherryPick
         self.diff = diff
+        self.logScoped = logScoped
+        self.refs = refs
+        self.createBranch = createBranch
+        self.createTag = createTag
+        self.revertCommit = revertCommit
+        self.resetBranch = resetBranch
+        self.diffCommits = diffCommits
     }
 }
 

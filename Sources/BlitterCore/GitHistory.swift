@@ -8,13 +8,16 @@ public struct GitCommit: Equatable, Sendable {
     public let author: String
     public let date: Date
     public let subject: String
+    /// Branch and tag ref decorations (`%D`), e.g. `["HEAD -> main", "origin/main", "tag: v0.6.0"]` (#158).
+    public let refs: [String]
 
-    public init(hash: String, parent: String?, author: String, date: Date, subject: String) {
+    public init(hash: String, parent: String?, author: String, date: Date, subject: String, refs: [String] = []) {
         self.hash = hash
         self.parent = parent
         self.author = author
         self.date = date
         self.subject = subject
+        self.refs = refs
     }
 }
 
@@ -35,15 +38,25 @@ public struct GitChange: Equatable, Sendable {
 /// A working copy's history (#42). Everything here runs git: call it off the main thread.
 public extension Git {
     /// The latest `limit` commits, newest first, of the working copy or of `path` in it.
-    static func log(of root: String, path: String? = nil, limit: Int = 20000, git: String? = executable,
-                    timeout: TimeInterval = 30, cancelled: CancellationFlag = CancellationFlag()) -> [GitCommit]?
+    static func log(of root: String, path: String? = nil, ref: String? = nil, allBranches: Bool = false,
+                    limit: Int = 20000, git: String? = executable, timeout: TimeInterval = 30,
+                    cancelled: CancellationFlag = CancellationFlag()) -> [GitCommit]?
     {
         guard let git else {
             return nil
         }
         // A name is a name: "a*.txt" must not match "abc.txt" (#42 review).
-        let arguments = ["--literal-pathspecs", "log", "-z", "--format=%H%x1f%P%x1f%an%x1f%at%x1f%s",
-                         "-n", String(limit), "--"] + (path.map { [$0] } ?? [])
+        var arguments = ["--literal-pathspecs", "log", "-z", "--format=%H%x1f%P%x1f%an%x1f%at%x1f%D%x1f%s",
+                         "-n", String(limit)]
+        if allBranches {
+            arguments.append("--all")
+        } else if let ref, !ref.isEmpty {
+            arguments.append(ref)
+        }
+        arguments.append("--")
+        if let path {
+            arguments.append(path)
+        }
         return run(git, arguments, in: root, until: Date().addingTimeInterval(timeout), cancelled: cancelled)
             .map(parseLog)
     }
@@ -193,12 +206,24 @@ public extension Git {
                 // swiftlint:disable:next optional_data_string_conversion
                 String(decoding: $0, as: UTF8.self)
             }
-            guard fields.count == 5, !fields[0].isEmpty, let seconds = TimeInterval(fields[3]) else {
+            guard fields.count == 5 || fields.count == 6, !fields[0].isEmpty,
+                  let seconds = TimeInterval(fields[3])
+            else {
                 return nil
             }
             let parent = fields[1].split(separator: " ").first.map(String.init)
+            let refs: [String]
+            let subject: String
+            if fields.count == 6 {
+                refs = fields[4].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                subject = fields[5]
+            } else {
+                refs = []
+                subject = fields[4]
+            }
             return GitCommit(hash: fields[0], parent: parent, author: fields[2],
-                             date: Date(timeIntervalSince1970: seconds), subject: fields[4])
+                             date: Date(timeIntervalSince1970: seconds), subject: subject, refs: refs)
         }
     }
 

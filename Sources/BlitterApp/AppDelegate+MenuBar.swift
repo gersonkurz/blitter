@@ -203,7 +203,9 @@ extension AppDelegate {
 
     func makeGitMenu() -> NSMenu {
         let gitMenu = NSMenu(title: "Git")
-        for id in ["git-log", "git-diff", "git-commit", "git-sync", "git-stash", "git-clone", "git-clean"] {
+        for id in ["git-log", "git-diff", "git-blame", "git-commit", "git-sync", "git-stash", "git-clone",
+                   "git-clean"]
+        {
             addActionItem(to: gitMenu, id, key: "", modifiers: [])
         }
         return gitMenu

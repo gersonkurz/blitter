@@ -14,6 +14,8 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
     /// The lists' lines or stripes, as the settings say when the window opens (#91).
     let rows: Palette
     let filterField = NSSearchField()
+    let allBranchesCheck = NSButton(checkboxWithTitle: "All Branches", target: nil, action: nil)
+    let refPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     let statusLabel = NSTextField(labelWithString: "")
     let commitsTable = ActivatingTableView()
     let changesTable = ActivatingTableView()
@@ -26,8 +28,9 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
     var scrollMonitor: Any?
     private var renderedMessage: String?
     var renderedCommits: [GitCommit] = []
+    private var renderedRefs: [String] = []
     private var renderedChanges: [GitChange]? = []
-    private var isRendering = false
+    var isRendering = false
     private let dateFormatter: DateFormatter
 
     init(workspace: Workspace, path: String, access: GitHistoryAccess = .real) {
@@ -64,8 +67,14 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         filterField.placeholderString = "Filter (text, \"phrase\", -exclude, author:, hash:, date>=)"
         filterField.sendsSearchStringImmediately = true
         filterField.delegate = self
+        allBranchesCheck.target = self
+        allBranchesCheck.action = #selector(allBranchesToggled(_:))
+        refPopup.target = self
+        refPopup.action = #selector(refSelectionChanged(_:))
+        refPopup.addItem(withTitle: "HEAD")
         statusLabel.textColor = .secondaryLabelColor
         configureTables()
+        commitsTable.menu = makeCommitsContextMenu()
         let messageScroll = makeMessagePane()
 
         let bottomSplit = NSSplitView()
@@ -82,23 +91,22 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         split.addArrangedSubview(bottomSplit)
         split.setHoldingPriority(.defaultLow - 1, forSubviewAt: 0)
 
+        let topBar = NSStackView(views: [filterField, allBranchesCheck, refPopup, statusLabel, NSView(),
+                                         cherryPickButton, compareCommitButton])
+        topBar.spacing = 8
+        filterField.widthAnchor.constraint(equalToConstant: 280).isActive = true
+        refPopup.widthAnchor.constraint(lessThanOrEqualToConstant: 150).isActive = true
+
         let root = NSView()
-        for view in [filterField, statusLabel, cherryPickButton, compareCommitButton, split] {
+        for view in [topBar, split] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            filterField.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
-            filterField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            filterField.widthAnchor.constraint(equalToConstant: 360),
-            statusLabel.centerYAnchor.constraint(equalTo: filterField.centerYAnchor),
-            statusLabel.leadingAnchor.constraint(equalTo: filterField.trailingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: cherryPickButton.leadingAnchor, constant: -10),
-            cherryPickButton.centerYAnchor.constraint(equalTo: filterField.centerYAnchor),
-            cherryPickButton.trailingAnchor.constraint(equalTo: compareCommitButton.leadingAnchor, constant: -8),
-            compareCommitButton.centerYAnchor.constraint(equalTo: filterField.centerYAnchor),
-            compareCommitButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            split.topAnchor.constraint(equalTo: filterField.bottomAnchor, constant: 10),
+            topBar.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            topBar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            topBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            split.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 10),
             split.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             split.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             split.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -205,6 +213,8 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
             ?? (log.isPreparingComparison ? "Writing the commit's files for the diff tool…" : status)
         compareCommitButton.isEnabled = log.selected != nil && !log.isPreparingComparison
         cherryPickButton.isEnabled = log.selected != nil && !log.isBusy
+        allBranchesCheck.state = log.allBranches ? .on : .off
+        renderRefPopup()
         let message = log.selected == nil ? "" : log.message ?? ""
         if message != renderedMessage {
             renderedMessage = message
@@ -235,8 +245,25 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
                             : "No textual diff available.")
     }
 
-    // MARK: Input
+    private func renderRefPopup() {
+        if log.availableRefs != renderedRefs {
+            renderedRefs = log.availableRefs
+            refPopup.removeAllItems()
+            refPopup.addItem(withTitle: "HEAD")
+            refPopup.addItems(withTitles: renderedRefs)
+        }
+        refPopup.isEnabled = !log.allBranches && !renderedRefs.isEmpty
+        if let ref = log.selectedRef, renderedRefs.contains(ref) {
+            refPopup.selectItem(withTitle: ref)
+        } else {
+            refPopup.selectItem(at: 0)
+        }
+    }
+}
 
+// MARK: Input
+
+extension GitLogWindowController {
     func controlTextDidChange(_: Notification) {
         log.perform(.filter(filterField.stringValue))
     }
@@ -255,17 +282,17 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
     }
 
     /// A double-click on a commit: the whole commit (#89). Not on the header.
-    @objc private func compareCommitClicked(_: Any?) {
+    @objc func compareCommitClicked(_: Any?) {
         if commitsTable.clickedRow >= 0 {
             log.perform(.compareCommit)
         }
     }
 
-    @objc private func compareCommit(_: Any?) {
+    @objc func compareCommit(_: Any?) {
         log.perform(.compareCommit)
     }
 
-    @objc private func cherryPickSelected(_: Any?) {
+    @objc func cherryPickSelected(_: Any?) {
         let hashes = selectedCommitHashes()
         guard !hashes.isEmpty else { return }
         log.perform(.cherryPick(hashes))
@@ -280,11 +307,11 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         log.perform(.sort(column, ascending: descriptor.ascending))
     }
 
-    @objc private func compareClicked(_: Any?) {
+    @objc func compareClicked(_: Any?) {
         compare(row: changesTable.clickedRow)
     }
 
-    private func compareSelected() {
+    func compareSelected() {
         compare(row: changesTable.selectedRow)
     }
 
@@ -309,10 +336,14 @@ extension GitLogWindowController {
         }
         let cell = table.makeView(withIdentifier: column.identifier, owner: nil) as? NSTableCellView
             ?? Self.makeCell(column.identifier)
-        cell.textField?.stringValue = text(table, column.identifier.rawValue, row)
-        cell.textField?.font = column.identifier.rawValue == "hash"
-            ? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
-            : .systemFont(ofSize: fontSize)
+        if table === commitsTable, column.identifier.rawValue == "subject", row < renderedCommits.count {
+            cell.textField?.attributedStringValue = formattedSubject(for: renderedCommits[row])
+        } else {
+            cell.textField?.stringValue = text(table, column.identifier.rawValue, row)
+            cell.textField?.font = column.identifier.rawValue == "hash"
+                ? .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+                : .systemFont(ofSize: fontSize)
+        }
         return cell
     }
 

@@ -31,4 +31,9 @@ extension EditorPaneController {
         applyThemeAndLexer()
         updateStatusBar()
     }
+
+    @objc func gitBlameClicked(_: Any?) {
+        guard let path = activeTab?.path else { return }
+        workspace.perform(.present(DialogRequest(kind: DialogRequest.gitBlame, path: path)))
+    }
 }

@@ -39,6 +39,20 @@ public final class GitLog {
         case compareCommit
         /// Cherry-pick one or more commits into the current branch.
         case cherryPick([String])
+        /// Toggle `--all` branches view in Git Log (#158).
+        case setAllBranches(Bool)
+        /// View history of a specific branch/tag ref (nil = current HEAD) (#158).
+        case setRef(String?)
+        /// Create a branch at a commit (#158).
+        case createBranch(name: String, commit: String, switchTo: Bool)
+        /// Create a tag at a commit (#158).
+        case createTag(name: String, commit: String, message: String?)
+        /// Revert a commit (`git revert --no-edit`) (#158).
+        case revertCommit(String)
+        /// Reset the current branch to a commit (#158).
+        case resetBranch(commit: String, mode: GitResetMode)
+        /// Compare two commits inline via unified diff (#158).
+        case compareTwoCommits(older: String, newer: String)
     }
 
     /// How many commits are read, newest first.
@@ -54,14 +68,17 @@ public final class GitLog {
     public private(set) var filter = ""
     public private(set) var sortColumn: SortColumn?
     public private(set) var sortAscending = false
+    public private(set) var allBranches = false
+    public private(set) var selectedRef: String?
+    public private(set) var availableRefs: [String] = []
     public private(set) var selected: GitCommit?
-    /// Feedback from the last cherry-pick, cleared on the next action.
-    public private(set) var notice: String?
+    /// Feedback from the last commit action, cleared on the next action.
+    public var notice: String?
     /// The files `selected` changed; nil while they are read.
     public private(set) var changes: [GitChange]? = []
     /// The selected changed file and its inline unified diff (#155).
     public private(set) var selectedChange: GitChange?
-    public private(set) var diffText: String?
+    public var diffText: String?
     /// `selected`'s whole message (#89); nil while it is read, or if it could not be.
     public private(set) var message: String?
     /// Whether the whole commit is being written out for the diff tool (#89).
@@ -70,11 +87,11 @@ public final class GitLog {
     /// (#89 review): a comparison then reads them itself, never shows an empty commit.
     private var changesFailed = false
     /// Why the last comparison could not be shown, until the next one.
-    public private(set) var problem: String?
+    public var problem: String?
     public var onChange: (() -> Void)?
 
-    private let workspace: Workspace
-    private let access: GitHistoryAccess
+    let workspace: Workspace
+    let access: GitHistoryAccess
     private let work = BackgroundWork()
 
     public init(workspace: Workspace, path: String, access: GitHistoryAccess = .real) {
@@ -107,24 +124,40 @@ public final class GitLog {
         case let .compare(change): compare(change)
         case .compareCommit: compareCommit()
         case let .cherryPick(hashes): runCherryPick(hashes)
+        case let .setAllBranches(all): setAllBranches(all)
+        case let .setRef(ref): setRef(ref)
+        case let .createBranch(name, hash, switchTo):
+            runCreateBranch(name: name, at: hash, switchTo: switchTo)
+        case let .createTag(name, hash, message):
+            runCreateTag(name: name, at: hash, message: message)
+        case let .revertCommit(hash): runRevertCommit(hash)
+        case let .resetBranch(hash, mode): runResetBranch(to: hash, mode: mode)
+        case let .compareTwoCommits(older, newer): runCompareTwoCommits(older: older, newer: newer)
         }
     }
 
     // MARK: Reading
 
-    private func load() {
+    func load() {
         guard let root else {
             status = .failed("“\(path)” is not in a git working copy.")
             return
         }
-        let (access, relative) = (access, relativePath)
-        run("log") { cancelled in
-            access.log(root, relative, cancelled)
-        } then: { [weak self] commits in
+        let (access, relative, ref, all) = (access, relativePath, selectedRef, allBranches)
+        run("log") { cancelled -> (commits: [GitCommit]?, refs: [String]) in
+            let loaded: [GitCommit]? = if let scoped = access.logScoped {
+                scoped(root, relative, ref, all, cancelled)
+            } else {
+                access.log(root, relative, cancelled)
+            }
+            let refs = cancelled.isSet ? [] : access.refs(root, cancelled)
+            return (loaded, refs)
+        } then: { [weak self] result in
             guard let self else {
                 return
             }
-            guard let commits else {
+            availableRefs = result.refs
+            guard let commits = result.commits else {
                 status = .failed("The history could not be read.")
                 return
             }
@@ -132,6 +165,20 @@ public final class GitLog {
             status = .loaded(truncated: commits.count >= Self.limit)
             setFilter(filter, force: true)
         }
+    }
+
+    private func setAllBranches(_ all: Bool) {
+        guard all != allBranches else { return }
+        allBranches = all
+        if all { selectedRef = nil }
+        load()
+    }
+
+    private func setRef(_ ref: String?) {
+        guard ref != selectedRef else { return }
+        selectedRef = ref
+        if ref != nil { allBranches = false }
+        load()
     }
 
     private func setFilter(_ text: String, force: Bool = false) {
@@ -152,31 +199,6 @@ public final class GitLog {
         sortColumn = column
         sortAscending = ascending
         setFilter(filter, force: true)
-    }
-
-    private func runCherryPick(_ hashes: [String]) {
-        guard let root, !hashes.isEmpty else {
-            return
-        }
-        problem = nil
-        notice = "Cherry-picking \(hashes.count) commit\(hashes.count == 1 ? "" : "s")…"
-        onChange?()
-        let access = access
-        run("cherry-pick") { _ in
-            access.cherryPick(root, hashes)
-        } then: { [weak self] result in
-            guard let self else {
-                return
-            }
-            if result.ok {
-                problem = nil
-                notice = "Cherry-picked \(hashes.count) commit\(hashes.count == 1 ? "" : "s")."
-                load()
-            } else {
-                notice = nil
-                problem = result.output.isEmpty ? "Cherry-pick failed." : "Cherry-pick failed: \(result.output)"
-            }
-        }
     }
 
     private func selectChange(_ change: GitChange?) {

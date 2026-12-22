@@ -67,17 +67,23 @@ All three are in the context menus, inside a working copy. They act on the one s
 or on the side's folder when nothing is selected. With several items selected they are not
 offered: select one, or clear the selection for the folder.
 
-- **Git Log…**: the commits, newest first, with sortable columns, `Ctrl` + mouse wheel font zoom,
-  and smart filter syntax (`"phrase"`, `-exclude`, `author:`, `msg:`, `hash:`, `date>=`, `date<`).
-  Select a commit to see its whole message and the files it changed, and select a changed file to
-  preview its syntax-colored unified diff inline; a double-click (or **Return**) on a file opens it
-  before and after in the [compare tool](file-operations.md#compare). A
-  double-click (or **Return**) on the commit, or **Compare Commit**, shows the whole commit there:
-  two folders with the files it changed, before and after. Select one or more commits and click
-  **Cherry-Pick** to apply them onto the current branch in chronological order. For a file or a
-  folder, the log shows only the commits that changed it.
+- **Git Log…**: the commits, newest first, with colored branch and tag badges (`[HEAD -> main]`,
+  `[origin/main]`, `[tag: …]`), an **All Branches** toggle and branch/tag selector, sortable
+  columns, `Ctrl` + mouse wheel font zoom, and smart filter syntax (`"phrase"`, `-exclude`,
+  `author:`, `msg:`, `hash:`, `date>=`, `date<`). Select a commit to see its whole message and the
+  files it changed, and select a changed file to preview its syntax-colored unified diff inline; a
+  double-click (or **Return**) on a file opens it before and after in the
+  [compare tool](file-operations.md#compare). A double-click (or **Return**) on the commit, or
+  **Compare Commit**, shows the whole commit there: two folders with the files it changed, before
+  and after. Right-click commits for **Compare Two Selected Commits**, **Create Branch Here…**,
+  **Create Tag Here…**, **Revert Commit…**, **Reset Branch Here…** (`Soft` / `Mixed` / `Hard`),
+  **Cherry-Pick**, **Copy Commit Hash**, and **Copy Commit Message**. For a file or a folder, the
+  log shows only the commits that changed it.
 - **Git Diff…**: opens a standalone syntax-colored unified diff window for the selected file or
   folder's working-tree changes against `HEAD`, with **Refresh** and **Open Git Commit…**.
+- **Git Blame…**: shows line-by-line `git blame` annotations (line number, commit hash, author,
+  date, and code) for a tracked file from the file list, Git menu, or editor context menu, with
+  live filtering, **Open in Editor** at the selected line, and **Show Commit in Log**.
 - **Git Commit…**: the changed and untracked files, each with a checkbox and an inline
   syntax-colored diff preview for the selected file. **Space** checks or unchecks the selected
   files; **Check All** and **Uncheck All** do all of them; **Revert…** discards changes in the

@@ -353,10 +353,13 @@ extension EditorPaneController {
         _ = add("Save", #selector(saveClicked(_:)))
         _ = add("Save As…", #selector(saveAsClicked(_:)))
         _ = add("Save a Copy…", #selector(saveCopyClicked(_:)))
-        if activeTab?.path != nil {
+        if let path = activeTab?.path {
             _ = add("Revert", #selector(revertClicked(_:)))
             _ = add("Copy Path", #selector(copyPathClicked(_:)))
             _ = add("Reveal in Finder", #selector(revealActiveDocument(_:)))
+            if workspace.workingCopyRoot(containing: path) != nil {
+                _ = add("Git Blame…", #selector(gitBlameClicked(_:)))
+            }
         }
         _ = add("Open Selected Filename", #selector(openSelectedFilenameClicked(_:)))
         menu.addItem(.separator())
