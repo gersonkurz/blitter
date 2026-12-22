@@ -77,7 +77,12 @@ public extension Workspace {
         -> JSONValue
     {
         switch method {
-        case "hello": ["app": "Blitter", "protocol": 1]
+        case "hello": [
+                "app": "Blitter",
+                "protocol": 1,
+                "platform": "macos",
+                "version": .string(Self.appVersion),
+            ]
         case "state": automationState
         case "listing": try listing(params)
         case "actions": try actionList(params)
@@ -95,11 +100,19 @@ public extension Workspace {
 // MARK: Reading and viewing
 
 extension Workspace {
+    private static var appVersion: String {
+        (Bundle(for: Workspace.self).infoDictionary?["CFBundleShortVersionString"] as? String)
+            ?? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+            ?? "0.6.0"
+    }
+
     var automationState: JSONValue {
         [
             "activeSide": .string(Self.name(of: activeSide)),
             "showsHiddenFiles": .bool(showsHiddenFiles),
             "dragDrop": .string(dragDrop.rawValue),
+            "splitLayout": .string(Self.splitLayoutName(splitLayout)),
+            "splitRatio": .number(splitRatio),
             "sides": ["left": sideJSON(.left), "right": sideJSON(.right)],
         ]
     }
@@ -109,6 +122,9 @@ extension Workspace {
         var object: [String: JSONValue] = [
             "location": .string(state.location),
             "listedLocation": .string(state.entriesLocation),
+            "paneMode": .string(paneMode(of: side).rawValue),
+            "tabs": .number(Double(tabCount(of: side))),
+            "activeTab": .number(Double(activeTabIndex(of: side))),
             "selection": .array(state.selection.sorted().map(JSONValue.string)),
             "sort": ["column": .string(state.sort.column.rawValue), "ascending": .bool(state.sort.ascending)],
             "items": .number(Double(state.visibleEntries.count)),
@@ -226,6 +242,14 @@ extension Workspace {
 
     static func name(of side: Side) -> String {
         side == .left ? "left" : "right"
+    }
+
+    static func splitLayoutName(_ layout: SplitLayoutMode) -> String {
+        switch layout {
+        case .dual: "dual"
+        case .singleLeft: "single_left"
+        case .singleRight: "single_right"
+        }
     }
 
     static func kindName(_ kind: DirectoryEntry.Kind) -> String {

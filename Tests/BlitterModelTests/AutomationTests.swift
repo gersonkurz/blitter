@@ -32,7 +32,9 @@ struct AutomationTests {
     @Test func framingAndErrors() async throws {
         let sides = try await makeSides()
         let workspace = sides.workspace
-        #expect(try await call(workspace, "hello")["result"] == ["app": "Blitter", "protocol": 1])
+        let hello = try await call(workspace, "hello")["result"]
+        #expect(hello?["app"] == "Blitter" && hello?["protocol"] == 1 && hello?["platform"] == "macos")
+        #expect(hello?["version"]?.string?.isEmpty == false)
         #expect(try await call(workspace, "hello", id: "x")["id"] == "x")
         func raw(_ line: String) async -> String? {
             await workspace.handleAutomation(line, client: "test")
@@ -64,8 +66,23 @@ struct AutomationTests {
         let workspace = sides.workspace
         let state = try await call(workspace, "state")["result"]
         #expect(state?["activeSide"] == "left")
+        #expect(state?["splitLayout"] == "dual")
+        #expect(state?["splitRatio"] == .number(0.5))
         #expect(state?["sides"]?["left"]?["location"]?.string == sides.left)
+        #expect(state?["sides"]?["left"]?["paneMode"] == "files")
+        #expect(state?["sides"]?["left"]?["tabs"] == 1 && state?["sides"]?["left"]?["activeTab"] == 0)
         #expect(state?["sides"]?["left"]?["status"] == "loaded" && state?["sides"]?["left"]?["items"] == 4)
+
+        workspace.perform(.newTab(.left))
+        workspace.perform(.setPaneMode(.right, .editor))
+        workspace.perform(.setSplitLayout(.singleLeft))
+        let updatedState = try await call(workspace, "state")["result"]
+        #expect(updatedState?["splitLayout"] == "single_left")
+        #expect(updatedState?["sides"]?["left"]?["tabs"] == 2 && updatedState?["sides"]?["left"]?["activeTab"] == 1)
+        #expect(updatedState?["sides"]?["right"]?["paneMode"] == "editor")
+        workspace.perform(.closeTab(.left))
+        workspace.perform(.setPaneMode(.right, .files))
+        workspace.perform(.setSplitLayout(.dual))
 
         let page = try await call(workspace, "listing", ["side": "left", "offset": 1, "limit": 2])["result"]
         #expect(page?["total"] == 4 && page?["entries"]?.array?.compactMap { $0["name"]?.string } == ["a.txt", "b.txt"])

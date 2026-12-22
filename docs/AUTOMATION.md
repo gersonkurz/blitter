@@ -31,8 +31,8 @@ its MCP server and the Python package all talk to Blitter this way (#27, #58).
 
 | Method | Params | Result |
 |---|---|---|
-| `hello` | | `{"app": "Blitter", "protocol": 1}` |
-| `state` | | `activeSide`, `showsHiddenFiles`, `sides.left` / `sides.right` (see below) |
+| `hello` | | `{"app": "Blitter", "protocol": 1, "platform": "macos" \| "windows", "version": "<VERSION>"}` |
+| `state` | | `activeSide`, `showsHiddenFiles`, `dragDrop`, `splitLayout` (`dual`, `single_left`, `single_right`), `splitRatio`, `sides.left` / `sides.right` (see below) |
 | `listing` | `side`, `offset` (0), `limit` (1000, at most 5000) | `location`, `total`, `offset`, `entries`: `name`, `kind` (`file`, `folder`, `link`, `other`), `size`, `modified` (ISO 8601), `hidden`, and `folderSize` once measured |
 | `actions` | `side` | the actions offered here: `id`, `title`, `effect`, `runnable` (on that side, now) |
 | `navigate` | `side`, `path` | the side (as in `state`) once the folder was read (or failed), at most 30 s later |
@@ -45,6 +45,8 @@ its MCP server and the Python package all talk to Blitter this way (#27, #58).
 **A side** in `state` and `navigate`:
 - `location`: where it is going;
 - `listedLocation`: what the listing shows;
+- `paneMode` (`files`, `editor`);
+- `tabs` (tab count) and `activeTab` (0-based index);
 - `status` (`loading`, `loaded`, `failed`), with `error` when it failed;
 - `selection` (names);
 - `sort` (`column`, `ascending`);
