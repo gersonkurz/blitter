@@ -26,6 +26,23 @@ extension MainWindowController {
         editorFilterPanel.targetProvider = { [weak self] in self?.targetEditorController() }
     }
 
+    /// Whether either side's integrated editor has unsaved changes (#133).
+    var hasDirtyEditorTabs: Bool {
+        sideControllers.contains { $0.editorController.hasDirtyTabs }
+    }
+
+    /// Prompts to save/discard dirty tabs in both sides' editors; returns false if cancelled (#133).
+    func confirmClosingDirtyEditors() -> Bool {
+        for sideController in sideControllers where !sideController.editorController.confirmClosingDirtyTabs() {
+            return false
+        }
+        return true
+    }
+
+    func windowShouldClose(_: NSWindow) -> Bool {
+        confirmClosingDirtyEditors()
+    }
+
     /// The editor controller that receives Find/Replace/Save/Filter commands: the active side if it
     /// is in `.editor` mode, otherwise the opposite side if that one is in `.editor` mode.
     func targetEditorController() -> EditorPaneController? {

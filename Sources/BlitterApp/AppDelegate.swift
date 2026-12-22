@@ -173,8 +173,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let active = workspace.state(of: workspace.activeSide)
-        // While text is edited (path field, a name), keys such as ⌘⌫ belong to the text.
-        let isEditingText = NSApp.keyWindow?.firstResponder is NSText
+        // While text is edited (path field, inline rename, or Scintilla editor), keys such as
+        // ⌘⌫ and Tab belong to the text view, not the file list.
+        let isEditingText = Self.isEditingText(responder: NSApp.keyWindow?.firstResponder)
         switch menuItem.action {
         case #selector(runAction(_:)):
             guard let id = menuItem.representedObject as? String else {
@@ -183,6 +184,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             menuItem.state = workspace.isOn(id) == true ? .on : .off // #88: e.g. Show Hidden Files
             menuItem.title = workspace.menuTitle(id, on: workspace.activeSide) // #109: Always Open .md Files With
             return !isEditingText && workspace.canRun(id, on: workspace.activeSide)
+        case #selector(switchActiveSide(_:)):
+            return !isEditingText
         case #selector(toggleHiddenFiles(_:)):
             menuItem.state = workspace.showsHiddenFiles ? .on : .off
             return true

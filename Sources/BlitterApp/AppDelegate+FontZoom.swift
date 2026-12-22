@@ -22,8 +22,34 @@ extension AppDelegate {
     /// is written first. The main thread stays free meanwhile; a save that hangs (a stalled
     /// network home) is given up after a few seconds.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Self.quit(workspace, quitting: { [windows] in windows.isQuitting = true },
-                  reply: { sender.reply(toApplicationShouldTerminate: $0) })
+        guard Self.canCloseEditors(in: windows.controllers) else {
+            return .terminateCancel
+        }
+        return Self.quit(workspace, quitting: { [windows] in windows.isQuitting = true },
+                         reply: { sender.reply(toApplicationShouldTerminate: $0) })
+    }
+
+    /// Whether `responder` is an AppKit text view or inside a Scintilla editor host (#133).
+    static func isEditingText(responder: NSResponder?) -> Bool {
+        if responder is NSText {
+            return true
+        }
+        var view = responder as? NSView
+        while let current = view {
+            if current is BlitterScintillaHost {
+                return true
+            }
+            view = current.superview
+        }
+        return false
+    }
+
+    /// Prompts to save or discard dirty editor tabs across all open main windows (#133).
+    static func canCloseEditors(in controllers: [MainWindowController]) -> Bool {
+        for controller in controllers where !controller.confirmClosingDirtyEditors() {
+            return false
+        }
+        return true
     }
 
     /// The questions on quit (#112); tests answer them.

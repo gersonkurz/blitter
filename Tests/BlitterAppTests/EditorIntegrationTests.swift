@@ -200,4 +200,47 @@ struct EditorIntegrationTests {
         #expect(titles.contains("Word Wrap"))
         #expect(titles.contains("Save"))
     }
+
+    @Test func scintillaFocusBlocksFileListShortcutsAndDirtyTabsGuardClose() throws {
+        let workspace = Workspace(initialLocation: NSTemporaryDirectory(), home: NSHomeDirectory(),
+                                  lister: { _ in [] }, directoryCheck: { _ in false }, volumes: { [] },
+                                  watcher: FakeWatcher.factory)
+        let windowController = MainWindowController(workspace: workspace)
+        let window = try #require(windowController.window)
+        windowController.showWindow(nil)
+        defer { window.close() }
+
+        workspace.perform(.setPaneMode(.right, .editor))
+        workspace.perform(.activate(.right))
+        let editor = try #require(windowController.sideController(of: .right)?.editorController)
+        editor.host.focusEditor()
+        #expect(AppDelegate.isEditingText(responder: window.firstResponder))
+
+        // Dirty tab guard on window close and app quit (#133).
+        editor.host.text = "unsaved edits"
+        editor.tabs[0].isDirty = true
+        #expect(windowController.hasDirtyEditorTabs)
+
+        defer { EditorPaneController.confirmDirtyTabHandler = nil }
+        EditorPaneController.confirmDirtyTabHandler = { _ in .cancel }
+        #expect(!windowController.windowShouldClose(window))
+        #expect(!AppDelegate.canCloseEditors(in: [windowController]))
+
+        EditorPaneController.confirmDirtyTabHandler = { _ in .discard }
+        #expect(windowController.windowShouldClose(window))
+        #expect(AppDelegate.canCloseEditors(in: [windowController]))
+    }
+
+    @Test func replaceAllWithEmptyStringRemovesAllConsecutiveMatches() {
+        let workspace = Workspace(initialLocation: NSTemporaryDirectory(), home: NSHomeDirectory(),
+                                  lister: { _ in [] }, directoryCheck: { _ in false }, volumes: { [] },
+                                  watcher: FakeWatcher.factory)
+        let editor = EditorPaneController(workspace: workspace, side: .right)
+        _ = editor.view
+        editor.host.text = "aaaaXaa"
+        let count = editor.host.replaceAll("a", with: "", matchCase: true, wholeWord: false,
+                                           regex: false, backslash: false, inSelection: false)
+        #expect(count == 6)
+        #expect(editor.host.text == "X")
+    }
 }

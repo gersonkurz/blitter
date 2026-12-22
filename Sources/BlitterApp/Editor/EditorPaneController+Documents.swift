@@ -2,6 +2,29 @@ import AppKit
 
 /// Document lifecycle, async ILoader loading, saving, tab closing, and Filter Lines for `EditorPaneController`.
 extension EditorPaneController {
+    enum DirtyTabDecision {
+        case save
+        case discard
+        case cancel
+    }
+
+    /// Test hook overriding the modal dirty-tab alert (#133).
+    static var confirmDirtyTabHandler: (@MainActor (EditorDocumentTab) -> DirtyTabDecision)?
+
+    var hasDirtyTabs: Bool {
+        tabs.contains { $0.isDirty }
+    }
+
+    /// Prompts for every dirty tab before closing the window or quitting; returns false if cancelled.
+    func confirmClosingDirtyTabs() -> Bool {
+        for index in tabs.indices where tabs[index].isDirty {
+            if !confirmCloseDirtyTab(at: index) {
+                return false
+            }
+        }
+        return true
+    }
+
     var activeTab: EditorDocumentTab? {
         tabs.indices.contains(activeTabIndex) ? tabs[activeTabIndex] : nil
     }
@@ -34,10 +57,18 @@ extension EditorPaneController {
         let reuseUntitled = tabs.count == 1 && tabs[0].path == nil && !tabs[0].isDirty && host.text.isEmpty
 
         positionLabel.stringValue = "Loading \((standardized as NSString).lastPathComponent)…"
-        host.loadFile(atPath: standardized, largeThresholdBytes: Self.largeFileThresholdBytes) { [weak self] result in
+        let host = host
+        let threshold = Self.largeFileThresholdBytes
+        host.loadFile(atPath: standardized, largeThresholdBytes: threshold) { [weak self, host] result in
             MainActor.assumeIsolated {
-                self?.finishLoadingFile(path: standardized, result: result, reuseUntitled: reuseUntitled,
-                                        gotoLine: gotoLine)
+                guard let self else {
+                    if let docPtr = result.documentPointer {
+                        host.releaseDocumentPointer(docPtr)
+                    }
+                    return
+                }
+                self.finishLoadingFile(path: standardized, result: result, reuseUntitled: reuseUntitled,
+                                       gotoLine: gotoLine)
             }
         }
     }
@@ -159,20 +190,33 @@ extension EditorPaneController {
 
     private func confirmCloseDirtyTab(at index: Int) -> Bool {
         let tab = tabs[index]
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "Save changes to “\(tab.title)”?"
-        alert.informativeText = "Your changes will be lost if you close without saving."
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Don't Save")
-        alert.addButton(withTitle: "Cancel")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
+        let decision: DirtyTabDecision
+        if let handler = Self.confirmDirtyTabHandler {
+            decision = handler(tab)
+        } else {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Save changes to “\(tab.title)”?"
+            alert.informativeText = "Your changes will be lost if you close without saving."
+            alert.addButton(withTitle: "Save")
+            alert.addButton(withTitle: "Don't Save")
+            alert.addButton(withTitle: "Cancel")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                decision = .save
+            case .alertSecondButtonReturn:
+                decision = .discard
+            default:
+                decision = .cancel
+            }
+        }
+        switch decision {
+        case .save:
             selectTab(at: index)
             return saveActiveDocument(saveAs: false)
-        case .alertSecondButtonReturn:
+        case .discard:
             return true
-        default:
+        case .cancel:
             return false
         }
     }

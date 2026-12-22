@@ -184,6 +184,15 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     return self;
 }
 
+- (void)dealloc {
+    _sciView.delegate = nil;
+    if ([_sciView.content isKindOfClass:[BlitterSCIContentView class]]) {
+        BlitterSCIContentView *content = (BlitterSCIContentView *)_sciView.content;
+        content.onFilesDropped = nil;
+        content.contextMenuProvider = nil;
+    }
+}
+
 - (void)configureDefaults {
     [_sciView message:SCI_SETCODEPAGE wParam:SC_CP_UTF8 lParam:0];
     [_sciView message:SCI_SETTABWIDTH wParam:4 lParam:0];
@@ -402,11 +411,16 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     }
 
     NSString *pathCopy = [path copy];
+    __weak BlitterScintillaHost *weakSelf = self;
+    BlitterScintillaView *sciView = _sciView;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         std::ifstream in(pathCopy.fileSystemRepresentation, std::ios::binary);
         if (!in.is_open()) {
             loader->Release();
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (!weakSelf) {
+                    return;
+                }
                 BlitterEditorLoadResult *res = [BlitterEditorLoadResult new];
                 res.errorMessage = @"Could not open file for reading.";
                 completion(res);
@@ -419,6 +433,7 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
         int detectedEol = SC_EOL_LF;
         uint64_t totalRead = 0;
         bool failed = false;
+        NSString *failureMessage = nil;
 
         while (in.good()) {
             in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
@@ -442,17 +457,26 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
                 const int status = loader->AddData(ptr, static_cast<Sci_Position>(len));
                 if (status != SC_STATUS_OK) {
                     failed = true;
+                    failureMessage = @"Out of memory while loading file into editor.";
                     break;
                 }
                 totalRead += len;
             }
         }
 
+        if (!failed && in.bad()) {
+            failed = true;
+            failureMessage = @"I/O error while reading file from disk.";
+        }
+
         if (failed) {
             loader->Release();
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (!weakSelf) {
+                    return;
+                }
                 BlitterEditorLoadResult *res = [BlitterEditorLoadResult new];
-                res.errorMessage = @"Out of memory while loading file into editor.";
+                res.errorMessage = failureMessage ?: @"Failed to load file into editor.";
                 completion(res);
             });
             return;
@@ -460,6 +484,12 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 
         void *docPtr = loader->ConvertToDocument();
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (!weakSelf) {
+                if (docPtr != nullptr) {
+                    [sciView message:SCI_RELEASEDOCUMENT wParam:0 lParam:reinterpret_cast<sptr_t>(docPtr)];
+                }
+                return;
+            }
             BlitterEditorLoadResult *res = [BlitterEditorLoadResult new];
             res.documentPointer = docPtr;
             res.isLargeFile = isLarge;
@@ -928,7 +958,7 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
                                            lParam:reinterpret_cast<sptr_t>(rep.c_str())];
         const sptr_t delta = inserted - (matchEnd - matchStart);
         endPos += delta;
-        pos = matchStart + MAX(1, inserted);
+        pos = (matchEnd == matchStart) ? (matchStart + MAX(1, inserted)) : (matchStart + inserted);
         count += 1;
     }
 

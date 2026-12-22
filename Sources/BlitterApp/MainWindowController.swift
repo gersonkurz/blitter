@@ -6,7 +6,7 @@ import SwiftUI
 /// is shown, and the strip of running file operations, which takes no space while there are none.
 /// There can be several (#96), each with a workspace of its own.
 @MainActor
-final class MainWindowController: NSWindowController {
+final class MainWindowController: NSWindowController, NSWindowDelegate {
     let workspace: Workspace
     let sideControllers: [SideViewController]
     let mainSplit = MainSplitViewController()
@@ -68,6 +68,7 @@ final class MainWindowController: NSWindowController {
         window.title = Self.title()
         window.isReleasedWhenClosed = false // its controller owns it; a closed one goes with it (#96)
         super.init(window: window)
+        window.delegate = self
         window.onKeyEquivalent = { [weak self] event in
             self?.handleWindowKeyEquivalent(event) ?? false
         }
