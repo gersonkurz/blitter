@@ -16,6 +16,8 @@ final class EditorPaneController: NSViewController {
     var tabs: [EditorDocumentTab] = []
     var activeTabIndex = 0
     var untitledCounter = 0
+    var loadingPaths: Set<String> = []
+    var pendingGotoLines: [String: Int] = [:]
 
     let topToolbar = NSView()
     private let toolbarStack = NSStackView()
@@ -48,12 +50,10 @@ final class EditorPaneController: NSViewController {
         fatalError("init(coder:) is not supported")
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            for tab in tabs {
-                if let ptr = tab.docPtr {
-                    host.releaseDocumentPointer(ptr)
-                }
+    isolated deinit {
+        for tab in tabs {
+            if let ptr = tab.docPtr {
+                host.releaseDocumentPointer(ptr)
             }
         }
     }

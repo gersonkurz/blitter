@@ -21,9 +21,42 @@ extension MainWindowController {
         outputController.onClose = { [weak self] in
             self?.applyOutputVisibility()
         }
-        editorFindPanel.targetProvider = { [weak self] in self?.targetEditorController() }
-        editorReplacePanel.targetProvider = { [weak self] in self?.targetEditorController() }
-        editorFilterPanel.targetProvider = { [weak self] in self?.targetEditorController() }
+    }
+
+    private func findPanel() -> EditorFindReplacePanelController {
+        if let existing = editorFindPanel {
+            return existing
+        }
+        let panel = EditorFindReplacePanelController(state: editorSearchState, includesReplace: false)
+        panel.targetProvider = { [weak self] in self?.targetEditorController() }
+        editorFindPanel = panel
+        return panel
+    }
+
+    private func replacePanel() -> EditorFindReplacePanelController {
+        if let existing = editorReplacePanel {
+            return existing
+        }
+        let panel = EditorFindReplacePanelController(state: editorSearchState, includesReplace: true)
+        panel.targetProvider = { [weak self] in self?.targetEditorController() }
+        editorReplacePanel = panel
+        return panel
+    }
+
+    private func filterPanel() -> EditorFilterLinesPanelController {
+        if let existing = editorFilterPanel {
+            return existing
+        }
+        let panel = EditorFilterLinesPanelController()
+        panel.targetProvider = { [weak self] in self?.targetEditorController() }
+        editorFilterPanel = panel
+        return panel
+    }
+
+    func windowWillClose(_: Notification) {
+        editorFindPanel?.close()
+        editorReplacePanel?.close()
+        editorFilterPanel?.close()
     }
 
     /// Whether either side's integrated editor has unsaved changes (#133).
@@ -104,16 +137,16 @@ extension MainWindowController {
 
     func showEditorFind() {
         let prefill = targetEditorController()?.host.selectedText
-        editorFindPanel.show(prefill: prefill)
+        findPanel().show(prefill: prefill)
     }
 
     func showEditorReplace() {
         let prefill = targetEditorController()?.host.selectedText
-        editorReplacePanel.show(prefill: prefill)
+        replacePanel().show(prefill: prefill)
     }
 
     func showEditorFilterLines() {
-        editorFilterPanel.show()
+        filterPanel().show()
     }
 
     func toggleOutputPane() {

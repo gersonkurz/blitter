@@ -50,7 +50,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSInteger currentColumn; // 1-based
 @property (nonatomic, readonly) NSInteger selectionLength;
 @property (nonatomic, readonly) NSString *selectedText;
-@property (nonatomic, readonly) NSInteger eolMode;       // 0 = CRLF, 1 = CR, 2 = LF
+@property (nonatomic, assign) NSInteger eolMode;         // 0 = CRLF, 1 = CR, 2 = LF
 @property (nonatomic, assign) BOOL wordWrap;
 @property (nonatomic, assign) BOOL showWhitespace;
 

@@ -14,6 +14,8 @@ final class SideViewController: NSViewController {
     let fileList: FileListViewController
     let editorController: EditorPaneController
     private let contentHost = NSView()
+    private var lastFocusedSide: Side?
+    private var lastFocusedMode: PaneMode?
 
     /// Exposed for existing split-view layout helpers and tests.
     var splitView: NSSplitView {
@@ -101,11 +103,17 @@ final class SideViewController: NSViewController {
         tree.render()
         fileList.render()
         editorController.render()
-        // The active side gets keyboard focus, unless something inside it already has it.
+        let mode = workspace.paneMode(of: side)
+        let focusChanged = lastFocusedSide != workspace.activeSide || lastFocusedMode != mode
+        lastFocusedSide = workspace.activeSide
+        lastFocusedMode = mode
+        // Move focus into the active side only when active side or pane mode changed (or when
+        // nothing inside the window owns focus), never stealing focus from Find/Output panes (#134).
         if workspace.activeSide == side, let window = view.window,
-           (window.firstResponder as? NSView)?.isDescendant(of: view) != true
+           (window.firstResponder as? NSView)?.isDescendant(of: view) != true,
+           focusChanged || window.firstResponder === window || window.firstResponder == nil
         {
-            if workspace.paneMode(of: side) == .editor {
+            if mode == .editor {
                 editorController.host.focusEditor()
             } else {
                 fileList.focusList()

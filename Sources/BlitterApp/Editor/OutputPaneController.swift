@@ -41,6 +41,8 @@ final class OutputPaneController: NSViewController {
     private var searchTask: Task<Void, Never>?
 
     private let headerBar = NSView()
+    private var headerLayoutConstraints: [NSLayoutConstraint] = []
+    private var headerHeightConstraint: NSLayoutConstraint?
     private let queryField = NSSearchField()
     private let folderField = NSTextField()
     private let matchCaseCheck = NSButton(checkboxWithTitle: "Aa", target: nil, action: nil)
@@ -154,6 +156,9 @@ final class OutputPaneController: NSViewController {
         view.addSubview(scrollView)
         view.addSubview(statusLabel)
 
+        let height = headerBar.heightAnchor.constraint(equalToConstant: 32)
+        headerHeightConstraint = height
+
         NSLayoutConstraint.activate([
             topDivider.topAnchor.constraint(equalTo: view.topAnchor),
             topDivider.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -162,32 +167,7 @@ final class OutputPaneController: NSViewController {
             headerBar.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
             headerBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             headerBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            headerBar.heightAnchor.constraint(equalToConstant: 32),
-
-            queryField.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 8),
-            queryField.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            queryField.widthAnchor.constraint(equalToConstant: 180),
-
-            folderField.leadingAnchor.constraint(equalTo: queryField.trailingAnchor, constant: 6),
-            folderField.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            folderField.trailingAnchor.constraint(equalTo: matchCaseCheck.leadingAnchor, constant: -6),
-
-            matchCaseCheck.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            matchCaseCheck.trailingAnchor.constraint(equalTo: searchButton.leadingAnchor, constant: -6),
-
-            searchButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            searchButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
-
-            clearButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            clearButton.trailingAnchor.constraint(equalTo: dockButton.leadingAnchor, constant: -6),
-
-            dockButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            dockButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
-
-            closeButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -8),
-            closeButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 20),
-            closeButton.heightAnchor.constraint(equalToConstant: 20),
+            height,
 
             scrollView.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -199,6 +179,71 @@ final class OutputPaneController: NSViewController {
             statusLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -4),
             statusLabel.heightAnchor.constraint(equalToConstant: 18),
         ])
+        applyHeaderLayout()
+    }
+
+    private func applyHeaderLayout() {
+        NSLayoutConstraint.deactivate(headerLayoutConstraints)
+        if dockSide == .right {
+            headerHeightConstraint?.constant = 62
+            dockButton.title = "Bottom"
+            headerLayoutConstraints = [
+                queryField.topAnchor.constraint(equalTo: headerBar.topAnchor, constant: 5),
+                queryField.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 8),
+                queryField.trailingAnchor.constraint(equalTo: matchCaseCheck.leadingAnchor, constant: -6),
+
+                matchCaseCheck.centerYAnchor.constraint(equalTo: queryField.centerYAnchor),
+                matchCaseCheck.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
+
+                closeButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -8),
+                closeButton.centerYAnchor.constraint(equalTo: queryField.centerYAnchor),
+                closeButton.widthAnchor.constraint(equalToConstant: 20),
+                closeButton.heightAnchor.constraint(equalToConstant: 20),
+
+                folderField.topAnchor.constraint(equalTo: queryField.bottomAnchor, constant: 6),
+                folderField.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 8),
+                folderField.trailingAnchor.constraint(equalTo: searchButton.leadingAnchor, constant: -6),
+
+                searchButton.centerYAnchor.constraint(equalTo: folderField.centerYAnchor),
+                searchButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -4),
+
+                clearButton.centerYAnchor.constraint(equalTo: folderField.centerYAnchor),
+                clearButton.trailingAnchor.constraint(equalTo: dockButton.leadingAnchor, constant: -4),
+
+                dockButton.centerYAnchor.constraint(equalTo: folderField.centerYAnchor),
+                dockButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -8),
+            ]
+        } else {
+            headerHeightConstraint?.constant = 32
+            dockButton.title = "Dock Right"
+            headerLayoutConstraints = [
+                queryField.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 8),
+                queryField.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+                queryField.widthAnchor.constraint(equalToConstant: 180),
+
+                folderField.leadingAnchor.constraint(equalTo: queryField.trailingAnchor, constant: 6),
+                folderField.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+                folderField.trailingAnchor.constraint(equalTo: matchCaseCheck.leadingAnchor, constant: -6),
+
+                matchCaseCheck.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+                matchCaseCheck.trailingAnchor.constraint(equalTo: searchButton.leadingAnchor, constant: -6),
+
+                searchButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+                searchButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
+
+                clearButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+                clearButton.trailingAnchor.constraint(equalTo: dockButton.leadingAnchor, constant: -6),
+
+                dockButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+                dockButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -6),
+
+                closeButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -8),
+                closeButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+                closeButton.widthAnchor.constraint(equalToConstant: 20),
+                closeButton.heightAnchor.constraint(equalToConstant: 20),
+            ]
+        }
+        NSLayoutConstraint.activate(headerLayoutConstraints)
     }
 
     func show(defaultFolder: String) {
@@ -272,7 +317,7 @@ final class OutputPaneController: NSViewController {
 
     @objc private func toggleDockClicked(_: Any?) {
         dockSide = dockSide == .bottom ? .right : .bottom
-        dockButton.title = dockSide == .bottom ? "Dock Right" : "Dock Bottom"
+        applyHeaderLayout()
         onDockChanged?(dockSide)
     }
 

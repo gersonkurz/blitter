@@ -243,4 +243,66 @@ struct EditorIntegrationTests {
         #expect(count == 6)
         #expect(editor.host.text == "X")
     }
+
+    @Test func eolModeFilterLinesTabSwitchDoubleOpenAndFindInSelectionWork() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let crlfFile = dir.appendingPathComponent("crlf.txt")
+        let otherFile = dir.appendingPathComponent("other.txt")
+        try Data("header\r\nmatch1\r\nplain\r\nmatch2\r\n".utf8).write(to: crlfFile)
+        try Data("foo bar foo baz\n".utf8).write(to: otherFile)
+
+        let workspace = Workspace(initialLocation: dir.path, home: NSHomeDirectory(),
+                                  lister: { _ in [] }, directoryCheck: { _ in true }, volumes: { [] },
+                                  watcher: FakeWatcher.factory)
+        let windowController = MainWindowController(workspace: workspace)
+        let window = try #require(windowController.window)
+        windowController.showWindow(nil)
+        defer { window.close() }
+
+        workspace.perform(.setPaneMode(.right, .editor))
+        workspace.perform(.activate(.right))
+        let editor = try #require(windowController.sideController(of: .right)?.editorController)
+
+        // Rapid double-open must deduplicate into a single tab (#134).
+        editor.openFile(path: crlfFile.path)
+        editor.openFile(path: crlfFile.path)
+        for _ in 0 ..< 200 where editor.activeTab?.path != crlfFile.path {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(editor.tabs.count == 1)
+        #expect(editor.host.eolMode == 0) // SC_EOL_CRLF applied
+
+        // Filter Lines must persist when switching away and back (#134).
+        _ = editor.applyFilterLines(pattern: "match", matchCase: false, regex: false, invert: false)
+        editor.openFile(path: otherFile.path)
+        for _ in 0 ..< 200 where editor.tabs.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(editor.host.eolMode == 2) // SC_EOL_LF on other.txt
+
+        // Find in selection must advance to the second match instead of looping (#134).
+        editor.host.selectAllEditor()
+        #expect(editor.host.findNext("foo", matchCase: true, wholeWord: false, regex: false,
+                                     backslash: false, wrap: false, inSelection: true, reverse: false))
+        let firstCol = editor.host.currentColumn
+        #expect(editor.host.findNext("foo", matchCase: true, wholeWord: false, regex: false,
+                                     backslash: false, wrap: false, inSelection: true, reverse: false))
+        #expect(editor.host.currentColumn > firstCol)
+        #expect(!editor.host.findNext("foo", matchCase: true, wholeWord: false, regex: false,
+                                      backslash: false, wrap: false, inSelection: true, reverse: false))
+
+        editor.selectTab(at: 0)
+        #expect(editor.host.eolMode == 0)
+        #expect(editor.activeTab?.filterPattern == "match")
+        #expect(editor.activeTab?.filteredVisibleLines == 3)
+
+        // Floating Find panel must close when its main window closes (#134).
+        windowController.showEditorFind()
+        let findWindow = try #require(windowController.editorFindPanel?.window)
+        #expect(findWindow.isVisible)
+        window.close()
+        #expect(!findWindow.isVisible)
+    }
 }

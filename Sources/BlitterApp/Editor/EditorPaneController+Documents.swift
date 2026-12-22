@@ -52,9 +52,19 @@ extension EditorPaneController {
             }
             return
         }
+        if loadingPaths.contains(standardized) {
+            if let gotoLine {
+                pendingGotoLines[standardized] = gotoLine
+            }
+            return
+        }
 
         // Reuse a clean, empty single untitled tab when opening the first real file.
         let reuseUntitled = tabs.count == 1 && tabs[0].path == nil && !tabs[0].isDirty && host.text.isEmpty
+        loadingPaths.insert(standardized)
+        if let gotoLine {
+            pendingGotoLines[standardized] = gotoLine
+        }
 
         positionLabel.stringValue = "Loading \((standardized as NSString).lastPathComponent)…"
         let host = host
@@ -76,12 +86,22 @@ extension EditorPaneController {
     private func finishLoadingFile(path: String, result: BlitterEditorLoadResult,
                                    reuseUntitled: Bool, gotoLine: Int?)
     {
+        loadingPaths.remove(path)
+        let targetLine = pendingGotoLines.removeValue(forKey: path) ?? gotoLine
         if let error = result.errorMessage {
             workspace.perform(.showNotice("Could not open \((path as NSString).lastPathComponent): \(error)"))
             updateStatusBar()
             return
         }
         guard let docPtr = result.documentPointer else {
+            return
+        }
+        if let existingIndex = tabs.firstIndex(where: { $0.path == path }) {
+            host.releaseDocumentPointer(docPtr)
+            selectTab(at: existingIndex)
+            if let targetLine {
+                host.gotoLine(targetLine)
+            }
             return
         }
         let lexer = BlitterScintillaHost.detectLexer(forPath: path)
@@ -107,8 +127,8 @@ extension EditorPaneController {
         activateCurrentTab()
         host.setSavePoint()
         host.emptyUndoBuffer()
-        if let gotoLine {
-            host.gotoLine(gotoLine)
+        if let targetLine {
+            host.gotoLine(targetLine)
         }
     }
 
@@ -226,6 +246,9 @@ extension EditorPaneController {
         let res = host.filterLines(matching: pattern, matchCase: matchCase, regex: regex, invert: invert)
         if tabs.indices.contains(activeTabIndex) {
             tabs[activeTabIndex].filterPattern = pattern.isEmpty ? nil : pattern
+            tabs[activeTabIndex].filterMatchCase = matchCase
+            tabs[activeTabIndex].filterRegex = regex
+            tabs[activeTabIndex].filterInvert = invert
             tabs[activeTabIndex].filteredVisibleLines = res.visibleLineCount
             tabs[activeTabIndex].filteredTotalLines = res.totalLineCount
         }
@@ -237,6 +260,9 @@ extension EditorPaneController {
         host.showAllLines()
         if tabs.indices.contains(activeTabIndex) {
             tabs[activeTabIndex].filterPattern = nil
+            tabs[activeTabIndex].filterMatchCase = false
+            tabs[activeTabIndex].filterRegex = false
+            tabs[activeTabIndex].filterInvert = false
             tabs[activeTabIndex].filteredVisibleLines = 0
             tabs[activeTabIndex].filteredTotalLines = 0
         }
@@ -248,6 +274,15 @@ extension EditorPaneController {
         let tab = tabs[activeTabIndex]
         if let docPtr = tab.docPtr {
             host.setDocumentPointer(docPtr)
+        }
+        host.eolMode = tab.eolMode
+        if let pattern = tab.filterPattern, !pattern.isEmpty {
+            let res = host.filterLines(matching: pattern, matchCase: tab.filterMatchCase,
+                                       regex: tab.filterRegex, invert: tab.filterInvert)
+            tabs[activeTabIndex].filteredVisibleLines = res.visibleLineCount
+            tabs[activeTabIndex].filteredTotalLines = res.totalLineCount
+        } else {
+            host.showAllLines()
         }
         appliedThemeKey = ""
         applyThemeAndLexer()

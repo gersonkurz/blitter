@@ -154,6 +154,10 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 @interface BlitterScintillaHost () <ScintillaNotificationProtocol>
 @property (nonatomic, strong) BlitterScintillaView *sciView;
 @property (nonatomic, assign) BOOL isLargeFileMode;
+@property (nonatomic, assign) sptr_t selectionSearchStart;
+@property (nonatomic, assign) sptr_t selectionSearchEnd;
+@property (nonatomic, assign) sptr_t lastSelectionMatchStart;
+@property (nonatomic, assign) sptr_t lastSelectionMatchEnd;
 @end
 
 @implementation BlitterScintillaHost
@@ -374,6 +378,10 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 }
 
 - (void)setDocumentPointer:(void *)docPtr {
+    _selectionSearchStart = 0;
+    _selectionSearchEnd = 0;
+    _lastSelectionMatchStart = 0;
+    _lastSelectionMatchEnd = 0;
     [_sciView message:SCI_SETDOCPOINTER wParam:0 lParam:reinterpret_cast<sptr_t>(docPtr)];
     [_sciView message:SCI_SETCODEPAGE wParam:SC_CP_UTF8 lParam:0];
     [self updateLineNumberMarginWidth];
@@ -555,6 +563,10 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 
 - (NSInteger)eolMode {
     return static_cast<NSInteger>([_sciView message:SCI_GETEOLMODE wParam:0 lParam:0]);
+}
+
+- (void)setEolMode:(NSInteger)eolMode {
+    [_sciView message:SCI_SETEOLMODE wParam:static_cast<uptr_t>(eolMode) lParam:0];
 }
 
 - (BOOL)wordWrap {
@@ -859,10 +871,9 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     const sptr_t selStart = [_sciView message:SCI_GETSELECTIONSTART wParam:0 lParam:0];
     const sptr_t selEnd = [_sciView message:SCI_GETSELECTIONEND wParam:0 lParam:0];
 
-    sptr_t rangeStart = inSelection ? selStart : 0;
-    sptr_t rangeEnd = inSelection ? selEnd : docLen;
-
     ScintillaView *sci = self.sciView;
+    __block sptr_t foundStart = 0;
+    __block sptr_t foundEnd = 0;
     BOOL (^searchRange)(sptr_t, sptr_t) = ^BOOL(sptr_t start, sptr_t end) {
         [sci message:SCI_SETSEARCHFLAGS wParam:static_cast<uptr_t>(flags) lParam:0];
         [sci message:SCI_SETTARGETSTART wParam:static_cast<uptr_t>(start) lParam:0];
@@ -877,14 +888,50 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
             [sci message:SCI_ENSUREVISIBLEENFORCEPOLICY wParam:static_cast<uptr_t>(line) lParam:0];
             [sci message:SCI_SETSEL wParam:static_cast<uptr_t>(matchStart) lParam:matchEnd];
             [sci message:SCI_SCROLLCARET wParam:0 lParam:0];
+            foundStart = matchStart;
+            foundEnd = matchEnd;
             return YES;
         }
         return NO;
     };
 
     if (inSelection) {
-        return reverse ? searchRange(rangeEnd, rangeStart) : searchRange(rangeStart, rangeEnd);
+        const BOOL continuing = (_selectionSearchEnd > _selectionSearchStart &&
+                                 selStart == _lastSelectionMatchStart &&
+                                 selEnd == _lastSelectionMatchEnd &&
+                                 selStart >= _selectionSearchStart &&
+                                 selEnd <= _selectionSearchEnd);
+        if (!continuing) {
+            _selectionSearchStart = selStart;
+            _selectionSearchEnd = selEnd;
+            _lastSelectionMatchStart = 0;
+            _lastSelectionMatchEnd = 0;
+        }
+        if (_selectionSearchStart >= _selectionSearchEnd) {
+            return NO;
+        }
+        BOOL matched = NO;
+        if (!continuing) {
+            matched = reverse ? searchRange(_selectionSearchEnd, _selectionSearchStart)
+                              : searchRange(_selectionSearchStart, _selectionSearchEnd);
+        } else if (reverse) {
+            matched = searchRange(selStart, _selectionSearchStart) ||
+                      (wrap && searchRange(_selectionSearchEnd, selStart));
+        } else {
+            matched = searchRange(selEnd, _selectionSearchEnd) ||
+                      (wrap && searchRange(_selectionSearchStart, selEnd));
+        }
+        if (matched) {
+            _lastSelectionMatchStart = foundStart;
+            _lastSelectionMatchEnd = foundEnd;
+        }
+        return matched;
     }
+
+    _selectionSearchStart = 0;
+    _selectionSearchEnd = 0;
+    _lastSelectionMatchStart = 0;
+    _lastSelectionMatchEnd = 0;
     if (reverse) {
         if (searchRange(selStart, 0)) return YES;
         if (wrap && searchRange(docLen, selStart)) return YES;

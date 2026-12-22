@@ -33,7 +33,7 @@ final class PaneHeaderBar: NSView {
                 addSubview(editorBarView)
                 NSLayoutConstraint.activate([
                     editorBarView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-                    editorBarView.trailingAnchor.constraint(lessThanOrEqualTo: modeControl.leadingAnchor, constant: -8),
+                    editorBarView.trailingAnchor.constraint(equalTo: modeControl.leadingAnchor, constant: -8),
                     editorBarView.centerYAnchor.constraint(equalTo: centerYAnchor),
                     editorBarView.heightAnchor.constraint(equalToConstant: 24),
                 ])
@@ -104,6 +104,11 @@ final class PaneHeaderBar: NSView {
     }
 
     private func setUpConstraints() {
+        tabsScroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tabsScroll.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        modeControl.setContentCompressionResistancePriority(.required, for: .horizontal)
+        singlePaneButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addTabButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 32),
             activeBar.topAnchor.constraint(equalTo: topAnchor),
@@ -119,7 +124,7 @@ final class PaneHeaderBar: NSView {
             addTabButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             addTabButton.widthAnchor.constraint(equalToConstant: 22),
             addTabButton.heightAnchor.constraint(equalToConstant: 22),
-            addTabButton.trailingAnchor.constraint(lessThanOrEqualTo: modeControl.leadingAnchor, constant: -8),
+            addTabButton.trailingAnchor.constraint(equalTo: modeControl.leadingAnchor, constant: -8),
 
             modeControl.trailingAnchor.constraint(equalTo: singlePaneButton.leadingAnchor, constant: -6),
             modeControl.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -156,7 +161,8 @@ final class PaneHeaderBar: NSView {
             singlePaneButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Toggle Single Pane")
         }
 
-        if palette != renderedPalette {
+        let paletteChanged = palette != renderedPalette
+        if paletteChanged {
             renderedPalette = palette
             layer?.backgroundColor = palette?.isThemed == true ? palette?.color(.stripe).cgColor : nil
             appearance = palette?.appearance
@@ -169,7 +175,7 @@ final class PaneHeaderBar: NSView {
         activeBar.layer?.backgroundColor = accentColor.cgColor
 
         if titles != renderedTitles || activeIndex != renderedActiveIndex
-            || isActiveSide != renderedIsActiveSide || palette != renderedPalette
+            || isActiveSide != renderedIsActiveSide || paletteChanged
         {
             renderedTitles = titles
             renderedActiveIndex = activeIndex

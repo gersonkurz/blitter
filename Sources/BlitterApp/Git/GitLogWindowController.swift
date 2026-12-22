@@ -46,11 +46,9 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         render()
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            if let scrollMonitor {
-                NSEvent.removeMonitor(scrollMonitor)
-            }
+    isolated deinit {
+        if let scrollMonitor {
+            NSEvent.removeMonitor(scrollMonitor)
         }
     }
 

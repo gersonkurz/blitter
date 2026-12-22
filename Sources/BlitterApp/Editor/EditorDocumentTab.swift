@@ -12,6 +12,9 @@ struct EditorDocumentTab {
     var isLargeFile = false
     var eolMode = 2 // SC_EOL_LF
     var filterPattern: String?
+    var filterMatchCase = false
+    var filterRegex = false
+    var filterInvert = false
     var filteredVisibleLines = 0
     var filteredTotalLines = 0
 

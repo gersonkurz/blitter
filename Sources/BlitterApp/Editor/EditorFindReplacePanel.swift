@@ -93,10 +93,10 @@ final class EditorFindReplacePanelController: NSWindowController {
             backslash: state.backslash
         )
         if replaced {
-            performFind(reverseOverride: false)
+            performFind(reverseOverride: nil)
             state.statusMessage = "Replaced selection."
         } else {
-            performFind(reverseOverride: false)
+            performFind(reverseOverride: nil)
         }
     }
 

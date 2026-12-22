@@ -14,12 +14,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let outputController: OutputPaneController
     var outputLayoutConstraints: [NSLayoutConstraint] = []
     let editorSearchState = EditorSearchState()
-    lazy var editorFindPanel = EditorFindReplacePanelController(state: editorSearchState, includesReplace: false)
-    lazy var editorReplacePanel = EditorFindReplacePanelController(state: editorSearchState, includesReplace: true)
-    lazy var editorFilterPanel = EditorFilterLinesPanelController()
+    var editorFindPanel: EditorFindReplacePanelController?
+    var editorReplacePanel: EditorFindReplacePanelController?
+    var editorFilterPanel: EditorFilterLinesPanelController?
     private var lastAppliedLayout: SplitLayoutMode = .dual
     private var lastAppliedModePair: (PaneMode, PaneMode) = (.files, .files)
-    private var lastAppliedRatio = Workspace.defaultSplitRatio(left: .files, right: .files)
+    private var lastAppliedRatio = -1.0
     private var isApplyingSplitLayout = false
     private let jobsController: JobsViewController
     /// The Jobs window (#112), every window's; tests give each window one of its own.
@@ -93,8 +93,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             item.canCollapse = true
             mainSplit.addSplitViewItem(item)
         }
-        // Set after the items exist, so the saved divider position applies to them.
-        mainSplit.splitView.autosaveName = AppEnvironment.autosaveName("MainSplit")
+        // Per-mode split ratios live in WorkspaceState.splitRatios (#134); do not let AppKit
+        // autosave overwrite them.
         let content = makeContent(mainSplit)
         window.contentViewController = content
         window.setContentSize(NSSize(width: 1400, height: 800))
