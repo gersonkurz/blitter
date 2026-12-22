@@ -14,8 +14,13 @@ final class FileListViewController: NSViewController, NSTableViewDataSource, NST
     /// The general pasteboard; tests use one of their own, so they never touch the user's clipboard.
     var pasteboard = NSPasteboard.general
     let pathField = ActivatingTextField()
-    /// Opens the side's recent folders (#90), at the path field's right.
+    /// Clickable ancestor breadcrumb bar shown when `pathField` is not being edited (#149).
+    let breadcrumbBar = PathBreadcrumbBar()
+    /// Inline favorite toggle star at the path bar's right (#149).
+    let favoriteButton = NSButton()
+    /// Opens the side's Favorites & Recent Folders menu (#90, #149), at the path bar's right.
     let recentFoldersButton = NSButton()
+    var isEditingPath = false
     private(set) lazy var navigationButtons = NavigationButtons(side: side)
     let statusLabel = NSTextField(labelWithString: "")
     let tableView = ActivatingTableView()
@@ -90,43 +95,8 @@ final class FileListViewController: NSViewController, NSTableViewDataSource, NST
         statusLabel.lineBreakMode = .byWordWrapping
         statusLabel.maximumNumberOfLines = 0
 
-        navigationButtons.onCommand = { [weak self] command in self?.workspace.perform(command) }
         let root = NSView()
-        for subview in [
-            navigationButtons,
-            pathField,
-            recentFoldersButton,
-            scrollView,
-            quickFilterBar,
-            statusBar,
-            statusLabel,
-        ] {
-            subview.translatesAutoresizingMaskIntoConstraints = false
-            root.addSubview(subview)
-        }
-        NSLayoutConstraint.activate([
-            navigationButtons.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 6),
-            navigationButtons.centerYAnchor.constraint(equalTo: pathField.centerYAnchor),
-            pathField.topAnchor.constraint(equalTo: root.topAnchor, constant: 6),
-            pathField.leadingAnchor.constraint(equalTo: navigationButtons.trailingAnchor, constant: 6),
-            pathField.trailingAnchor.constraint(equalTo: recentFoldersButton.leadingAnchor, constant: -2),
-            recentFoldersButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -6),
-            recentFoldersButton.centerYAnchor.constraint(equalTo: pathField.centerYAnchor),
-            scrollView.topAnchor.constraint(equalTo: pathField.bottomAnchor, constant: 6),
-            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: quickFilterBar.topAnchor),
-            quickFilterBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            quickFilterBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            quickFilterBar.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            statusLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
-            statusLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            statusLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
-            root.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
-        ])
+        installViews(in: root, scrollView: scrollView)
         view = root
     }
 
@@ -147,6 +117,17 @@ final class FileListViewController: NSViewController, NSTableViewDataSource, NST
             }
             workspace.perform(.activate(side))
         }
+        breadcrumbBar.onNavigate = { [weak self] targetPath in
+            guard let self else {
+                return
+            }
+            workspace.perform(.activate(side))
+            workspace.perform(.navigate(side, path: targetPath))
+        }
+        breadcrumbBar.onRequestEdit = { [weak self] in
+            self?.enterPathEditMode()
+        }
+        configureFavoriteButton()
         configureRecentFoldersButton()
     }
 
@@ -205,12 +186,8 @@ final class FileListViewController: NSViewController, NSTableViewDataSource, NST
         defer { isRendering = false }
         let state = workspace.state(of: side)
         let isActive = workspace.activeSide == side
-        // Never overwrite what the user is typing.
-        if pathField.currentEditor() == nil {
-            pathField.stringValue = Self.shownLocation(state)
-        }
         renderPalette()
-        pathField.textColor = pathFieldColor(isActive: isActive)
+        renderPathBar(state: state, isActive: isActive)
         navigationButtons.render(state)
 
         renderFonts()
@@ -261,7 +238,7 @@ extension FileListViewController {
     }
 
     func focusPathField() {
-        view.window?.makeFirstResponder(pathField)
+        enterPathEditMode()
     }
 
     // MARK: User input
@@ -275,8 +252,13 @@ extension FileListViewController {
         let typed = sender.stringValue
         // Hand focus back to the list first, so the field shows the resolved path afterwards.
         view.window?.makeFirstResponder(tableView)
+        exitPathEditMode()
         workspace.perform(.navigate(side, path: typed))
         pathField.stringValue = Self.shownLocation(workspace.state(of: side))
+    }
+
+    func controlTextDidEndEditing(_: Notification) {
+        exitPathEditMode()
     }
 
     func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -290,6 +272,7 @@ extension FileListViewController {
         // Escape in the path field drops the edit.
         view.window?.makeFirstResponder(tableView)
         pathField.stringValue = Self.shownLocation(workspace.state(of: side))
+        exitPathEditMode()
         return true
     }
 

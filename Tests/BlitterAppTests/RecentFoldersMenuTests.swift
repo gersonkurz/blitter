@@ -39,43 +39,75 @@ final class RecentFoldersMenuTests {
 
     @Test func theButtonSitsRightOfThePathFieldAndOpensTheMenu() {
         let button = list.recentFoldersButton
-        #expect(button.image != nil && button.toolTip == "Recent Folders")
-        #expect(list.pathField.frame.maxX <= button.frame.minX)
+        #expect(button.image != nil && button.toolTip == "Favorites & Recent Folders (⌘Y)")
+        #expect(list.pathField.frame.maxX <= list.favoriteButton.frame.minX)
+        #expect(list.favoriteButton.frame.maxX <= button.frame.minX)
         #expect(abs(button.frame.midY - list.pathField.frame.midY) < 2)
         #expect(button.target === list && button.action == NSSelectorFromString("recentFoldersClicked:"))
     }
 
-    @Test func aNewSideHasNoRecentFoldersButCanPinItsOwn() {
+    @Test func breadcrumbsShowAncestorsAndSwitchToEditMode() async throws {
+        workspace.perform(.navigate(.left, path: "/home/Documents"))
+        try await waitUntil { self.workspace.state(of: .left).entriesLocation == "/home/Documents" }
+        list.render()
+
+        #expect(!list.breadcrumbBar.isHidden && list.pathField.isHidden)
+        #expect(list.breadcrumbBar.segmentButtons.map(\.title) == ["/", "home", "Documents"])
+        #expect(list.breadcrumbBar.segmentButtons.map(\.path) == ["/", "/home", "/home/Documents"])
+
+        list.enterPathEditMode()
+        #expect(list.breadcrumbBar.isHidden && !list.pathField.isHidden)
+        list.exitPathEditMode()
+        #expect(!list.breadcrumbBar.isHidden && list.pathField.isHidden)
+
+        // Inline favorite star toggles favorite status for the current folder.
+        #expect(workspace.favorites.contains("/home/Documents"))
+        list.favoriteButton.performClick(nil)
+        #expect(!workspace.favorites.contains("/home/Documents"))
+        list.favoriteButton.performClick(nil)
+        #expect(workspace.favorites.contains("/home/Documents"))
+    }
+
+    @Test func aNewSideShowsFavoritesAndCanPinItsOwn() {
         let menu = list.makeRecentFoldersMenu()
-        #expect(menu.items.map(\.title) == ["No Recent Folders", "", "Pin This Folder"])
-        #expect(!menu.items[0].isEnabled)
-        menu.performActionForItem(at: 2)
+        #expect(menu.items.first?.title == "Favorites" && menu.items.first?.isEnabled == false)
+        let pinIndex = menu.items.firstIndex { $0.title == "Pin This Folder" }
+        #expect(pinIndex != nil)
+        if let pinIndex {
+            menu.performActionForItem(at: pinIndex)
+        }
         #expect(workspace.state(of: .left).recentFolders.pinned == ["/home"])
-        #expect(list.makeRecentFoldersMenu().items.last?.title == "Unpin This Folder")
+        #expect(list.makeRecentFoldersMenu().items.contains { $0.title == "Unpin This Folder" })
     }
 
     @Test func pinnedFirstThenTheOthersAndOptionChangesThem() async throws {
+        // Clear defaults via commands so Recent Locations shows both entries without Favorites overlap.
+        for fav in workspace.favorites {
+            workspace.perform(.removeFavorite(fav))
+        }
         workspace.perform(.navigate(.left, path: "/home/Documents"))
         workspace.perform(.navigate(.left, path: "/"))
         try await waitUntil { self.workspace.state(of: .left).status == .loaded }
         workspace.perform(.recentFolder(.left, "/home", .pin))
 
         let menu = list.makeRecentFoldersMenu()
-        #expect(menu.items.map(\.title) == [
+        let recentTitles = menu.items.prefix(6).map(\.title)
+        #expect(recentTitles == [
+            "Recent Locations",
             "/home", "Unpin “/home”",
             "/home/Documents", "Remove “/home/Documents” from Recent Folders",
-            "", "Pin This Folder",
+            "",
         ])
-        #expect(menu.items.map(\.isAlternate) == [false, true, false, true, false, false])
-        #expect(menu.items[1].keyEquivalentModifierMask == .option)
-        #expect(menu.items[0].image != nil && menu.items[2].image == nil) // pinned: marked
+        #expect(menu.items[2].isAlternate && menu.items[2].keyEquivalentModifierMask == .option)
+        #expect(menu.items[4].isAlternate && menu.items[4].keyEquivalentModifierMask == .option)
+        #expect(menu.items[1].image != nil && menu.items[3].image == nil) // pinned: marked
 
-        menu.performActionForItem(at: 3) // ⌥: forget Documents
+        menu.performActionForItem(at: 4) // ⌥: forget Documents
         #expect(workspace.recentFolders(of: .left) == ["/home"])
-        list.makeRecentFoldersMenu().performActionForItem(at: 1) // ⌥: unpin /home
+        list.makeRecentFoldersMenu().performActionForItem(at: 2) // ⌥: unpin /home
         #expect(workspace.state(of: .left).recentFolders.pinned.isEmpty)
 
-        list.makeRecentFoldersMenu().performActionForItem(at: 0) // go to /home
+        list.makeRecentFoldersMenu().performActionForItem(at: 1) // go to /home
         try await waitUntil { self.workspace.state(of: .left).entriesLocation == "/home" }
         #expect(window.firstResponder === list.tableView)
     }

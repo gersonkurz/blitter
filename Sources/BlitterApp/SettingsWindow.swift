@@ -211,9 +211,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     let model: SettingsWindowModel
     private(set) static var current: SettingsWindowController?
 
-    static func show(_ workspace: Workspace) {
+    static func show(_ workspace: Workspace, tab: SettingsTab? = nil) {
         let controller = current ?? SettingsWindowController(workspace: workspace)
         current = controller
+        if let tab {
+            controller.model.tab = tab
+        }
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
     }
