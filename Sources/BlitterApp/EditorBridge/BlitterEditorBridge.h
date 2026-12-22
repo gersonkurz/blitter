@@ -63,8 +63,11 @@ typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
 @property (nonatomic, readonly) NSInteger lineCount;
 @property (nonatomic, readonly) NSInteger currentLine;   // 1-based
 @property (nonatomic, readonly) NSInteger currentColumn; // 1-based
+@property (nonatomic, readonly) NSInteger currentPosition;
 @property (nonatomic, readonly) NSInteger selectionLength;
+@property (nonatomic, readonly) NSInteger selectionCount;
 @property (nonatomic, readonly) NSString *selectedText;
+@property (nonatomic, readonly) NSString *wordAtCaret;
 @property (nonatomic, readonly) NSString *tokenAtCaret;
 @property (nonatomic, assign) NSInteger eolMode;         // 0 = CRLF, 1 = CR, 2 = LF
 @property (nonatomic, assign) BOOL readOnly;
@@ -74,6 +77,7 @@ typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
 - (void)setSavePoint;
 - (void)emptyUndoBuffer;
 - (void)gotoLine:(NSInteger)oneBasedLine;
+- (void)gotoLine:(NSInteger)oneBasedLine column:(NSInteger)oneBasedColumn;
 - (void)focusEditor;
 - (void)zoomInEditor;
 - (void)zoomOutEditor;
@@ -122,6 +126,26 @@ typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
            backslash:(BOOL)backslash;
 
 - (void)clearMarks;
+
+/// Incremental search from a fixed anchor position (#152).
+- (BOOL)incrementalFind:(NSString *)query
+           fromPosition:(NSInteger)startPos
+              matchCase:(BOOL)matchCase
+                   wrap:(BOOL)wrap;
+
+/// Bookmarks (margin 1, matching SciTEBase::Bookmark* #152).
+- (void)toggleBookmark;
+- (BOOL)hasBookmarkOnLine:(NSInteger)oneBasedLine;
+- (BOOL)nextBookmarkSelect:(BOOL)select;
+- (BOOL)previousBookmarkSelect:(BOOL)select;
+- (void)clearAllBookmarks;
+- (NSInteger)selectAllBookmarks;
+
+/// Brace matching & multi-selection (matching SciTEBase::GoMatchingBrace & SelectionAdd #152).
+- (BOOL)gotoMatchingBraceSelect:(BOOL)select;
+- (void)selectionAddNext;
+- (void)selectionAddEach;
+- (void)dropAdditionalSelections;
 
 /// In-place Filter Lines (keeps line 0 visible, hides non-matching lines via SCI_HIDELINES).
 - (BlitterEditorFilterResult *)filterLinesMatching:(NSString *)pattern

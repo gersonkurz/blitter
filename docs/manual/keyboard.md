@@ -70,6 +70,12 @@ and Edit menus' action shortcuts can be changed in Settings… → Tools & Menus
 | ⌘O / ⌘S / ⇧⌘S | open in editor / save / save as |
 | ⌥⌘O | open selected filename in editor |
 | ⌘F / ⌥⌘F | Find (file Find in Files mode; Editor Find in Editor mode) / Editor Replace |
+| ⌘G / ⌥⌘G (or F3 / ⇧F3) | Editor Find Next / Find Previous |
+| ⌃⌘E / ⌥⌘I | Use Selection for Find / Incremental Search |
+| ⌘L | Editor Go to Line… (`line` or `line:col`) |
+| ⌃F2 / ⌥F2 / ⌥⇧F2 | Toggle / Next / Previous Bookmark (`F2` / `⇧F2` in Editor mode) |
+| ⌃] / ⇧⌃] | Match Brace / Select to Brace |
+| ⌘D / ⇧⌘D | Selection Add Next / Selection Add Each (multi-caret) |
 | ⇧⌘L | Editor Filter Lines |
 | ⌥Z | toggle editor Word Wrap |
 | ⇧⌘O | toggle Output / Find in Files pane |

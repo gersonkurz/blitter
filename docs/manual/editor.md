@@ -54,10 +54,29 @@ maximize an editor pane to full width (`⌘\`).
 - **⌘F** opens the modeless floating **Find** panel when the active side is in Editor mode;
   **⌥⌘F** opens **Replace**. Both support Match case, Whole word, Regular expression, Transform
   backslash expressions, Wrap around, Search in selection, Reverse direction, and Mark All / Clear.
+- **⌘G** / **F3** (**Editor → Find Next**) and **⌥⌘G** / **⇧F3** (**Editor → Find Previous**)
+  step directly through matches without reopening the Find panel; **⌃⌘E** (**Use Selection for
+  Find**) loads the selected text or word under the caret as the search term.
+- **⌥⌘I** (**Editor → Incremental Search**) opens an inline search bar above the editor that jumps
+  to matches as you type (**Return** / **⇧Return** step forward/backward; **Escape** closes).
 - **⇧⌘L** opens **Filter Lines**, hiding non-matching lines in place while keeping line 1 visible.
   A `FILTERED (N / M lines)` badge appears in the status bar; click it or **Show All Lines** to
   restore the full document.
 - **⌥Z** toggles Word Wrap; the toolbar also toggles visible whitespace.
+
+## Navigation, bookmarks and multi-selection
+
+- **⌘L** (**Editor → Go to Line…**) jumps to a line number or `line:column` position.
+- **Bookmarks**: click the bookmark margin next to line numbers or press **⌃F2** to toggle a
+  bookmark on the current line; **⌥F2** / **F2** (in Editor mode) and **⌥⇧F2** / **⇧F2** jump to
+  the next or previous bookmark; **Editor → Bookmarks → Select All Bookmarks** multi-selects every
+  bookmarked line; **Clear All Bookmarks** clears them.
+- **Brace matching**: matching `()[]{}` pairs highlight automatically as the caret moves; press
+  **⌃]** (**Match Brace**) to jump to the opposite brace or **⇧⌃]** (**Select to Brace**) to select
+  between them.
+- **Multi-selection**: **⌘D** (**Selection Add Next**) selects the word under the caret and adds
+  successive occurrences; **⇧⌘D** (**Selection Add Each**) selects every occurrence in the document
+  for simultaneous multi-caret editing.
 
 ## Output and Find in Files
 

@@ -22,6 +22,9 @@ final class EditorPaneController: NSViewController {
     var isRestoringTabs = false
 
     let topToolbar = NSView()
+    let incrementalSearchBar = EditorIncrementalSearchBar()
+    var incrementalSearchHeightConstraint: NSLayoutConstraint?
+    var incrementalSearchAnchor = 0
     private let toolbarStack = NSStackView()
     private let wrapButton = NSButton()
     private let whitespaceButton = NSButton()
@@ -68,6 +71,7 @@ final class EditorPaneController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         setUpHostCallbacks()
+        setUpIncrementalSearchCallbacks()
         setUpTabBarCallbacks()
         setUpTopToolbar()
         setUpStatusBar()
@@ -204,9 +208,14 @@ final class EditorPaneController: NSViewController {
         for sub in [sep, positionLabel, filteredBadge, largeFileBadge, infoLabel] as [NSView] {
             statusBar.addSubview(sub)
         }
+        incrementalSearchBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topToolbar)
+        view.addSubview(incrementalSearchBar)
         view.addSubview(host)
         view.addSubview(statusBar)
+
+        let incHeight = incrementalSearchBar.heightAnchor.constraint(equalToConstant: 0)
+        incrementalSearchHeightConstraint = incHeight
 
         NSLayoutConstraint.activate([
             topToolbar.topAnchor.constraint(equalTo: view.topAnchor),
@@ -214,7 +223,12 @@ final class EditorPaneController: NSViewController {
             topToolbar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topToolbar.heightAnchor.constraint(equalToConstant: 28),
 
-            host.topAnchor.constraint(equalTo: topToolbar.bottomAnchor),
+            incrementalSearchBar.topAnchor.constraint(equalTo: topToolbar.bottomAnchor),
+            incrementalSearchBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            incrementalSearchBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            incHeight,
+
+            host.topAnchor.constraint(equalTo: incrementalSearchBar.bottomAnchor),
             host.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             host.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             host.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
@@ -286,6 +300,7 @@ extension EditorPaneController {
         let surface = palette.isThemed ? palette.color(.stripe).cgColor : nil
         topToolbar.layer?.backgroundColor = surface
         topToolbar.appearance = palette.appearance
+        incrementalSearchBar.applyPalette(palette)
         statusBar.layer?.backgroundColor = surface
         statusBar.appearance = palette.appearance
         applyThemeAndLexer()

@@ -22,6 +22,12 @@
 namespace {
 
 constexpr int kMarkIndicator = 8;
+constexpr int kBookmarkMarker = 1;
+constexpr unsigned int kBookmarkMask = 1u << kBookmarkMarker;
+
+inline bool IsBraceChar(char ch) noexcept {
+    return ch == '[' || ch == ']' || ch == '(' || ch == ')' || ch == '{' || ch == '}';
+}
 
 inline int RgbToSci(uint32_t rgb) {
     const int r = static_cast<int>((rgb >> 16) & 0xFF);
@@ -381,12 +387,20 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     [_sciView message:SCI_SETINDENTATIONGUIDES wParam:SC_IV_LOOKBOTH lParam:0];
     [_sciView message:SCI_SETMARGINTYPEN wParam:0 lParam:SC_MARGIN_NUMBER];
     [_sciView message:SCI_SETMARGINWIDTHN wParam:0 lParam:48];
-    [_sciView message:SCI_SETMARGINWIDTHN wParam:1 lParam:0];
+    [_sciView message:SCI_SETMARGINTYPEN wParam:1 lParam:SC_MARGIN_SYMBOL];
+    [_sciView message:SCI_SETMARGINMASKN wParam:1 lParam:kBookmarkMask];
+    [_sciView message:SCI_SETMARGINWIDTHN wParam:1 lParam:14];
+    [_sciView message:SCI_SETMARGINSENSITIVEN wParam:1 lParam:1];
+    [_sciView message:SCI_MARKERDEFINE wParam:kBookmarkMarker lParam:SC_MARK_BOOKMARK];
     [_sciView message:SCI_SETMARGINWIDTHN wParam:2 lParam:14];
     [_sciView message:SCI_SETMARGINTYPEN wParam:2 lParam:SC_MARGIN_SYMBOL];
     [_sciView message:SCI_SETMARGINMASKN wParam:2 lParam:SC_MASK_FOLDERS];
     [_sciView message:SCI_SETMARGINSENSITIVEN wParam:2 lParam:1];
     [_sciView message:SCI_SETAUTOMATICFOLD wParam:(SC_AUTOMATICFOLD_SHOW | SC_AUTOMATICFOLD_CLICK | SC_AUTOMATICFOLD_CHANGE) lParam:0];
+    [_sciView message:SCI_SETMULTIPLESELECTION wParam:1 lParam:0];
+    [_sciView message:SCI_SETADDITIONALSELECTIONTYPING wParam:1 lParam:0];
+    [_sciView message:SCI_SETMULTIPASTE wParam:SC_MULTIPASTE_EACH lParam:0];
+    [_sciView message:SCI_SETADDITIONALCARETSBLINK wParam:1 lParam:0];
     [_sciView message:SCI_SETBUFFEREDDRAW wParam:0 lParam:0];
     [_sciView message:SCI_SETTECHNOLOGY wParam:SC_TECHNOLOGY_DEFAULT lParam:0];
     [_sciView message:SCI_SETMODEVENTMASK wParam:(SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT | SC_PERFORMED_USER | SC_PERFORMED_UNDO | SC_PERFORMED_REDO) lParam:0];
@@ -448,8 +462,17 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
             }
             break;
         case SCN_UPDATEUI:
+            [self updateBraceHighlight];
             if (self.onUpdateUI) {
                 self.onUpdateUI(self.currentLine, self.currentColumn, self.lineCount, self.selectionLength);
+            }
+            break;
+        case SCN_MARGINCLICK:
+            if (notification->margin == 1) {
+                const sptr_t line = [_sciView message:SCI_LINEFROMPOSITION
+                                               wParam:static_cast<uptr_t>(notification->position)
+                                               lParam:0];
+                [self toggleBookmarkAtZeroBasedLine:line];
             }
             break;
         case SCN_FOCUSIN:
@@ -833,14 +856,39 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     return static_cast<NSInteger>([_sciView message:SCI_GETCOLUMN wParam:static_cast<uptr_t>(pos) lParam:0]) + 1;
 }
 
+- (NSInteger)currentPosition {
+    return static_cast<NSInteger>([_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0]);
+}
+
 - (NSInteger)selectionLength {
     const sptr_t start = [_sciView message:SCI_GETSELECTIONSTART wParam:0 lParam:0];
     const sptr_t end = [_sciView message:SCI_GETSELECTIONEND wParam:0 lParam:0];
     return static_cast<NSInteger>(MAX(0, end - start));
 }
 
+- (NSInteger)selectionCount {
+    return static_cast<NSInteger>([_sciView message:SCI_GETSELECTIONS wParam:0 lParam:0]);
+}
+
 - (NSString *)selectedText {
     return [_sciView selectedString] ?: @"";
+}
+
+- (NSString *)wordAtCaret {
+    const sptr_t pos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    const sptr_t start = [_sciView message:SCI_WORDSTARTPOSITION wParam:static_cast<uptr_t>(pos) lParam:1];
+    const sptr_t end = [_sciView message:SCI_WORDENDPOSITION wParam:static_cast<uptr_t>(pos) lParam:1];
+    if (end <= start) {
+        return @"";
+    }
+    const sptr_t rawLen = [_sciView message:SCI_GETLENGTH wParam:0 lParam:0];
+    const char *rawPtr = reinterpret_cast<const char *>([_sciView message:SCI_GETCHARACTERPOINTER wParam:0 lParam:0]);
+    if (!rawPtr || end > rawLen) {
+        return @"";
+    }
+    return [[NSString alloc] initWithBytes:(rawPtr + start)
+                                    length:static_cast<NSUInteger>(end - start)
+                                  encoding:NSUTF8StringEncoding] ?: @"";
 }
 
 - (NSString *)tokenAtCaret {
@@ -924,9 +972,22 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
 }
 
 - (void)gotoLine:(NSInteger)oneBasedLine {
-    const NSInteger zeroBased = MAX(0, oneBasedLine - 1);
+    [self gotoLine:oneBasedLine column:1];
+}
+
+- (void)gotoLine:(NSInteger)oneBasedLine column:(NSInteger)oneBasedColumn {
+    const NSInteger maxLine = MAX(1, self.lineCount);
+    const NSInteger clampedLine = MIN(MAX(1, oneBasedLine), maxLine);
+    const sptr_t zeroBased = static_cast<sptr_t>(clampedLine - 1);
     [_sciView message:SCI_ENSUREVISIBLEENFORCEPOLICY wParam:static_cast<uptr_t>(zeroBased) lParam:0];
-    [_sciView message:SCI_GOTOLINE wParam:static_cast<uptr_t>(zeroBased) lParam:0];
+    if (oneBasedColumn > 1) {
+        const sptr_t targetPos = [_sciView message:SCI_FINDCOLUMN
+                                            wParam:static_cast<uptr_t>(zeroBased)
+                                            lParam:static_cast<sptr_t>(oneBasedColumn - 1)];
+        [_sciView message:SCI_GOTOPOS wParam:static_cast<uptr_t>(targetPos) lParam:0];
+    } else {
+        [_sciView message:SCI_GOTOLINE wParam:static_cast<uptr_t>(zeroBased) lParam:0];
+    }
     [_sciView message:SCI_VERTICALCENTRECARET wParam:0 lParam:0];
 }
 
@@ -1053,6 +1114,8 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     [_sciView message:SCI_SETFOLDMARGINCOLOUR wParam:1 lParam:RgbToSci(base[0x01])];
     [_sciView message:SCI_SETFOLDMARGINHICOLOUR wParam:1 lParam:RgbToSci(base[0x01])];
     [_sciView message:SCI_INDICSETFORE wParam:kMarkIndicator lParam:RgbToSci(base[0x0A])];
+    [_sciView message:SCI_MARKERSETFORE wParam:kBookmarkMarker lParam:RgbToSci(base[0x0D])];
+    [_sciView message:SCI_MARKERSETBACK wParam:kBookmarkMarker lParam:RgbToSci(base[0x0D])];
 
     if (isLargeFile) {
         [_sciView message:SCI_SETMARGINWIDTHN wParam:2 lParam:0];
@@ -1387,6 +1450,267 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     const sptr_t docLen = [_sciView message:SCI_GETLENGTH wParam:0 lParam:0];
     [_sciView message:SCI_SETINDICATORCURRENT wParam:kMarkIndicator lParam:0];
     [_sciView message:SCI_INDICATORCLEARRANGE wParam:0 lParam:docLen];
+}
+
+#pragma mark - Incremental Search, Bookmarks, Brace Match & Multi-Selection (#152)
+
+- (BOOL)incrementalFind:(NSString *)query
+           fromPosition:(NSInteger)startPos
+              matchCase:(BOOL)matchCase
+                   wrap:(BOOL)wrap {
+    if (query.length == 0) {
+        return NO;
+    }
+    const std::string pattern(query.UTF8String);
+    const sptr_t docLen = [_sciView message:SCI_GETLENGTH wParam:0 lParam:0];
+    const sptr_t clampedStart = MIN(MAX(static_cast<sptr_t>(0), static_cast<sptr_t>(startPos)), docLen);
+    const int flags = matchCase ? SCFIND_MATCHCASE : 0;
+
+    ScintillaView *sci = self.sciView;
+    BOOL (^searchRange)(sptr_t, sptr_t) = ^BOOL(sptr_t from, sptr_t to) {
+        [sci message:SCI_SETSEARCHFLAGS wParam:static_cast<uptr_t>(flags) lParam:0];
+        [sci message:SCI_SETTARGETSTART wParam:static_cast<uptr_t>(from) lParam:0];
+        [sci message:SCI_SETTARGETEND wParam:static_cast<uptr_t>(to) lParam:0];
+        const sptr_t found = [sci message:SCI_SEARCHINTARGET
+                                   wParam:static_cast<uptr_t>(pattern.size())
+                                   lParam:reinterpret_cast<sptr_t>(pattern.c_str())];
+        if (found >= 0) {
+            const sptr_t matchStart = [sci message:SCI_GETTARGETSTART wParam:0 lParam:0];
+            const sptr_t matchEnd = [sci message:SCI_GETTARGETEND wParam:0 lParam:0];
+            const sptr_t line = [sci message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(matchStart) lParam:0];
+            [sci message:SCI_ENSUREVISIBLEENFORCEPOLICY wParam:static_cast<uptr_t>(line) lParam:0];
+            [sci message:SCI_SETSEL wParam:static_cast<uptr_t>(matchStart) lParam:matchEnd];
+            [sci message:SCI_SCROLLCARET wParam:0 lParam:0];
+            return YES;
+        }
+        return NO;
+    };
+
+    if (searchRange(clampedStart, docLen)) {
+        return YES;
+    }
+    if (wrap && clampedStart > 0 && searchRange(0, docLen)) {
+        return YES;
+    }
+    return NO;
+}
+
+- (void)toggleBookmarkAtZeroBasedLine:(sptr_t)line {
+    if (line < 0) return;
+    const sptr_t state = [_sciView message:SCI_MARKERGET wParam:static_cast<uptr_t>(line) lParam:0];
+    if ((static_cast<unsigned int>(state) & kBookmarkMask) != 0) {
+        [_sciView message:SCI_MARKERDELETE wParam:static_cast<uptr_t>(line) lParam:kBookmarkMarker];
+    } else {
+        [_sciView message:SCI_MARKERADD wParam:static_cast<uptr_t>(line) lParam:kBookmarkMarker];
+    }
+}
+
+- (void)toggleBookmark {
+    const sptr_t pos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    const sptr_t line = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(pos) lParam:0];
+    [self toggleBookmarkAtZeroBasedLine:line];
+}
+
+- (BOOL)hasBookmarkOnLine:(NSInteger)oneBasedLine {
+    if (oneBasedLine < 1) return NO;
+    const sptr_t state = [_sciView message:SCI_MARKERGET wParam:static_cast<uptr_t>(oneBasedLine - 1) lParam:0];
+    return (static_cast<unsigned int>(state) & kBookmarkMask) != 0;
+}
+
+- (BOOL)stepBookmarkForward:(BOOL)forward select:(BOOL)select {
+    const sptr_t pos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    const sptr_t line = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(pos) lParam:0];
+    const sptr_t anchor = [_sciView message:SCI_GETANCHOR wParam:0 lParam:0];
+    const unsigned int msg = forward ? SCI_MARKERNEXT : SCI_MARKERPREVIOUS;
+    const sptr_t startLine = forward ? (line + 1) : (line - 1);
+    const sptr_t retryLine = forward ? 0 : ([_sciView message:SCI_GETLINECOUNT wParam:0 lParam:0] - 1);
+
+    sptr_t nextLine = (startLine >= 0)
+        ? [_sciView message:msg wParam:static_cast<uptr_t>(startLine) lParam:kBookmarkMask]
+        : -1;
+    if (nextLine < 0 && retryLine >= 0) {
+        nextLine = [_sciView message:msg wParam:static_cast<uptr_t>(retryLine) lParam:kBookmarkMask];
+    }
+    if (nextLine < 0 || nextLine == line) {
+        return NO;
+    }
+    [_sciView message:SCI_ENSUREVISIBLEENFORCEPOLICY wParam:static_cast<uptr_t>(nextLine) lParam:0];
+    [_sciView message:SCI_GOTOLINE wParam:static_cast<uptr_t>(nextLine) lParam:0];
+    if (select) {
+        [_sciView message:SCI_SETANCHOR wParam:static_cast<uptr_t>(anchor) lParam:0];
+    }
+    [_sciView message:SCI_VERTICALCENTRECARET wParam:0 lParam:0];
+    return YES;
+}
+
+- (BOOL)nextBookmarkSelect:(BOOL)select {
+    return [self stepBookmarkForward:YES select:select];
+}
+
+- (BOOL)previousBookmarkSelect:(BOOL)select {
+    return [self stepBookmarkForward:NO select:select];
+}
+
+- (void)clearAllBookmarks {
+    [_sciView message:SCI_MARKERDELETEALL wParam:kBookmarkMarker lParam:0];
+}
+
+- (NSInteger)selectAllBookmarks {
+    std::vector<sptr_t> bookmarkedLines;
+    sptr_t line = -1;
+    while ((line = [_sciView message:SCI_MARKERNEXT
+                              wParam:static_cast<uptr_t>(line + 1)
+                              lParam:kBookmarkMask]) >= 0) {
+        bookmarkedLines.push_back(line);
+    }
+    for (size_t i = 0; i < bookmarkedLines.size(); ++i) {
+        const sptr_t start = [_sciView message:SCI_POSITIONFROMLINE
+                                        wParam:static_cast<uptr_t>(bookmarkedLines[i])
+                                        lParam:0];
+        const sptr_t end = [_sciView message:SCI_POSITIONFROMLINE
+                                      wParam:static_cast<uptr_t>(bookmarkedLines[i] + 1)
+                                      lParam:0];
+        if (i == 0) {
+            [_sciView message:SCI_SETSELECTION wParam:static_cast<uptr_t>(end) lParam:start];
+        } else {
+            [_sciView message:SCI_ADDSELECTION wParam:static_cast<uptr_t>(end) lParam:start];
+        }
+    }
+    return static_cast<NSInteger>(bookmarkedLines.size());
+}
+
+- (BOOL)findMatchingBraceAtCaret:(sptr_t *)outBraceAtCaret opposite:(sptr_t *)outBraceOpposite {
+    *outBraceAtCaret = -1;
+    *outBraceOpposite = -1;
+    const sptr_t docLen = [_sciView message:SCI_GETLENGTH wParam:0 lParam:0];
+    if (docLen <= 0) {
+        return NO;
+    }
+    const sptr_t caretPos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    sptr_t braceAtCaret = -1;
+    BOOL isAfter = YES;
+
+    if (caretPos > 0) {
+        const sptr_t prevPos = [_sciView message:SCI_POSITIONBEFORE wParam:static_cast<uptr_t>(caretPos) lParam:0];
+        if (prevPos == caretPos - 1) {
+            const char chBefore = static_cast<char>([_sciView message:SCI_GETCHARAT
+                                                               wParam:static_cast<uptr_t>(caretPos - 1)
+                                                               lParam:0]);
+            if (IsBraceChar(chBefore)) {
+                braceAtCaret = caretPos - 1;
+            }
+        }
+    }
+    if (braceAtCaret < 0 && caretPos < docLen) {
+        const sptr_t nextPos = [_sciView message:SCI_POSITIONAFTER wParam:static_cast<uptr_t>(caretPos) lParam:0];
+        if (nextPos == caretPos + 1) {
+            const char chAfter = static_cast<char>([_sciView message:SCI_GETCHARAT
+                                                              wParam:static_cast<uptr_t>(caretPos)
+                                                              lParam:0]);
+            if (IsBraceChar(chAfter)) {
+                braceAtCaret = caretPos;
+                isAfter = NO;
+            }
+        }
+    }
+    if (braceAtCaret < 0) {
+        return NO;
+    }
+    const sptr_t braceOpposite = [_sciView message:SCI_BRACEMATCH wParam:static_cast<uptr_t>(braceAtCaret) lParam:0];
+    *outBraceAtCaret = braceAtCaret;
+    *outBraceOpposite = braceOpposite;
+    return (braceOpposite > braceAtCaret) ? isAfter : !isAfter;
+}
+
+- (void)updateBraceHighlight {
+    if (self.isLargeFileMode) {
+        return;
+    }
+    sptr_t braceAtCaret = -1;
+    sptr_t braceOpposite = -1;
+    [self findMatchingBraceAtCaret:&braceAtCaret opposite:&braceOpposite];
+    if (braceAtCaret != -1 && braceOpposite == -1) {
+        [_sciView message:SCI_BRACEBADLIGHT wParam:static_cast<uptr_t>(braceAtCaret) lParam:0];
+        [_sciView message:SCI_SETHIGHLIGHTGUIDE wParam:0 lParam:0];
+    } else {
+        [_sciView message:SCI_BRACEHIGHLIGHT wParam:static_cast<uptr_t>(braceAtCaret) lParam:braceOpposite];
+        if (braceAtCaret >= 0 && braceOpposite >= 0) {
+            const sptr_t lineA = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(braceAtCaret) lParam:0];
+            const sptr_t lineB = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(braceOpposite) lParam:0];
+            if (lineA != lineB) {
+                const sptr_t colA = [_sciView message:SCI_GETCOLUMN wParam:static_cast<uptr_t>(braceAtCaret) lParam:0];
+                const sptr_t colB = [_sciView message:SCI_GETCOLUMN wParam:static_cast<uptr_t>(braceOpposite) lParam:0];
+                [_sciView message:SCI_SETHIGHLIGHTGUIDE wParam:static_cast<uptr_t>(MIN(colA, colB)) lParam:0];
+            } else {
+                [_sciView message:SCI_SETHIGHLIGHTGUIDE wParam:0 lParam:0];
+            }
+        } else {
+            [_sciView message:SCI_SETHIGHLIGHTGUIDE wParam:0 lParam:0];
+        }
+    }
+}
+
+- (BOOL)gotoMatchingBraceSelect:(BOOL)select {
+    sptr_t braceAtCaret = -1;
+    sptr_t braceOpposite = -1;
+    const BOOL isInside = [self findMatchingBraceAtCaret:&braceAtCaret opposite:&braceOpposite];
+    if (braceOpposite < 0) {
+        return NO;
+    }
+    if (isInside) {
+        if (braceOpposite > braceAtCaret) {
+            braceAtCaret += 1;
+        } else {
+            braceOpposite += 1;
+        }
+    } else {
+        if (braceOpposite > braceAtCaret) {
+            braceOpposite += 1;
+        } else {
+            braceAtCaret += 1;
+        }
+    }
+    const sptr_t targetLine = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(braceOpposite) lParam:0];
+    [_sciView message:SCI_ENSUREVISIBLEENFORCEPOLICY wParam:static_cast<uptr_t>(targetLine) lParam:0];
+    if (select) {
+        [_sciView message:SCI_SETSEL wParam:static_cast<uptr_t>(braceAtCaret) lParam:braceOpposite];
+    } else {
+        [_sciView message:SCI_SETSEL wParam:static_cast<uptr_t>(braceOpposite) lParam:braceOpposite];
+    }
+    [_sciView message:SCI_SCROLLCARET wParam:0 lParam:0];
+    return YES;
+}
+
+- (void)prepareSelectionAdd {
+    int flags = 0;
+    const BOOL empty = [_sciView message:SCI_GETSELECTIONEMPTY wParam:0 lParam:0] != 0;
+    if (!empty) {
+        const sptr_t start = [_sciView message:SCI_GETSELECTIONSTART wParam:0 lParam:0];
+        const sptr_t end = [_sciView message:SCI_GETSELECTIONEND wParam:0 lParam:0];
+        if ([_sciView message:SCI_ISRANGEWORD wParam:static_cast<uptr_t>(start) lParam:end] != 0) {
+            flags = SCFIND_WHOLEWORD;
+        }
+    }
+    [_sciView message:SCI_TARGETWHOLEDOCUMENT wParam:0 lParam:0];
+    [_sciView message:SCI_SETSEARCHFLAGS wParam:static_cast<uptr_t>(flags) lParam:0];
+}
+
+- (void)selectionAddNext {
+    [self prepareSelectionAdd];
+    [_sciView message:SCI_MULTIPLESELECTADDNEXT wParam:0 lParam:0];
+}
+
+- (void)selectionAddEach {
+    [self prepareSelectionAdd];
+    if ([_sciView message:SCI_GETSELECTIONEMPTY wParam:0 lParam:0] != 0) {
+        [_sciView message:SCI_MULTIPLESELECTADDNEXT wParam:0 lParam:0];
+    }
+    [_sciView message:SCI_MULTIPLESELECTADDEACH wParam:0 lParam:0];
+}
+
+- (void)dropAdditionalSelections {
+    const sptr_t pos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    [_sciView message:SCI_SETEMPTYSELECTION wParam:static_cast<uptr_t>(pos) lParam:0];
 }
 
 #pragma mark - Filter Lines (SCI_HIDELINES / SCI_SHOWLINES)

@@ -57,6 +57,16 @@ extension MainWindowController {
         return panel
     }
 
+    private func goToLinePanel() -> EditorGoToLinePanelController {
+        if let existing = editorGoToLinePanel {
+            return existing
+        }
+        let panel = EditorGoToLinePanelController()
+        panel.targetProvider = { [weak self] in self?.targetEditorController() }
+        editorGoToLinePanel = panel
+        return panel
+    }
+
     func windowDidBecomeKey(_: Notification) {
         for sideController in sideControllers {
             sideController.editorController.checkExternalChanges()
@@ -78,6 +88,7 @@ extension MainWindowController {
         editorFindPanel?.close()
         editorReplacePanel?.close()
         editorFilterPanel?.close()
+        editorGoToLinePanel?.close()
     }
 
     /// Whether either side's integrated editor has unsaved changes (#133).
@@ -170,6 +181,33 @@ extension MainWindowController {
         filterPanel().show()
     }
 
+    func showEditorGoToLine() {
+        goToLinePanel().show()
+    }
+
+    func showEditorIncrementalSearch() {
+        guard let editor = targetEditorController() else { return }
+        editor.showIncrementalSearch(prefill: editor.host.selectedText)
+    }
+
+    @discardableResult
+    func editorFindNext(reverse: Bool) -> Bool {
+        guard let editor = targetEditorController() else { return false }
+        return editor.findNext(reverse: reverse, using: editorSearchState)
+    }
+
+    @discardableResult
+    func editorUseSelectionForFind() -> Bool {
+        guard let editor = targetEditorController() else { return false }
+        return editor.useSelectionForFind(using: editorSearchState)
+    }
+
+    @discardableResult
+    func editorFindSelected(reverse: Bool) -> Bool {
+        guard let editor = targetEditorController() else { return false }
+        return editor.findSelected(reverse: reverse, using: editorSearchState)
+    }
+
     func toggleOutputPane() {
         if outputController.view.isHidden {
             let folder = workspace.state(of: workspace.activeSide).location
@@ -254,6 +292,34 @@ extension MainWindowController {
         if flags == [.command, .shift], chars.lowercased() == "o" {
             toggleOutputPane()
             return true
+        }
+        return handleEditorNavigationKeyEquivalent(flags: flags, chars: chars)
+    }
+
+    private func handleEditorNavigationKeyEquivalent(flags: NSEvent.ModifierFlags, chars: String) -> Bool {
+        guard let editor = targetEditorController() else {
+            return false
+        }
+        let f2Key = String(Character(UnicodeScalar(NSF2FunctionKey)!)) // swiftlint:disable:this force_unwrapping
+        let f3Key = String(Character(UnicodeScalar(NSF3FunctionKey)!)) // swiftlint:disable:this force_unwrapping
+        if flags.isEmpty, chars == f3Key {
+            _ = editorFindNext(reverse: false)
+            return true
+        }
+        if flags == .shift, chars == f3Key {
+            _ = editorFindNext(reverse: true)
+            return true
+        }
+        // F2 / Shift+F2 act as Bookmark Next/Previous only when the active side is in Editor mode.
+        if workspace.paneMode(of: workspace.activeSide) == .editor {
+            if flags.isEmpty, chars == f2Key {
+                editor.nextBookmark()
+                return true
+            }
+            if flags == .shift, chars == f2Key {
+                editor.previousBookmark()
+                return true
+            }
         }
         return false
     }
