@@ -197,6 +197,32 @@ struct FavoritesSettingsTests {
         let ids = workspace.treeRoots.map(\.id)
         #expect(Set(ids).count == ids.count)
     }
+
+    /// #148: custom display names ("Name|path") appear in the tree and survive add/move/remove.
+    @Test func customFavoriteNamesShowInTreeAndSurviveEdits() async throws {
+        #expect(FavoriteEntry.parse("Work|~/Projects") == FavoriteEntry(customName: "Work", path: "~/Projects"))
+        #expect(FavoriteEntry(customName: "Work", path: "~/Projects").serialized == "Work|~/Projects")
+        #expect(FavoriteEntry(customName: "Projects", path: "~/Projects").serialized == "~/Projects")
+        #expect(FavoriteEntry(customName: "  ", path: "~/Projects").serialized == "~/Projects")
+        #expect(FavoriteEntry(customName: "My|Work", path: "~/Projects").serialized == "MyWork|~/Projects")
+
+        let folder = try TemporaryFolder()
+        let path = folder.path + "/settings.toml"
+        try "[favorites]\nfolders = [\"Home Dir|~\", \"Work|~/Projects\", \"/Users/me/Projects\"]\n"
+            .write(toFile: path, atomically: true, encoding: .utf8)
+        let workspace = await makeWorkspace(settingsFile: path)
+        #expect(workspace.favorites == ["/Users/me", "/Users/me/Projects"])
+        #expect(titles(workspace) == ["Home Dir", "Work"])
+
+        // Adding and moving favorites keeps existing custom names intact.
+        workspace.perform(.addFavorite("/Applications"))
+        workspace.perform(.moveFavorite("/Users/me/Projects", offset: -1))
+        await workspace.settle()
+        #expect(titles(workspace) == ["Work", "Home Dir", "Applications"])
+        #expect(try Settings.parse(String(contentsOfFile: path, encoding: .utf8)).settings.favorites == [
+            "Work|~/Projects", "Home Dir|~", "/Applications",
+        ])
+    }
 }
 
 final class OnceFlag: @unchecked Sendable {

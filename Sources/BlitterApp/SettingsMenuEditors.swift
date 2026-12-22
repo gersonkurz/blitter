@@ -277,8 +277,9 @@ struct ShortcutField: View {
     }
 }
 
-/// The tree's Favorites (#72): folders in order, "~" for the home folder. Add Folder… picks one;
-/// a selected one can be typed over, moved or removed.
+/// The tree's Favorites (#72, #148): folders in order, "~" for the home folder, with optional
+/// custom display names (`"Name|path"`). Add Folder… picks one; a selected one can have its
+/// display name or folder path edited, moved or removed.
 struct FavoritesSettings: View {
     @Binding var favorites: [String]
     let abbreviate: (String) -> String
@@ -288,18 +289,51 @@ struct FavoritesSettings: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("The folders at the top of each side's tree, in this order. Go → Favorites (⌃1 … ⌃9) goes to them.")
                 .font(.caption).foregroundStyle(.secondary)
-            OrderedListEditor(items: $favorites, selection: $selection, row: { Text($0) }, add: addButton,
-                              detail: { path in
-                                  TextField("Folder", text: path, prompt: Text("~/Projects or /Volumes/Data"))
-                              })
+            OrderedListEditor(items: $favorites, selection: $selection, row: rowView, add: addButton,
+                              detail: detailView)
         }
         .padding()
     }
 
-    /// The chosen folders not in the list yet, each once.
+    private func rowView(_ raw: String) -> some View {
+        let entry = FavoriteEntry.parse(raw)
+        return HStack(spacing: 6) {
+            if let custom = entry.customName {
+                Text(custom).fontWeight(.medium)
+                Text("(\(entry.path))").foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                Text(entry.path)
+            }
+        }
+    }
+
+    private func detailView(_ raw: Binding<String>) -> some View {
+        let entry = FavoriteEntry.parse(raw.wrappedValue)
+        let defaultName = entry.path == "~" ? "Home" : (entry.path as NSString).lastPathComponent
+        let nameBinding = Binding<String>(
+            get: { FavoriteEntry.parse(raw.wrappedValue).customName ?? "" },
+            set: { newName in
+                let current = FavoriteEntry.parse(raw.wrappedValue)
+                raw.wrappedValue = FavoriteEntry(customName: newName, path: current.path).serialized
+            }
+        )
+        let pathBinding = Binding<String>(
+            get: { FavoriteEntry.parse(raw.wrappedValue).path },
+            set: { newPath in
+                let current = FavoriteEntry.parse(raw.wrappedValue)
+                raw.wrappedValue = FavoriteEntry(customName: current.customName, path: newPath).serialized
+            }
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            TextField("Name", text: nameBinding, prompt: Text(defaultName))
+            TextField("Folder", text: pathBinding, prompt: Text("~/Projects or /Volumes/Data"))
+        }
+    }
+
+    /// The chosen folders not in the list yet (by path), each once.
     static func adding(_ chosen: [String], to list: [String]) -> [String] {
-        var seen = Set(list)
-        return chosen.filter { seen.insert($0).inserted }
+        var seen = Set(list.map { FavoriteEntry.parse($0).path })
+        return chosen.filter { seen.insert(FavoriteEntry.parse($0).path).inserted }
     }
 
     private func addButton(_ insert: @escaping (String) -> Void) -> some View {

@@ -1,5 +1,51 @@
 import Foundation
 
+/// One entry in `[favorites].folders` (#144, #148): either a plain path (`"~/Projects"`) or a
+/// custom display name paired with a path (`"Work|~/Projects"`).
+public struct FavoriteEntry: Equatable, Sendable {
+    public var customName: String?
+    public var path: String
+
+    public init(customName: String? = nil, path: String) {
+        let cleaned = customName?
+            .replacingOccurrences(of: "|", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        self.customName = cleaned?.isEmpty == false ? cleaned : nil
+        self.path = path
+    }
+
+    public static func parse(_ raw: String) -> FavoriteEntry {
+        guard let sep = raw.firstIndex(of: "|") else {
+            return FavoriteEntry(customName: nil, path: raw)
+        }
+        let name = String(raw[..<sep])
+        let path = String(raw[raw.index(after: sep)...])
+        return FavoriteEntry(customName: name, path: path)
+    }
+
+    /// Serialized form for `[favorites].folders`: `"path"` unless a distinct custom name is set.
+    public var serialized: String {
+        guard let name = customName, !name.isEmpty else {
+            return path
+        }
+        let leaf = Paths.lastComponent(of: path)
+        if name == leaf {
+            return path
+        }
+        return "\(name)|\(path)"
+    }
+
+    public func displayTitle(home: String) -> String {
+        if let customName, !customName.isEmpty {
+            return customName
+        }
+        if path == home || path == "~" {
+            return "Home"
+        }
+        return Paths.lastComponent(of: path)
+    }
+}
+
 /// An entry of the tree's menu that changes the favorites.
 public struct FavoriteMenuItem: Sendable {
     public let title: String
@@ -14,17 +60,32 @@ public struct FavoriteMenuItem: Sendable {
 /// only that line, as zooming does with the font size. Changing them rebuilds the tree's roots
 /// and the Go menu.
 public extension Workspace {
+    /// The favorites parsed with expanded absolute paths, in order, each path once (the first kept).
+    var favoriteEntries: [FavoriteEntry] {
+        var seen: Set<String> = []
+        let rawList = pendingFavorites ?? settings.favorites ?? stateFavorites
+        return rawList.compactMap { raw in
+            let parsed = FavoriteEntry.parse(raw)
+            let expanded = expandingHome(parsed.path)
+            guard !expanded.isEmpty, seen.insert(expanded).inserted else {
+                return nil
+            }
+            return FavoriteEntry(customName: parsed.customName, path: expanded)
+        }
+    }
+
     /// The favorites as absolute paths, in order, each once (the first kept): the file may name
     /// one twice, also as "~" and as its full path, and each is one root in the tree.
     var favorites: [String] {
-        var seen: Set<String> = []
-        let paths = (pendingFavorites ?? settings.favorites).map { $0.map(expandingHome) } ?? stateFavorites
-        return paths.filter { seen.insert($0).inserted }
+        favoriteEntries.map(\.path)
     }
 
     /// The favorites as the settings file writes them ("~" for the home folder).
     var favoritesAsWritten: [String] {
-        pendingFavorites ?? settings.favorites ?? stateFavorites.map(abbreviatingHome)
+        pendingFavorites ?? settings.favorites ?? stateFavorites.map { raw in
+            let parsed = FavoriteEntry.parse(raw)
+            return FavoriteEntry(customName: parsed.customName, path: abbreviatingHome(parsed.path)).serialized
+        }
     }
 
     /// What the tree's menu offers for `folder`: to add it, or, for a favorite, to move it up or
@@ -58,7 +119,7 @@ public extension Workspace {
         guard !favorites.contains(path) else {
             return false
         }
-        setFavorites(favorites + [path])
+        setFavorites(favoriteEntries + [FavoriteEntry(path: path)])
         return false // rebuilding notifies
     }
 
@@ -66,13 +127,13 @@ public extension Workspace {
         guard favorites.contains(path) else {
             return false
         }
-        setFavorites(favorites.filter { $0 != path })
+        setFavorites(favoriteEntries.filter { $0.path != path })
         return false
     }
 
     internal func moveFavorite(_ path: String, by offset: Int) -> Bool {
-        var list = favorites
-        guard let index = list.firstIndex(of: path) else {
+        var list = favoriteEntries
+        guard let index = list.firstIndex(where: { $0.path == path }) else {
             return false
         }
         let (target, overflow) = index.addingReportingOverflow(offset)
@@ -85,11 +146,13 @@ public extension Workspace {
     }
 
     /// A change from the tree or the file list: shown at once, then written to the settings file.
-    private func setFavorites(_ paths: [String]) {
+    private func setFavorites(_ entries: [FavoriteEntry]) {
         let before = favorites
-        let written = paths.map(abbreviatingHome)
+        let written = entries.map { entry in
+            FavoriteEntry(customName: entry.customName, path: abbreviatingHome(entry.path)).serialized
+        }
         settings.favorites = written
-        stateFavorites = paths
+        stateFavorites = entries.map(\.serialized)
         pendingFavorites = written
         for window in app.workspaces { // every window's tree has them (#96)
             window.favoritesChanged(from: before)
@@ -116,7 +179,8 @@ public extension Workspace {
     /// The favorites, then the volumes and cloud drives read so far. Each side's tree selects its
     /// folder again, under a root that still contains it.
     internal func rebuildTreeRoots() {
-        treeRoots = TreeRoots.favorites(favorites, home: home) + TreeRoots.Part.allCases.flatMap { rootParts[$0] ?? [] }
+        treeRoots = TreeRoots.favorites(favoriteEntries, home: home)
+            + TreeRoots.Part.allCases.flatMap { rootParts[$0] ?? [] }
         for side in Side.allCases {
             revealInTree(side, preferredRoot: nil)
         }

@@ -86,11 +86,11 @@ enum TreeRoots {
         [home, home + "/Desktop", home + "/Documents", home + "/Downloads", "/Applications"]
     }
 
-    /// The well-known folders keep their names and icons wherever they are in the list; any other
-    /// folder is shown by its name.
-    static func favorites(_ paths: [String], home: String) -> [TreeRoot] {
-        paths.map { path in
-            let kind: TreeRoot.Kind = switch path {
+    /// The well-known folders keep their icons wherever they are in the list; a custom display
+    /// name ("Name|path", #144/#148) overrides the default folder title.
+    static func favorites(_ entries: [FavoriteEntry], home: String) -> [TreeRoot] {
+        entries.map { entry in
+            let kind: TreeRoot.Kind = switch entry.path {
             case home: .home
             case home + "/Desktop": .desktop
             case home + "/Documents": .documents
@@ -98,9 +98,13 @@ enum TreeRoots {
             case "/Applications": .applications
             default: .folder
             }
-            let title = kind == .home ? "Home" : Paths.lastComponent(of: path)
-            return TreeRoot(section: .favorites, title: title, path: path, kind: kind)
+            let title = entry.displayTitle(home: home)
+            return TreeRoot(section: .favorites, title: title, path: entry.path, kind: kind)
         }
+    }
+
+    static func favorites(_ paths: [String], home: String) -> [TreeRoot] {
+        favorites(paths.map(FavoriteEntry.parse), home: home)
     }
 
     static func volumes(_ volumes: [MountedVolume]) -> [TreeRoot] {
