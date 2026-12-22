@@ -45,8 +45,10 @@ struct OpenWithTests {
         let sides = try await sides()
         sides.workspace.perform(.select(.left, ["a.txt"]))
         let menu = sides.workspace.contextMenu(for: .left, folder: false)
-        #expect(Array(menu.prefix(3)) == [
+        #expect(Array(menu.prefix(5)) == [
             .action(id: "open", title: "Open"),
+            .action(id: "edit-in-other-pane", title: "Edit in Other Pane"),
+            .action(id: "edit-in-this-pane", title: "Edit in This Pane"),
             .apps(id: "open-with", title: "Open With", setsDefault: false),
             .apps(id: "always-open-with", title: "Always Open .txt Files With", setsDefault: true),
         ])

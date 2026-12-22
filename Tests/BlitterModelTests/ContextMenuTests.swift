@@ -13,7 +13,8 @@ struct ContextMenuSettingsTests {
                 nil
             }
         } == [
-            "open", "open-with", "always-open-with", "quick-look", "folder-sizes", "copy-path", "copy-name", "rename",
+            "open", "edit-in-other-pane", "edit-in-this-pane", "open-with", "always-open-with", "quick-look",
+            "folder-sizes", "copy-path", "copy-name", "rename",
             "batch-rename",
             "move-to-trash",
             "delete-immediately",

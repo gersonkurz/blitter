@@ -40,7 +40,11 @@ func appBundle() -> String? {
     guard _NSGetExecutablePath(&buffer, &size) == 0 else {
         return nil
     }
-    var path = URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path as NSString
+    let bytes = buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:))
+    guard let rawPath = String(bytes: bytes, encoding: .utf8) else {
+        return nil
+    }
+    var path = URL(fileURLWithPath: rawPath).resolvingSymlinksInPath().path as NSString
     for _ in 0 ..< 3 { // blitter, Helpers, Contents
         path = path.deletingLastPathComponent as NSString
     }
