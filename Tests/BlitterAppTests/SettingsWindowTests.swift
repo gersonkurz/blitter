@@ -235,6 +235,15 @@ final class SettingsWindowTests {
         model.draft.gitColors = false
         #expect(!model.canSave)
     }
+
+    @Test func schemeChooserFiltersByTitleIDAndAuthor() {
+        let all = BuiltInScheme.all
+        #expect(SchemeChooser.filtered(all, query: "").count == all.count)
+        let nord = SchemeChooser.filtered(all, query: "nord")
+        #expect(nord.contains { $0.id == "nord" })
+        #expect(nord.count < all.count)
+        #expect(SchemeChooser.filtered(all, query: "no-such-scheme-xyz").isEmpty)
+    }
 }
 
 extension NSView {
