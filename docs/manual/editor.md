@@ -16,8 +16,28 @@ maximize an editor pane to full width (`⌘\`).
   editor opens them as new tabs.
 - **⌘T** creates a new untitled document, **⌘W** closes the active document tab, **⌃Tab** /
   **⇧⌃Tab** cycle tabs, and **⌘1**–**⌘9** jump directly to a tab.
-- Unsaved tabs show a dot (`•`). **⌘S** saves, **⇧⌘S** saves as, and closing a tab, window, or
-  quitting Blitter prompts to save or discard unsaved edits.
+- Unsaved tabs show a dot (`•`). **⌘S** saves, **⇧⌘S** saves as, **Editor → Save a Copy…** writes
+  a copy without altering the current tab, and closing a tab, window, or quitting Blitter prompts to
+  save or discard unsaved edits.
+- Open editor tabs and their last line positions are saved with the window layout and restored when
+  Blitter relaunches.
+- **Editor → Open Selected Filename** (**⌥⌘O**) resolves the selected text (or token under the
+  caret, including `:line` or `(line)` suffixes) relative to the current document or side folder and
+  opens it in the editor.
+- **Editor → Copy Path** copies the active file's full path, **Editor → Read-Only** locks the
+  buffer against edits (`[RO]`), **Editor → Revert** reloads from disk, and **Editor → Close All
+  Tabs** closes every tab in the active editor pane.
+- When Blitter regains focus, open files are checked off the main thread for external disk changes:
+  unmodified tabs reload automatically, while modified tabs ask whether to reload or keep your
+  edits.
+
+## Encodings and line endings
+
+- Blitter automatically detects and preserves **UTF-8**, **UTF-8 with BOM**, **UTF-16 LE**,
+  **UTF-16 BE**, and **Western (Latin-1)** encodings, showing the active encoding in the editor
+  status bar.
+- Choose **Editor → Encoding** (or the editor context menu) to convert the current document to
+  another encoding on next save.
 
 ## Syntax highlighting, themes and large files
 

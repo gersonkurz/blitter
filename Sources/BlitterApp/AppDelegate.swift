@@ -202,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
              #selector(showReplace(_:)), #selector(showFilterLines(_:)):
             return windowController?.targetEditorController() != nil
         default:
-            return true
+            return validateEditorMenuItem(menuItem) ?? true
         }
     }
 
@@ -235,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         goMenu.addItem(.separator())
         goMenu.addItem(withTitle: "Favorites", action: nil, keyEquivalent: "").submenu = favoritesMenu
         mainMenu.addItem(submenu: goMenu)
+        mainMenu.addItem(submenu: makeEditorMenu())
         mainMenu.addItem(submenu: makeGitMenu())
 
         // Filled from the settings' tools each time it opens, so a changed file shows at once.

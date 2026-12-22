@@ -112,7 +112,11 @@ extension EditorPaneController {
             lexerName: lexer,
             isDirty: false,
             isLargeFile: result.isLargeFile,
-            eolMode: result.eolMode
+            eolMode: result.eolMode,
+            encoding: result.encoding,
+            diskModDate: result.modificationDate,
+            diskFileSize: result.byteCount,
+            lastCursorLine: max(1, targetLine ?? 1)
         )
         if reuseUntitled, tabs.count == 1, tabs[0].path == nil, !tabs[0].isDirty {
             if let oldPtr = tabs[0].docPtr {
@@ -130,12 +134,15 @@ extension EditorPaneController {
         if let targetLine {
             host.gotoLine(targetLine)
         }
+        notifyTabsChanged()
     }
 
     func selectTab(at index: Int) {
         guard tabs.indices.contains(index) else { return }
         activeTabIndex = index
         activateCurrentTab()
+        notifyTabsChanged()
+        checkExternalChanges()
     }
 
     func nextTab() {
@@ -161,18 +168,22 @@ extension EditorPaneController {
             targetPath = url.path
         }
         guard let path = targetPath else { return false }
-        if let error = host.saveDocument(toPath: path) {
+        let encoding = tabs[activeTabIndex].encoding
+        if let error = host.saveDocument(toPath: path, encoding: encoding) {
             workspace.perform(.showNotice("Could not save \((path as NSString).lastPathComponent): \(error)"))
             return false
         }
-        tabs[activeTabIndex].path = (path as NSString).standardizingPath
-        tabs[activeTabIndex].title = (path as NSString).lastPathComponent
-        tabs[activeTabIndex].lexerName = BlitterScintillaHost.detectLexer(forPath: path)
+        let standardized = (path as NSString).standardizingPath
+        tabs[activeTabIndex].path = standardized
+        tabs[activeTabIndex].title = (standardized as NSString).lastPathComponent
+        tabs[activeTabIndex].lexerName = BlitterScintillaHost.detectLexer(forPath: standardized)
         tabs[activeTabIndex].isDirty = false
+        updateDiskStamp(at: activeTabIndex, path: standardized)
         appliedThemeKey = ""
         applyThemeAndLexer()
         refreshTabBar()
         updateStatusBar()
+        notifyTabsChanged()
         return true
     }
 
@@ -187,6 +198,7 @@ extension EditorPaneController {
         }
         if tabs.isEmpty {
             newUntitledDocument()
+            notifyTabsChanged()
             return
         }
         if activeTabIndex >= tabs.count {
@@ -195,6 +207,7 @@ extension EditorPaneController {
             activeTabIndex -= 1
         }
         activateCurrentTab()
+        notifyTabsChanged()
     }
 
     func closeActiveTab() {
@@ -276,6 +289,7 @@ extension EditorPaneController {
             host.setDocumentPointer(docPtr)
         }
         host.eolMode = tab.eolMode
+        host.readOnly = tab.isReadOnly
         if let pattern = tab.filterPattern, !pattern.isEmpty {
             let res = host.filterLines(matching: pattern, matchCase: tab.filterMatchCase,
                                        regex: tab.filterRegex, invert: tab.filterInvert)
@@ -331,12 +345,22 @@ extension EditorPaneController {
         wrapItem.state = host.wordWrap ? .on : .off
         let wsItem = add("Show Whitespace", #selector(toggleWhitespaceClicked(_:)))
         wsItem.state = host.showWhitespace ? .on : .off
+        let roItem = add("Read-Only", #selector(toggleReadOnlyClicked(_:)))
+        roItem.state = activeTab?.isReadOnly == true ? .on : .off
+        let encodingItem = menu.addItem(withTitle: "Encoding", action: nil, keyEquivalent: "")
+        encodingItem.submenu = makeEncodingMenu()
         menu.addItem(.separator())
         _ = add("Save", #selector(saveClicked(_:)))
         _ = add("Save As…", #selector(saveAsClicked(_:)))
+        _ = add("Save a Copy…", #selector(saveCopyClicked(_:)))
         if activeTab?.path != nil {
+            _ = add("Revert", #selector(revertClicked(_:)))
+            _ = add("Copy Path", #selector(copyPathClicked(_:)))
             _ = add("Reveal in Finder", #selector(revealActiveDocument(_:)))
         }
+        _ = add("Open Selected Filename", #selector(openSelectedFilenameClicked(_:)))
+        menu.addItem(.separator())
+        _ = add("Close All Tabs", #selector(closeAllTabsClicked(_:)))
         return menu
     }
 

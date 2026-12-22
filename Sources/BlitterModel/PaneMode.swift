@@ -19,17 +19,27 @@ public struct PaneState: Sendable {
     public internal(set) var mode: PaneMode = .files
     public internal(set) var tabs: [SideState]
     public internal(set) var activeTabIndex = 0
+    public internal(set) var editorTabs: [WorkspaceState.EditorTabState] = []
+    public internal(set) var activeEditorTabIndex = 0
 
-    init(initialTab: SideState, mode: PaneMode = .files) {
+    init(initialTab: SideState, mode: PaneMode = .files,
+         editorTabs: [WorkspaceState.EditorTabState] = [], activeEditorTabIndex: Int = 0)
+    {
         self.mode = mode
         tabs = [initialTab]
         activeTabIndex = 0
+        self.editorTabs = editorTabs
+        self.activeEditorTabIndex = min(max(0, activeEditorTabIndex), max(0, editorTabs.count - 1))
     }
 
-    init(tabs: [SideState], activeTabIndex: Int, mode: PaneMode = .files) {
+    init(tabs: [SideState], activeTabIndex: Int, mode: PaneMode = .files,
+         editorTabs: [WorkspaceState.EditorTabState] = [], activeEditorTabIndex: Int = 0)
+    {
         self.mode = mode
         self.tabs = tabs
         self.activeTabIndex = min(max(0, activeTabIndex), max(0, tabs.count - 1))
+        self.editorTabs = editorTabs
+        self.activeEditorTabIndex = min(max(0, activeEditorTabIndex), max(0, editorTabs.count - 1))
     }
 
     var activeTab: SideState {

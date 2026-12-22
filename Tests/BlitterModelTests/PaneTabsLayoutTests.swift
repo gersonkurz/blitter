@@ -84,6 +84,10 @@ struct PaneTabsLayoutTests {
         let workspace = makeWorkspace(initial: "/one")
         workspace.perform(.newTab(.left, path: "/two"))
         workspace.perform(.setPaneMode(.right, .editor))
+        workspace.perform(.setEditorTabs(.right, [
+            WorkspaceState.EditorTabState(path: "/src/a.swift", line: 12),
+            WorkspaceState.EditorTabState(path: "/src/b.swift", line: nil),
+        ], activeIndex: 1))
         workspace.perform(.setSplitRatio(0.33))
         workspace.perform(.activate(.right))
         workspace.perform(.toggleSinglePane)
@@ -99,6 +103,11 @@ struct PaneTabsLayoutTests {
         #expect(restored.tabState(of: .left, at: 0).location == "/one")
         #expect(restored.tabState(of: .left, at: 1).location == "/two")
         #expect(restored.paneMode(of: .right) == .editor)
+        #expect(restored.savedEditorTabs(of: .right) == [
+            WorkspaceState.EditorTabState(path: "/src/a.swift", line: 12),
+            WorkspaceState.EditorTabState(path: "/src/b.swift", line: nil),
+        ])
+        #expect(restored.savedActiveEditorTabIndex(of: .right) == 1)
         #expect(restored.splitLayout == .singleRight)
         #expect(abs(restored.splitRatio - 0.33) < 0.001)
     }

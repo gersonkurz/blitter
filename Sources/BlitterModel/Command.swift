@@ -38,6 +38,8 @@ public enum Command: Sendable {
     case resetSplitRatio
     /// Open files in Blitter's integrated Scintilla/Lexilla editor pane (`targetSide` nil = auto).
     case editInBlitter([String], targetSide: Side? = nil)
+    /// Persist open file-backed editor tabs for a side in `WorkspaceState` (#151).
+    case setEditorTabs(Side, [WorkspaceState.EditorTabState], activeIndex: Int)
     /// Read the side's folder again.
     case refresh(Side)
     case sort(Side, ListSort)

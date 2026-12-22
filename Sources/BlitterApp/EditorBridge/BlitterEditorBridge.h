@@ -2,12 +2,23 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Text file encodings supported by the integrated editor (#151, matching Windows FileLoader).
+typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
+    BlitterEditorEncodingUTF8 = 0,
+    BlitterEditorEncodingUTF8BOM = 1,
+    BlitterEditorEncodingUTF16LE = 2,
+    BlitterEditorEncodingUTF16BE = 3,
+    BlitterEditorEncodingLatin1 = 4,
+};
+
 /// Result of an async file load via Scintilla's ILoader.
 @interface BlitterEditorLoadResult : NSObject
 @property (nonatomic, assign, nullable) void *documentPointer;
 @property (nonatomic, assign) BOOL isLargeFile;
 @property (nonatomic, assign) NSInteger eolMode; // 0 = CRLF, 1 = CR, 2 = LF
+@property (nonatomic, assign) BlitterEditorEncoding encoding;
 @property (nonatomic, assign) uint64_t byteCount;
+@property (nonatomic, strong, nullable) NSDate *modificationDate;
 @property (nonatomic, copy, nullable) NSString *errorMessage;
 @end
 
@@ -39,8 +50,12 @@ NS_ASSUME_NONNULL_BEGIN
    largeThresholdBytes:(uint64_t)thresholdBytes
             completion:(void (^)(BlitterEditorLoadResult *result))completion;
 
-/// Writes the current document bytes (UTF-8) to disk and marks a save point.
+/// Writes the current document bytes in the specified encoding to disk and marks a save point.
 - (nullable NSString *)saveDocumentToPath:(NSString *)path;
+- (nullable NSString *)saveDocumentToPath:(NSString *)path encoding:(BlitterEditorEncoding)encoding;
+
+/// Writes a copy of the current document without changing the save point (SciTE Save a Copy).
+- (nullable NSString *)saveCopyToPath:(NSString *)path encoding:(BlitterEditorEncoding)encoding;
 
 /// Text & navigation helpers.
 @property (nonatomic, copy) NSString *text;
@@ -50,7 +65,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSInteger currentColumn; // 1-based
 @property (nonatomic, readonly) NSInteger selectionLength;
 @property (nonatomic, readonly) NSString *selectedText;
+@property (nonatomic, readonly) NSString *tokenAtCaret;
 @property (nonatomic, assign) NSInteger eolMode;         // 0 = CRLF, 1 = CR, 2 = LF
+@property (nonatomic, assign) BOOL readOnly;
 @property (nonatomic, assign) BOOL wordWrap;
 @property (nonatomic, assign) BOOL showWhitespace;
 

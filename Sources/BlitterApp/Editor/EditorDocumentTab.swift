@@ -3,6 +3,14 @@ import BlitterModel
 
 /// State of one open document tab inside an `EditorPaneController`.
 struct EditorDocumentTab {
+    static let allEncodings: [(encoding: BlitterEditorEncoding, title: String)] = [
+        (.UTF8, "UTF-8"),
+        (.UTF8BOM, "UTF-8 with BOM"),
+        (.UTF16LE, "UTF-16 LE"),
+        (.UTF16BE, "UTF-16 BE"),
+        (.latin1, "Latin-1"),
+    ]
+
     let id = UUID()
     var path: String?
     var title: String
@@ -10,7 +18,12 @@ struct EditorDocumentTab {
     var lexerName: String
     var isDirty = false
     var isLargeFile = false
+    var isReadOnly = false
     var eolMode = 2 // SC_EOL_LF
+    var encoding: BlitterEditorEncoding = .UTF8
+    var diskModDate: Date?
+    var diskFileSize: UInt64?
+    var lastCursorLine = 1
     var filterPattern: String?
     var filterMatchCase = false
     var filterRegex = false
@@ -19,7 +32,8 @@ struct EditorDocumentTab {
     var filteredTotalLines = 0
 
     var displayTitle: String {
-        isDirty ? "\(title) •" : title
+        let prefix = isReadOnly ? "[RO] " : ""
+        return isDirty ? "\(prefix)\(title) •" : "\(prefix)\(title)"
     }
 
     var eolLabel: String {
@@ -27,6 +41,17 @@ struct EditorDocumentTab {
         case 0: "CRLF"
         case 1: "CR"
         default: "LF"
+        }
+    }
+
+    var encodingLabel: String {
+        switch encoding {
+        case .UTF8: "UTF-8"
+        case .UTF8BOM: "UTF-8 BOM"
+        case .UTF16LE: "UTF-16 LE"
+        case .UTF16BE: "UTF-16 BE"
+        case .latin1: "Latin-1"
+        @unknown default: "UTF-8"
         }
     }
 }

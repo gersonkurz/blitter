@@ -28,6 +28,15 @@ struct MenuParityTests {
         #expect(viewMenu.items.contains { $0.title == "Select Theme…" })
         #expect(viewMenu.items.contains { $0.title == "Jobs…" })
 
+        let editorMenu = try #require(menus.first { $0.title == "Editor" })
+        #expect(editorMenu.items.contains { $0.title == "Open Selected Filename" })
+        #expect(editorMenu.items.contains { $0.title == "Revert" })
+        #expect(editorMenu.items.contains { $0.title == "Save a Copy…" })
+        #expect(editorMenu.items.contains { $0.title == "Copy Path" })
+        #expect(editorMenu.items.contains { $0.title == "Read-Only" })
+        #expect(editorMenu.items.contains { $0.title == "Encoding" })
+        #expect(editorMenu.items.contains { $0.title == "Close All Tabs" })
+
         let helpMenu = try #require(menus.first { $0.title == "Help" })
         #expect(helpMenu.items.contains { $0.title == "Blitter Manual" })
         #expect(helpMenu.items.contains { $0.title == "About Blitter…" })

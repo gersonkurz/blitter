@@ -72,6 +72,183 @@ int DetectEolFromChunk(const char *data, size_t len) {
     return SC_EOL_LF;
 }
 
+bool IsValidUtf8(const uint8_t *data, size_t len) noexcept {
+    size_t i = 0;
+    while (i < len) {
+        const uint8_t c = data[i];
+        if (c < 0x80) {
+            ++i;
+        } else if ((c & 0xE0) == 0xC0) {
+            if (i + 1 >= len) return true; // truncated at chunk boundary
+            if ((data[i + 1] & 0xC0) != 0x80 || c < 0xC2) return false;
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            if (i + 2 >= len) return true;
+            if ((data[i + 1] & 0xC0) != 0x80 || (data[i + 2] & 0xC0) != 0x80) return false;
+            if (c == 0xE0 && data[i + 1] < 0xA0) return false;
+            if (c == 0xED && data[i + 1] >= 0xA0) return false; // UTF-16 surrogates invalid in UTF-8
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0) {
+            if (i + 3 >= len) return true;
+            if ((data[i + 1] & 0xC0) != 0x80 || (data[i + 2] & 0xC0) != 0x80 || (data[i + 3] & 0xC0) != 0x80) {
+                return false;
+            }
+            if (c == 0xF0 && data[i + 1] < 0x90) return false;
+            if (c > 0xF4 || (c == 0xF4 && data[i + 1] >= 0x90)) return false;
+            i += 4;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+size_t TrimIncompleteUtf8Tail(const uint8_t *data, size_t len) noexcept {
+    if (len == 0) return 0;
+    size_t i = len;
+    size_t back = 0;
+    while (i > 0 && back < 4) {
+        --i;
+        ++back;
+        const uint8_t b = data[i];
+        if ((b & 0xC0) != 0x80) {
+            size_t expected = 1;
+            if ((b & 0xE0) == 0xC0) expected = 2;
+            else if ((b & 0xF0) == 0xE0) expected = 3;
+            else if ((b & 0xF8) == 0xF0) expected = 4;
+            return (i + expected > len) ? i : len;
+        }
+    }
+    return len;
+}
+
+void AppendCodePointUtf8(uint32_t cp, std::string &out) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0x10FFFF) {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        AppendCodePointUtf8(0xFFFD, out);
+    }
+}
+
+std::string Latin1ToUtf8(const uint8_t *data, size_t len) {
+    std::string out;
+    out.reserve(len + len / 8);
+    for (size_t i = 0; i < len; ++i) {
+        AppendCodePointUtf8(data[i], out);
+    }
+    return out;
+}
+
+std::string Utf16ChunkToUtf8(const uint8_t *data, size_t byteLen, bool bigEndian, uint16_t &pendingHighSurrogate) {
+    std::string out;
+    out.reserve(byteLen);
+    const size_t units = byteLen / 2;
+    for (size_t i = 0; i < units; ++i) {
+        const uint16_t unit = bigEndian
+            ? static_cast<uint16_t>((static_cast<uint16_t>(data[i * 2]) << 8) | data[i * 2 + 1])
+            : static_cast<uint16_t>(data[i * 2] | (static_cast<uint16_t>(data[i * 2 + 1]) << 8));
+        if (pendingHighSurrogate != 0) {
+            if (unit >= 0xDC00 && unit <= 0xDFFF) {
+                const uint32_t cp = 0x10000 + ((static_cast<uint32_t>(pendingHighSurrogate - 0xD800) << 10) |
+                                               static_cast<uint32_t>(unit - 0xDC00));
+                AppendCodePointUtf8(cp, out);
+                pendingHighSurrogate = 0;
+                continue;
+            }
+            AppendCodePointUtf8(0xFFFD, out);
+            pendingHighSurrogate = 0;
+        }
+        if (unit >= 0xD800 && unit <= 0xDBFF) {
+            pendingHighSurrogate = unit;
+        } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+            AppendCodePointUtf8(0xFFFD, out);
+        } else {
+            AppendCodePointUtf8(unit, out);
+        }
+    }
+    return out;
+}
+
+NSData *EncodeUtf8ForSaving(const char *rawPtr, size_t length, BlitterEditorEncoding encoding) {
+    const uint8_t *bytes = reinterpret_cast<const uint8_t *>(rawPtr);
+    switch (encoding) {
+        case BlitterEditorEncodingUTF8: {
+            if (length == 0 || !rawPtr) return [NSData data];
+            return [NSData dataWithBytes:rawPtr length:length];
+        }
+        case BlitterEditorEncodingUTF8BOM: {
+            static const uint8_t bom[3] = {0xEF, 0xBB, 0xBF};
+            NSMutableData *out = [NSMutableData dataWithCapacity:length + 3];
+            [out appendBytes:bom length:3];
+            if (length > 0 && rawPtr) [out appendBytes:rawPtr length:length];
+            return out;
+        }
+        case BlitterEditorEncodingUTF16LE:
+        case BlitterEditorEncodingUTF16BE: {
+            const BOOL bigEndian = (encoding == BlitterEditorEncodingUTF16BE);
+            const uint8_t bom[2] = {bigEndian ? static_cast<uint8_t>(0xFE) : static_cast<uint8_t>(0xFF),
+                                    bigEndian ? static_cast<uint8_t>(0xFF) : static_cast<uint8_t>(0xFE)};
+            NSMutableData *out = [NSMutableData dataWithCapacity:length * 2 + 2];
+            [out appendBytes:bom length:2];
+            if (length > 0 && rawPtr) {
+                NSString *str = [[NSString alloc] initWithBytes:rawPtr length:length encoding:NSUTF8StringEncoding];
+                if (!str) {
+                    str = [[NSString alloc] initWithBytes:rawPtr length:length encoding:NSISOLatin1StringEncoding];
+                }
+                if (str) {
+                    NSData *encoded = [str dataUsingEncoding:(bigEndian ? NSUTF16BigEndianStringEncoding
+                                                                        : NSUTF16LittleEndianStringEncoding)];
+                    if (encoded) [out appendData:encoded];
+                }
+            }
+            return out;
+        }
+        case BlitterEditorEncodingLatin1: {
+            NSMutableData *out = [NSMutableData dataWithCapacity:length];
+            size_t i = 0;
+            while (i < length && bytes != nullptr) {
+                const uint8_t c = bytes[i];
+                uint32_t cp = '?';
+                if (c < 0x80) {
+                    cp = c;
+                    i += 1;
+                } else if ((c & 0xE0) == 0xC0 && i + 1 < length && (bytes[i + 1] & 0xC0) == 0x80) {
+                    cp = ((c & 0x1F) << 6) | (bytes[i + 1] & 0x3F);
+                    i += 2;
+                } else if ((c & 0xF0) == 0xE0 && i + 2 < length &&
+                           (bytes[i + 1] & 0xC0) == 0x80 && (bytes[i + 2] & 0xC0) == 0x80) {
+                    cp = ((c & 0x0F) << 12) | ((bytes[i + 1] & 0x3F) << 6) | (bytes[i + 2] & 0x3F);
+                    i += 3;
+                } else if ((c & 0xF8) == 0xF0 && i + 3 < length &&
+                           (bytes[i + 1] & 0xC0) == 0x80 && (bytes[i + 2] & 0xC0) == 0x80 &&
+                           (bytes[i + 3] & 0xC0) == 0x80) {
+                    cp = ((c & 0x07) << 18) | ((bytes[i + 1] & 0x3F) << 12) |
+                         ((bytes[i + 2] & 0x3F) << 6) | (bytes[i + 3] & 0x3F);
+                    i += 4;
+                } else {
+                    i += 1;
+                }
+                const uint8_t outByte = (cp <= 0xFF) ? static_cast<uint8_t>(cp) : static_cast<uint8_t>('?');
+                [out appendBytes:&outByte length:1];
+            }
+            return out;
+        }
+    }
+    return [NSData data];
+}
+
 int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     int flags = 0;
     if (matchCase) flags |= SCFIND_MATCHCASE;
@@ -405,6 +582,7 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
         return;
     }
     const uint64_t fileSize = [attrs fileSize];
+    NSDate *modDate = attrs[NSFileModificationDate];
     const BOOL isLarge = fileSize >= thresholdBytes;
     const int options = isLarge ? SC_DOCUMENTOPTION_TEXT_LARGE : SC_DOCUMENTOPTION_DEFAULT;
     const uptr_t allocBytes = static_cast<uptr_t>(std::min<uint64_t>(fileSize, static_cast<uint64_t>(SIZE_MAX / 2)));
@@ -437,11 +615,30 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
         }
 
         std::vector<char> buffer(256 * 1024);
+        std::vector<uint8_t> carry;
         bool firstChunk = true;
+        bool detectedEolDone = false;
         int detectedEol = SC_EOL_LF;
+        BlitterEditorEncoding detectedEncoding = BlitterEditorEncodingUTF8;
+        uint16_t pendingHighSurrogate = 0;
         uint64_t totalRead = 0;
         bool failed = false;
         NSString *failureMessage = nil;
+
+        auto feedUtf8 = [&](const char *utf8Ptr, size_t utf8Len) -> bool {
+            if (utf8Len == 0) return true;
+            if (!detectedEolDone) {
+                detectedEol = DetectEolFromChunk(utf8Ptr, utf8Len);
+                detectedEolDone = true;
+            }
+            const int status = loader->AddData(utf8Ptr, static_cast<Sci_Position>(utf8Len));
+            if (status != SC_STATUS_OK) {
+                failed = true;
+                failureMessage = @"Out of memory while loading file into editor.";
+                return false;
+            }
+            return true;
+        };
 
         while (in.good()) {
             in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
@@ -449,32 +646,105 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
             if (count <= 0) {
                 break;
             }
-            const char *ptr = buffer.data();
-            size_t len = static_cast<size_t>(count);
+            totalRead += static_cast<uint64_t>(count);
+
+            std::vector<uint8_t> chunk;
+            const uint8_t *rawPtr = nullptr;
+            size_t rawLen = 0;
+            if (!carry.empty()) {
+                chunk.reserve(carry.size() + static_cast<size_t>(count));
+                chunk.insert(chunk.end(), carry.begin(), carry.end());
+                chunk.insert(chunk.end(),
+                             reinterpret_cast<const uint8_t *>(buffer.data()),
+                             reinterpret_cast<const uint8_t *>(buffer.data()) + count);
+                carry.clear();
+                rawPtr = chunk.data();
+                rawLen = chunk.size();
+            } else {
+                rawPtr = reinterpret_cast<const uint8_t *>(buffer.data());
+                rawLen = static_cast<size_t>(count);
+            }
+
             if (firstChunk) {
                 firstChunk = false;
-                if (len >= 3 && static_cast<unsigned char>(ptr[0]) == 0xEF &&
-                    static_cast<unsigned char>(ptr[1]) == 0xBB &&
-                    static_cast<unsigned char>(ptr[2]) == 0xBF) {
-                    ptr += 3;
-                    len -= 3;
+                if (rawLen >= 3 && rawPtr[0] == 0xEF && rawPtr[1] == 0xBB && rawPtr[2] == 0xBF) {
+                    detectedEncoding = BlitterEditorEncodingUTF8BOM;
+                    rawPtr += 3;
+                    rawLen -= 3;
+                } else if (rawLen >= 2 && rawPtr[0] == 0xFF && rawPtr[1] == 0xFE) {
+                    detectedEncoding = BlitterEditorEncodingUTF16LE;
+                    rawPtr += 2;
+                    rawLen -= 2;
+                } else if (rawLen >= 2 && rawPtr[0] == 0xFE && rawPtr[1] == 0xFF) {
+                    detectedEncoding = BlitterEditorEncodingUTF16BE;
+                    rawPtr += 2;
+                    rawLen -= 2;
+                } else if (IsValidUtf8(rawPtr, rawLen)) {
+                    detectedEncoding = BlitterEditorEncodingUTF8;
+                } else {
+                    detectedEncoding = BlitterEditorEncodingLatin1;
                 }
-                detectedEol = DetectEolFromChunk(ptr, len);
             }
-            if (len > 0) {
-                const int status = loader->AddData(ptr, static_cast<Sci_Position>(len));
-                if (status != SC_STATUS_OK) {
-                    failed = true;
-                    failureMessage = @"Out of memory while loading file into editor.";
-                    break;
+
+            if (rawLen == 0) {
+                continue;
+            }
+
+            if (detectedEncoding == BlitterEditorEncodingUTF16LE ||
+                detectedEncoding == BlitterEditorEncodingUTF16BE) {
+                const size_t evenLen = rawLen & ~static_cast<size_t>(1);
+                if (evenLen < rawLen) {
+                    carry.push_back(rawPtr[evenLen]);
                 }
-                totalRead += len;
+                if (evenLen > 0) {
+                    const std::string utf8 = Utf16ChunkToUtf8(
+                        rawPtr, evenLen, detectedEncoding == BlitterEditorEncodingUTF16BE, pendingHighSurrogate);
+                    if (!feedUtf8(utf8.data(), utf8.size())) break;
+                }
+            } else if (detectedEncoding == BlitterEditorEncodingLatin1) {
+                const std::string utf8 = Latin1ToUtf8(rawPtr, rawLen);
+                if (!feedUtf8(utf8.data(), utf8.size())) break;
+            } else {
+                const size_t completeLen = TrimIncompleteUtf8Tail(rawPtr, rawLen);
+                if (completeLen < rawLen) {
+                    carry.assign(rawPtr + completeLen, rawPtr + rawLen);
+                }
+                if (completeLen > 0) {
+                    if (IsValidUtf8(rawPtr, completeLen)) {
+                        if (!feedUtf8(reinterpret_cast<const char *>(rawPtr), completeLen)) break;
+                    } else {
+                        const std::string utf8 = Latin1ToUtf8(rawPtr, completeLen);
+                        if (!feedUtf8(utf8.data(), utf8.size())) break;
+                    }
+                }
             }
         }
 
         if (!failed && in.bad()) {
             failed = true;
             failureMessage = @"I/O error while reading file from disk.";
+        }
+
+        // Flush any trailing carry bytes / lone high surrogate at EOF.
+        if (!failed) {
+            if (pendingHighSurrogate != 0) {
+                std::string rep;
+                AppendCodePointUtf8(0xFFFD, rep);
+                pendingHighSurrogate = 0;
+                feedUtf8(rep.data(), rep.size());
+            }
+            if (!failed && !carry.empty()) {
+                if (detectedEncoding == BlitterEditorEncodingUTF16LE ||
+                    detectedEncoding == BlitterEditorEncodingUTF16BE) {
+                    std::string rep;
+                    AppendCodePointUtf8(0xFFFD, rep);
+                    feedUtf8(rep.data(), rep.size());
+                } else {
+                    const std::string utf8 = Latin1ToUtf8(carry.data(), carry.size());
+                    feedUtf8(utf8.data(), utf8.size());
+                }
+                carry.clear();
+            }
         }
 
         if (failed) {
@@ -502,23 +772,35 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
             res.documentPointer = docPtr;
             res.isLargeFile = isLarge;
             res.eolMode = detectedEol;
+            res.encoding = detectedEncoding;
             res.byteCount = totalRead;
+            res.modificationDate = modDate;
             completion(res);
         });
     });
 }
 
 - (nullable NSString *)saveDocumentToPath:(NSString *)path {
+    return [self saveDocumentToPath:path encoding:BlitterEditorEncodingUTF8];
+}
+
+- (nullable NSString *)saveDocumentToPath:(NSString *)path encoding:(BlitterEditorEncoding)encoding {
+    NSString *err = [self saveCopyToPath:path encoding:encoding];
+    if (err) {
+        return err;
+    }
+    [_sciView message:SCI_SETSAVEPOINT wParam:0 lParam:0];
+    return nil;
+}
+
+- (nullable NSString *)saveCopyToPath:(NSString *)path encoding:(BlitterEditorEncoding)encoding {
     const sptr_t length = [_sciView message:SCI_GETLENGTH wParam:0 lParam:0];
     const char *rawPtr = reinterpret_cast<const char *>([_sciView message:SCI_GETCHARACTERPOINTER wParam:0 lParam:0]);
-    NSData *data = (length > 0 && rawPtr != nullptr)
-        ? [NSData dataWithBytesNoCopy:const_cast<char *>(rawPtr) length:static_cast<NSUInteger>(length) freeWhenDone:NO]
-        : [NSData data];
+    NSData *data = EncodeUtf8ForSaving(rawPtr, length > 0 ? static_cast<size_t>(length) : 0, encoding);
     NSError *error = nil;
     if (![data writeToFile:path options:NSDataWritingAtomic error:&error]) {
         return error.localizedDescription ?: @"Could not save file.";
     }
-    [_sciView message:SCI_SETSAVEPOINT wParam:0 lParam:0];
     return nil;
 }
 
@@ -561,12 +843,60 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     return [_sciView selectedString] ?: @"";
 }
 
+- (NSString *)tokenAtCaret {
+    const sptr_t pos = [_sciView message:SCI_GETCURRENTPOS wParam:0 lParam:0];
+    const sptr_t line = [_sciView message:SCI_LINEFROMPOSITION wParam:static_cast<uptr_t>(pos) lParam:0];
+    const sptr_t lineStart = [_sciView message:SCI_POSITIONFROMLINE wParam:static_cast<uptr_t>(line) lParam:0];
+    const sptr_t lineEnd = [_sciView message:SCI_GETLINEENDPOSITION wParam:static_cast<uptr_t>(line) lParam:0];
+    if (lineEnd <= lineStart) {
+        return @"";
+    }
+    const sptr_t rawLen = [_sciView message:SCI_GETLENGTH wParam:0 lParam:0];
+    const char *rawPtr = reinterpret_cast<const char *>([_sciView message:SCI_GETCHARACTERPOINTER wParam:0 lParam:0]);
+    if (!rawPtr || lineEnd > rawLen) {
+        return @"";
+    }
+    auto isPathChar = [](unsigned char ch) -> bool {
+        if (ch <= 0x20) return false;
+        switch (ch) {
+            case '"': case '\'': case '<': case '>': case '(': case ')':
+            case '[': case ']': case '{': case '}': case ',': case ';':
+            case '`':
+                return false;
+            default:
+                return true;
+        }
+    };
+    sptr_t start = MIN(pos, lineEnd);
+    while (start > lineStart && isPathChar(static_cast<unsigned char>(rawPtr[start - 1]))) {
+        --start;
+    }
+    sptr_t end = MIN(pos, lineEnd);
+    while (end < lineEnd && isPathChar(static_cast<unsigned char>(rawPtr[end]))) {
+        ++end;
+    }
+    if (end <= start) {
+        return @"";
+    }
+    return [[NSString alloc] initWithBytes:(rawPtr + start)
+                                    length:static_cast<NSUInteger>(end - start)
+                                  encoding:NSUTF8StringEncoding] ?: @"";
+}
+
 - (NSInteger)eolMode {
     return static_cast<NSInteger>([_sciView message:SCI_GETEOLMODE wParam:0 lParam:0]);
 }
 
 - (void)setEolMode:(NSInteger)eolMode {
     [_sciView message:SCI_SETEOLMODE wParam:static_cast<uptr_t>(eolMode) lParam:0];
+}
+
+- (BOOL)readOnly {
+    return [_sciView message:SCI_GETREADONLY wParam:0 lParam:0] != 0;
+}
+
+- (void)setReadOnly:(BOOL)readOnly {
+    [_sciView message:SCI_SETREADONLY wParam:(readOnly ? 1 : 0) lParam:0];
 }
 
 - (BOOL)wordWrap {

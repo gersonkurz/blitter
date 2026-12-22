@@ -26,6 +26,14 @@ public extension Workspace {
         return pane.tabs[clamped]
     }
 
+    func savedEditorTabs(of side: Side) -> [WorkspaceState.EditorTabState] {
+        sides[pane: side].editorTabs
+    }
+
+    func savedActiveEditorTabIndex(of side: Side) -> Int {
+        sides[pane: side].activeEditorTabIndex
+    }
+
     func tabTitle(of side: Side, at index: Int) -> String {
         let location = tabState(of: side, at: index).location
         if location.isEmpty {
@@ -83,8 +91,19 @@ extension Workspace {
         case let .setSplitRatio(ratio): setSplitRatio(ratio)
         case .resetSplitRatio: resetSplitRatio()
         case let .editInBlitter(paths, targetSide): editInBlitter(paths, targetSide: targetSide)
+        case let .setEditorTabs(side, tabs, activeIndex): setEditorTabs(side, tabs, activeIndex: activeIndex)
         default: false
         }
+    }
+
+    func setEditorTabs(_ side: Side, _ tabs: [WorkspaceState.EditorTabState], activeIndex: Int) -> Bool {
+        let clamped = min(max(0, activeIndex), max(0, tabs.count - 1))
+        guard sides[pane: side].editorTabs != tabs || sides[pane: side].activeEditorTabIndex != clamped else {
+            return false
+        }
+        sides[pane: side].editorTabs = tabs
+        sides[pane: side].activeEditorTabIndex = clamped
+        return true
     }
 
     func editInBlitter(_ paths: [String], targetSide: Side?) -> Bool {

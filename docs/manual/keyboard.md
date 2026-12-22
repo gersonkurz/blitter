@@ -68,6 +68,7 @@ and Edit menus' action shortcuts can be changed in Settings… → Tools & Menus
 | ⇧⌘0 | reset split ratio for the active pane-mode pair |
 | F4 / ⇧F4 | open selected file in the other pane's / this pane's editor |
 | ⌘O / ⌘S / ⇧⌘S | open in editor / save / save as |
+| ⌥⌘O | open selected filename in editor |
 | ⌘F / ⌥⌘F | Find (file Find in Files mode; Editor Find in Editor mode) / Editor Replace |
 | ⇧⌘L | Editor Filter Lines |
 | ⌥Z | toggle editor Word Wrap |

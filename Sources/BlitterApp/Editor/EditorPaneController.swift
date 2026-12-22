@@ -18,6 +18,8 @@ final class EditorPaneController: NSViewController {
     var untitledCounter = 0
     var loadingPaths: Set<String> = []
     var pendingGotoLines: [String: Int] = [:]
+    var isCheckingExternalChanges = false
+    var isRestoringTabs = false
 
     let topToolbar = NSView()
     private let toolbarStack = NSStackView()
@@ -38,6 +40,7 @@ final class EditorPaneController: NSViewController {
     var onRequestReplace: ((EditorPaneController) -> Void)?
     var onRequestFilterLines: ((EditorPaneController) -> Void)?
     var onToggleOutputPane: (() -> Void)?
+    var onTabsChanged: (() -> Void)?
 
     init(workspace: Workspace, side: Side) {
         self.workspace = workspace
@@ -81,7 +84,11 @@ final class EditorPaneController: NSViewController {
             }
         }
         host.onUpdateUI = { [weak self] line, col, _, selLen in
-            self?.updatePositionLabel(line: line, column: col, selectionLength: selLen)
+            guard let self else { return }
+            if tabs.indices.contains(activeTabIndex) {
+                tabs[activeTabIndex].lastCursorLine = max(1, line)
+            }
+            updatePositionLabel(line: line, column: col, selectionLength: selLen)
         }
         host.onFocus = { [weak self] in
             guard let self else { return }
@@ -324,7 +331,8 @@ extension EditorPaneController {
         whitespaceButton.state = host.showWhitespace ? .on : .off
         whitespaceButton.contentTintColor = host.showWhitespace ? .controlAccentColor : nil
         let lang = tab.isLargeFile ? "Large File" : BlitterScintillaHost.displayName(forLexer: tab.lexerName)
-        infoLabel.stringValue = "\(tab.eolLabel)  UTF-8  \(lang)"
+        let roTag = tab.isReadOnly ? "RO  " : ""
+        infoLabel.stringValue = "\(roTag)\(tab.eolLabel)  \(tab.encodingLabel)  \(lang)"
     }
 
     @objc func newDocumentClicked(_: Any?) { newUntitledDocument() }

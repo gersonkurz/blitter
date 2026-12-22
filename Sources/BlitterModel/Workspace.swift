@@ -202,7 +202,7 @@ public final class Workspace {
         case .refreshTreeRoots: refreshTreeRoots()
         case .switchActiveSide: activate(activeSide.opposite)
         case let .activate(side): activate(side)
-        case .newTab, .closeTab, .closeOtherTabs, .selectTab, .nextTab, .previousTab, .editInBlitter,
+        case .newTab, .closeTab, .closeOtherTabs, .selectTab, .nextTab, .previousTab, .editInBlitter, .setEditorTabs,
              .setPaneMode, .togglePaneMode, .setSplitLayout, .toggleSinglePane, .setSplitRatio, .resetSplitRatio:
             applyPaneCommand(command)
         case let .refresh(side): refresh(side)

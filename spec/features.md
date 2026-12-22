@@ -130,7 +130,7 @@ Rather than sharing a lowest-common-denominator UI toolkit (such as Qt or Electr
 
 | ID | Feature | Scope | Logical Behavior | macOS | Windows |
 |---|---|---|---|---|---|
-| `editor-tabs` | Multi-document editor tabs | `cross-platform` | Each Editor pane hosts multiple document tabs with dirty indicators (`•`), close confirmation, drag-and-drop opening, and `F4` / context-menu opening from file lists. | ✓ | ✓ |
+| `editor-tabs` | Multi-document editor tabs & lifecycle | `cross-platform` | Each Editor pane hosts multiple document tabs with dirty indicators (`•`), close confirmation, drag-and-drop opening, `F4` / context-menu opening, session tab persistence, Revert, Save a Copy, Copy Path, Open Selected Filename, Read-Only mode, external change detection/reload, and encoding/BOM preservation & conversion (UTF-8, UTF-8 BOM, UTF-16 LE/BE, Latin-1). | ✓ | ✓ |
 | `editor-syntax-theme` | Lexilla syntax highlighting & Base16 sync | `cross-platform` | Auto-detects language by extension via Lexilla and styles Scintilla directly from Blitter's active Base16 theme and monospace font with zero-flicker live switching. | ✓ | ✓ |
 | `editor-large-files` | Async loading & Large File Mode | `cross-platform` | Loads files asynchronously via Scintilla `ILoader`; files above threshold (20 MB) automatically enter Large File Mode (disabling lexing/wrap overhead for instant jump-to-end). | ✓ | ✓ |
 | `editor-find-replace` | Modeless Find (`Ctrl+F`/`⌘F`) & Replace (`Ctrl+H`/`⌥⌘F`) | `cross-platform` | Separate modeless always-on-top Find and Replace windows with SciTE options (Match case, Whole word, Regex, Backslash transform, Wrap around, Search in selection, Reverse, Mark All). | ✓ | ✓ |

@@ -6,11 +6,15 @@ import BlitterModel
 extension MainWindowController {
     func wireEditorAndOutputCallbacks() {
         for sideController in sideControllers {
+            let side = sideController.side
             let editor = sideController.editorController
             editor.onRequestFind = { [weak self] _ in self?.showEditorFind() }
             editor.onRequestReplace = { [weak self] _ in self?.showEditorReplace() }
             editor.onRequestFilterLines = { [weak self] _ in self?.showEditorFilterLines() }
             editor.onToggleOutputPane = { [weak self] in self?.toggleOutputPane() }
+            editor.onTabsChanged = { [weak self] in self?.syncSavedEditorTabs(for: side) }
+            editor.restoreSavedTabs(workspace.savedEditorTabs(of: side),
+                                    activeIndex: workspace.savedActiveEditorTabIndex(of: side))
         }
         outputController.onOpenLocation = { [weak self] path, line in
             self?.openFileInEditor(path: path, gotoLine: line)
@@ -53,7 +57,24 @@ extension MainWindowController {
         return panel
     }
 
+    func windowDidBecomeKey(_: Notification) {
+        for sideController in sideControllers {
+            sideController.editorController.checkExternalChanges()
+        }
+    }
+
+    func syncSavedEditorTabs(for side: Side) {
+        guard let editor = sideController(of: side)?.editorController else {
+            return
+        }
+        let state = editor.savedTabStates()
+        workspace.perform(.setEditorTabs(side, state.tabs, activeIndex: state.activeIndex))
+    }
+
     func windowWillClose(_: Notification) {
+        for sideController in sideControllers {
+            syncSavedEditorTabs(for: sideController.side)
+        }
         editorFindPanel?.close()
         editorReplacePanel?.close()
         editorFilterPanel?.close()
