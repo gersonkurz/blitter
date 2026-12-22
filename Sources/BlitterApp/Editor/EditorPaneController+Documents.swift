@@ -343,6 +343,8 @@ extension EditorPaneController {
         menu.addItem(.separator())
         let wrapItem = add("Word Wrap", #selector(toggleWrapClicked(_:)))
         wrapItem.state = host.wordWrap ? .on : .off
+        let monoItem = add("Use Monospaced Font", #selector(toggleMonospacedFontClicked(_:)))
+        monoItem.state = useMonospacedFont ? .on : .off
         let wsItem = add("Show Whitespace", #selector(toggleWhitespaceClicked(_:)))
         wsItem.state = host.showWhitespace ? .on : .off
         let roItem = add("Read-Only", #selector(toggleReadOnlyClicked(_:)))

@@ -38,6 +38,7 @@ final class EditorPaneController: NSViewController {
 
     var appliedThemeKey = ""
     var renderedPalette: Palette?
+    var useMonospacedFont = true
 
     var onRequestFind: ((EditorPaneController) -> Void)?
     var onRequestReplace: ((EditorPaneController) -> Void)?
@@ -310,7 +311,8 @@ extension EditorPaneController {
     func applyThemeAndLexer() {
         guard let tab = activeTab else { return }
         let appearance = view.window?.effectiveAppearance ?? NSApp.effectiveAppearance
-        let fontName = EditorThemeHelper.monospaceFontName(from: workspace.settings.font)
+        let fontName = EditorThemeHelper.editorFontName(from: workspace.settings.font,
+                                                        monospaced: useMonospacedFont)
         let fontSize = EditorThemeHelper.fontSize(from: workspace.settings.font)
         let rgb16 = EditorThemeHelper.base16RGB(from: workspace.shownTheme, appearance: appearance)
         let key = "\(rgb16.map(\.uint32Value))|\(fontName)|\(fontSize)|\(tab.lexerName)|\(tab.isLargeFile)"

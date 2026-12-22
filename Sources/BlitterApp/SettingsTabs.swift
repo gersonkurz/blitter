@@ -58,7 +58,7 @@ struct FontSettingsView: View {
                 Divider()
                 ForEach(SettingsWindowModel.families.all, id: \.self) { Text($0).tag($0) }
             }
-            Picker("Fixed-width font (dates, permissions)", selection: family(\.mono)) {
+            Picker("Fixed-width font (editor, dates, permissions)", selection: family(\.mono)) {
                 Text("System").tag("system")
                 Divider()
                 ForEach(SettingsWindowModel.families.fixedWidth, id: \.self) { Text($0).tag($0) }

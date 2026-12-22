@@ -32,11 +32,31 @@ enum EditorThemeHelper {
         return fallback.map { NSNumber(value: $0) }
     }
 
+    private static let preferredMonospaceFamilies = ["SF Mono", "Menlo", "Monaco", "Courier New"]
+
+    static func editorFontName(from fontSettings: FontSettings, monospaced: Bool) -> String {
+        monospaced ? monospaceFontName(from: fontSettings) : proportionalFontName(from: fontSettings)
+    }
+
+    /// Resolves a real CoreText-loadable fixed-width font family name for Scintilla.
+    /// Avoids `NSFont.monospacedSystemFont(...).familyName` (`.AppleSystemUIFontMonospaced`),
+    /// which CoreText rejects via `CTFontDescriptorCreateWithAttributes` and falls back to proportional.
     static func monospaceFontName(from fontSettings: FontSettings) -> String {
-        if let mono = fontSettings.mono, !mono.isEmpty {
+        if let mono = fontSettings.mono, !mono.isEmpty, !mono.hasPrefix(".") {
             return mono
         }
-        return NSFont.monospacedSystemFont(ofSize: CGFloat(fontSettings.size), weight: .regular).familyName ?? "Menlo"
+        let installed = Set(CTFontManagerCopyAvailableFontFamilyNames() as? [String] ?? [])
+        for candidate in preferredMonospaceFamilies where installed.contains(candidate) {
+            return candidate
+        }
+        return "Menlo"
+    }
+
+    static func proportionalFontName(from fontSettings: FontSettings) -> String {
+        if let face = fontSettings.face, !face.isEmpty, !face.hasPrefix(".") {
+            return face
+        }
+        return "Helvetica Neue"
     }
 
     static func fontSize(from fontSettings: FontSettings) -> Int {

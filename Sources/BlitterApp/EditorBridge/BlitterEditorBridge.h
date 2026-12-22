@@ -85,6 +85,7 @@ typedef NS_ENUM(NSInteger, BlitterEditorEncoding) {
 @property (nonatomic, assign) BOOL showLongLineGuide;
 @property (nonatomic, assign) NSInteger longLineColumn;
 @property (nonatomic, readonly) NSInteger zoomLevel;
+@property (nonatomic, readonly) NSString *currentStyleFontName;
 
 - (void)setSavePoint;
 - (void)emptyUndoBuffer;

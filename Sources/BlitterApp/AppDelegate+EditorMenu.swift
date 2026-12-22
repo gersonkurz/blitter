@@ -116,6 +116,8 @@ extension AppDelegate {
         let menu = NSMenu(title: "View")
         addItem(to: menu, title: "Word Wrap", action: #selector(editorToggleWordWrap(_:)),
                 key: "z", modifiers: [.option])
+        addItem(to: menu, title: "Use Monospaced Font", action: #selector(editorToggleMonospacedFont(_:)),
+                key: "", modifiers: [])
         addItem(to: menu, title: "Whitespace", action: #selector(editorToggleWhitespace(_:)), key: "", modifiers: [])
         addItem(to: menu, title: "End of Line", action: #selector(editorToggleEOL(_:)), key: "", modifiers: [])
         addItem(to: menu, title: "Line Numbers", action: #selector(editorToggleLineNumbers(_:)),
@@ -230,6 +232,8 @@ extension AppDelegate {
             item.state = (item.representedObject as? String) == editor?.activeTab?.lexerName ? .on : .off
         case #selector(editorToggleWordWrap(_:)):
             item.state = editor?.host.wordWrap == true ? .on : .off
+        case #selector(editorToggleMonospacedFont(_:)):
+            item.state = editor?.useMonospacedFont == true ? .on : .off
         case #selector(editorToggleWhitespace(_:)):
             item.state = editor?.host.showWhitespace == true ? .on : .off
         case #selector(editorToggleEOL(_:)):
@@ -290,6 +294,10 @@ extension AppDelegate {
     @objc func convertEditorEOLs(_: Any?) { windowController?.targetEditorController()?.convertEOLsToCurrentMode() }
     @objc func editorIndentationSettings(_: Any?) { windowController?.showEditorIndentationSettings() }
     @objc func editorToggleWordWrap(_: Any?) { windowController?.targetEditorController()?.toggleWrapClicked(nil) }
+    @objc func editorToggleMonospacedFont(_: Any?) {
+        windowController?.targetEditorController()?.toggleMonospacedFont()
+    }
+
     @objc func editorToggleWhitespace(_: Any?) {
         windowController?.targetEditorController()?.toggleWhitespaceClicked(nil)
     }

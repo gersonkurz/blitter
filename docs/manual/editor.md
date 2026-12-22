@@ -65,8 +65,9 @@ maximize an editor pane to full width (`⌘\`).
 - Editor colors and font stay synchronized live with Blitter's active Base16/Base24 theme and
   fixed-width font. While an editor pane is active, **⌘+** / **⌘−** / **⌘0** zoom the editor
   text independently of the file list font size.
-- **Editor → View** toggles Word Wrap (**⌥Z**), Whitespace, End-of-Line markers, Line Numbers,
-  Indentation Guides, Fold Margin, and a 120-column Long Line Guide.
+- **Editor → View** toggles Word Wrap (**⌥Z**), **Use Monospaced Font** (enabled by default, using
+  your fixed-width font or Menlo), Whitespace, End-of-Line markers, Line Numbers, Indentation
+  Guides, Fold Margin, and a 120-column Long Line Guide.
 - Files load asynchronously off the main thread. Files of 20 MB or larger open in **Large File
   Mode** (indicated by the `LARGE FILE` badge), disabling syntax lexing and word-wrap overhead so
   jumping to the end remains instant.

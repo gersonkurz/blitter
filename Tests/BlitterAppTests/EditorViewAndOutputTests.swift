@@ -65,6 +65,23 @@ struct EditorViewAndOutputTests {
         editor.host.zoomInEditor()
         editor.host.resetZoomEditor()
         #expect(editor.host.zoomLevel == 0)
+
+        // Monospaced font resolution avoids dot-prefixed system names and toggles cleanly.
+        let resolvedMono = EditorThemeHelper.monospaceFontName(from: FontSettings())
+        #expect(!resolvedMono.isEmpty && !resolvedMono.hasPrefix("."))
+        let descriptor =
+            CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: resolvedMono] as CFDictionary)
+        let ctFont = CTFontCreateWithFontDescriptor(descriptor, 12, nil)
+        #expect(CTFontGetSymbolicTraits(ctFont).contains(.traitMonoSpace))
+
+        #expect(editor.useMonospacedFont)
+        #expect(editor.host.currentStyleFontName == resolvedMono)
+        editor.toggleMonospacedFont()
+        #expect(!editor.useMonospacedFont)
+        #expect(editor.host.currentStyleFontName == EditorThemeHelper.proportionalFontName(from: FontSettings()))
+        editor.toggleMonospacedFont()
+        #expect(editor.useMonospacedFont)
+        #expect(editor.host.currentStyleFontName == resolvedMono)
     }
 
     @Test func outputCommandRunnerAndErrorMessageNavigationWork() async throws {

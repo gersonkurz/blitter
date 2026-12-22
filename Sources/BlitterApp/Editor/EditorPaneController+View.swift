@@ -24,6 +24,16 @@ extension EditorPaneController {
         host.showLongLineGuide.toggle()
     }
 
+    func toggleMonospacedFont() {
+        useMonospacedFont.toggle()
+        appliedThemeKey = ""
+        applyThemeAndLexer()
+    }
+
+    @objc func toggleMonospacedFontClicked(_: Any?) {
+        toggleMonospacedFont()
+    }
+
     func setLanguage(_ lexerName: String) {
         guard tabs.indices.contains(activeTabIndex) else { return }
         tabs[activeTabIndex].lexerName = lexerName

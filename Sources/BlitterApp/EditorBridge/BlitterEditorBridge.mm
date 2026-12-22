@@ -1087,6 +1087,16 @@ int BuildSearchFlags(BOOL matchCase, BOOL wholeWord, BOOL regex) {
     return static_cast<NSInteger>([_sciView message:SCI_GETZOOM wParam:0 lParam:0]);
 }
 
+- (NSString *)currentStyleFontName {
+    sptr_t len = [_sciView message:SCI_STYLEGETFONT wParam:STYLE_DEFAULT lParam:0];
+    if (len <= 0) {
+        return @"";
+    }
+    std::string buf(static_cast<size_t>(len) + 1, '\0');
+    [_sciView message:SCI_STYLEGETFONT wParam:STYLE_DEFAULT lParam:reinterpret_cast<sptr_t>(buf.data())];
+    return [NSString stringWithUTF8String:buf.c_str()] ?: @"";
+}
+
 - (void)setSavePoint {
     [_sciView message:SCI_SETSAVEPOINT wParam:0 lParam:0];
 }
