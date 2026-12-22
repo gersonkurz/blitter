@@ -1,6 +1,47 @@
 import BlitterCore
 import Foundation
 
+/// What the Git Log asks of git; the real one runs it, tests use their own.
+public struct GitHistoryAccess: Sendable {
+    public var log: @Sendable (_ root: String, _ path: String?, _ cancelled: CancellationFlag) -> [GitCommit]?
+    public var changes: @Sendable (_ root: String, _ commit: GitCommit, _ cancelled: CancellationFlag) -> [GitChange]?
+    public var contents: @Sendable (_ root: String, _ path: String, _ revision: String,
+                                    _ cancelled: CancellationFlag) -> Data?
+    /// A commit's whole message (#89).
+    public var message: @Sendable (_ root: String, _ hash: String, _ cancelled: CancellationFlag) -> String?
+    /// Cherry-picks one or more commits into the current branch.
+    public var cherryPick: @Sendable (_ root: String, _ hashes: [String]) -> (ok: Bool, output: String)
+    /// Unified diff of a changed file in a commit (#155).
+    public var diff: @Sendable (_ root: String, _ commit: GitCommit, _ change: GitChange,
+                                _ cancelled: CancellationFlag) -> String?
+
+    public static let real = GitHistoryAccess(
+        log: { Git.log(of: $0, path: $1, cancelled: $2) },
+        changes: { Git.changes(in: $0, commit: $1, cancelled: $2) },
+        contents: { Git.contents(of: $1, at: $2, in: $0, cancelled: $3) },
+        message: { Git.message(of: $1, in: $0, cancelled: $2) },
+        cherryPick: { Git.cherryPick($1, in: $0) },
+        diff: { Git.commitFileDiff(of: $2, in: $0, commit: $1, cancelled: $3) }
+    )
+
+    public init(log: @escaping @Sendable (String, String?, CancellationFlag) -> [GitCommit]?,
+                changes: @escaping @Sendable (String, GitCommit, CancellationFlag) -> [GitChange]?,
+                contents: @escaping @Sendable (String, String, String, CancellationFlag) -> Data?,
+                message: @escaping @Sendable (String, String, CancellationFlag) -> String?,
+                cherryPick: @escaping @Sendable (String, [String]) -> (Bool, String) = { _, _ in (false, "") },
+                diff: @escaping @Sendable (String, GitCommit, GitChange, CancellationFlag) -> String? = { _, _, _, _ in
+                    nil
+                })
+    {
+        self.log = log
+        self.changes = changes
+        self.contents = contents
+        self.message = message
+        self.cherryPick = cherryPick
+        self.diff = diff
+    }
+}
+
 /// Smart Git Log filter matching Windows `GitRepository::matchesLogFilter`:
 /// supports plain tokens (AND), `"quoted phrases"`, `-negation`, `author:<text>`, `hash:<text>`,
 /// `msg:<text>`, and `date[> | >= | < | <= | =](yyyy-mm-dd | dd.mm.yyyy)`.

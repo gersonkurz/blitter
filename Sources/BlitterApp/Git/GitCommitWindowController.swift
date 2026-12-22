@@ -10,11 +10,17 @@ import BlitterModel
 final class GitCommitWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate,
     NSTextViewDelegate
 {
+    /// Test hook overriding revert confirmation (#155).
+    static var confirmRevertHandler: (@MainActor ([String]) -> Bool)?
+
     let committer: GitCommitter
     /// The lists' lines or stripes, as the settings say when the window opens (#91).
     let rows: Palette
     let branchLabel = NSTextField(labelWithString: "")
     let filesTable = ActivatingTableView()
+    let diffView = GitDiffTextView()
+    let amendCheckbox = NSButton(checkboxWithTitle: "Amend last commit", target: nil, action: nil)
+    let revertButton = NSButton(title: "Revert…", target: nil, action: nil)
     let messageView = NSTextView()
     let recentMenu = NSPopUpButton(frame: .zero, pullsDown: true)
     let commitButton = NSButton(title: "Commit", target: nil, action: nil)
@@ -24,15 +30,15 @@ final class GitCommitWindowController: NSWindowController, NSTableViewDataSource
     let outputView = NSTextView()
     private(set) var renderedFiles: [GitFileChange] = []
     fileprivate var renderedChecks: Set<String> = []
-    private var renderedMessages: [String] = []
+    var renderedMessages: [String] = []
     private var renderedOutcome: GitCommitter.Outcome?
     /// The message of the last commit started here.
-    private var submitted: String?
+    var submitted: String?
 
     init(workspace: Workspace, path: String, access: GitCommitAccess = .real) {
         committer = GitCommitter(workspace: workspace, path: path, access: access)
         rows = .system(rows: workspace.shownTheme.rows)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 620),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 660),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered,
                               defer: false)
         window.title = "Git Commit — " + ((committer.root ?? path) as NSString).lastPathComponent
@@ -56,7 +62,12 @@ final class GitCommitWindowController: NSWindowController, NSTableViewDataSource
 
         let allButton = NSButton(title: "Check All", target: self, action: #selector(checkAll(_:)))
         let noneButton = NSButton(title: "Uncheck All", target: self, action: #selector(uncheckAll(_:)))
-        let top = NSStackView(views: [branchLabel, NSView(), allButton, noneButton])
+        revertButton.target = self
+        revertButton.action = #selector(revertSelected(_:))
+        revertButton.toolTip = "Discard changes for selected files (untracked files move to Trash)"
+        amendCheckbox.target = self
+        amendCheckbox.action = #selector(amendToggled(_:))
+        let top = NSStackView(views: [branchLabel, NSView(), revertButton, allButton, noneButton])
 
         messageView.isRichText = false
         messageView.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -67,7 +78,8 @@ final class GitCommitWindowController: NSWindowController, NSTableViewDataSource
         recentMenu.lastItem?.tag = -1
         recentMenu.target = self
         recentMenu.action = #selector(recentChosen(_:))
-        let messageRow = NSStackView(views: [NSTextField(labelWithString: "Message:"), NSView(), recentMenu])
+        let messageRow = NSStackView(views: [NSTextField(labelWithString: "Message:"), amendCheckbox, NSView(),
+                                             recentMenu])
 
         commitButton.target = self
         commitButton.action = #selector(commit(_:))
@@ -84,19 +96,29 @@ final class GitCommitWindowController: NSWindowController, NSTableViewDataSource
         outputView.isEditable = false
         outputView.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
 
-        let files = Self.scrolling(filesTable, minHeight: 160)
+        let filesDiffSplit = makeFilesDiffSplit()
         let message = Self.scrolling(messageView, minHeight: 72)
         let output = Self.scrolling(outputView, minHeight: 60)
-        let stack = NSStackView(views: [top, files, messageRow, message, buttons, output])
+        let stack = NSStackView(views: [top, filesDiffSplit, messageRow, message, buttons, output])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        for view in [top, files, messageRow, message, buttons, output] {
+        for view in [top, filesDiffSplit, messageRow, message, buttons, output] {
             view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
         }
-        files.setContentHuggingPriority(.defaultLow - 1, for: .vertical) // the files take the room
+        filesDiffSplit.setContentHuggingPriority(.defaultLow - 1, for: .vertical) // files + diff take the room
         return stack
+    }
+
+    private func makeFilesDiffSplit() -> NSSplitView {
+        let split = NSSplitView()
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.addArrangedSubview(Self.scrolling(filesTable, minHeight: 180))
+        split.addArrangedSubview(diffView)
+        split.heightAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
+        return split
     }
 
     private func configureTable() {
@@ -177,17 +199,24 @@ final class GitCommitWindowController: NSWindowController, NSTableViewDataSource
             outputView.string = committer.output
             outputView.scrollToEndOfDocument(nil)
         }
+        diffView.render(diff: committer.diffText,
+                        emptyPlaceholder: committer.selectedFilePath == nil
+                            ? "Select a file to preview its diff."
+                            : "No textual diff available.")
+        amendCheckbox.state = committer.amend ? .on : .off
+        amendCheckbox.isEnabled = committer.running == nil && committer.changes?.hasCommits == true
         renderButtons()
         let (text, failed) = statusLine()
         statusLabel.stringValue = text
         statusLabel.textColor = failed ? .systemRed : .secondaryLabelColor
     }
 
-    private func renderButtons() {
+    func renderButtons() {
         let canCommit = committer.canCommit(message: messageView.string)
         commitButton.isEnabled = canCommit
         commitPushButton.isEnabled = canCommit && committer.changes?.upstream != nil
         cancelButton.isEnabled = committer.running != nil
+        revertButton.isEnabled = committer.running == nil && !selectedFilePaths().isEmpty
     }
 
     func statusLine() -> (String, failed: Bool) {
@@ -208,70 +237,6 @@ final class GitCommitWindowController: NSWindowController, NSTableViewDataSource
         }
         return changes.files.isEmpty ? ("Nothing to commit.", false)
             : ("\(committer.checked.count) of \(changes.files.count) files checked", false)
-    }
-
-    // MARK: Input
-
-    func textDidChange(_: Notification) {
-        renderButtons()
-    }
-
-    @objc private func checkAll(_: Any?) {
-        committer.perform(.checkAll(true))
-    }
-
-    @objc private func uncheckAll(_: Any?) {
-        committer.perform(.checkAll(false))
-    }
-
-    @objc private func checkboxClicked(_ sender: NSButton) {
-        guard sender.tag >= 0, sender.tag < renderedFiles.count else {
-            return
-        }
-        committer.perform(.check([renderedFiles[sender.tag].path], sender.state == .on))
-    }
-
-    /// Space: checks the selected files, or unchecks them if all of them are checked.
-    private func toggleSelected() {
-        let paths = filesTable.selectedRowIndexes.filter { $0 < renderedFiles.count }.map { renderedFiles[$0].path }
-        let allChecked = paths.allSatisfy(committer.checked.contains)
-        committer.perform(.check(paths, !allChecked))
-    }
-
-    @objc private func recentChosen(_: Any?) {
-        guard let index = recentMenu.selectedItem?.tag, index >= 0, index < renderedMessages.count else {
-            return
-        }
-        messageView.string = renderedMessages[index]
-        renderButtons()
-    }
-
-    @objc private func commit(_: Any?) {
-        submit(push: false)
-    }
-
-    @objc private func commitAndPush(_: Any?) {
-        submit(push: true)
-    }
-
-    private func submit(push: Bool) {
-        submitted = messageView.string
-        committer.perform(.commit(message: messageView.string, push: push))
-    }
-
-    @objc private func cancelRunning(_: Any?) {
-        committer.perform(.cancel)
-    }
-
-    @objc private func compareClicked(_: Any?) {
-        compare(row: filesTable.clickedRow)
-    }
-
-    private func compare(row: Int) {
-        guard row >= 0, row < renderedFiles.count else {
-            return
-        }
-        committer.perform(.compare(renderedFiles[row].path))
     }
 }
 

@@ -12,7 +12,7 @@ struct MenuParityTests {
         let menus = mainMenu.items.compactMap(\.submenu)
         let gitMenu = try #require(menus.first { $0.title == "Git" })
         #expect(gitMenu.items.compactMap { $0.representedObject as? String }
-            == ["git-log", "git-commit", "git-sync", "git-clone", "git-clean"])
+            == ["git-log", "git-diff", "git-commit", "git-sync", "git-clone", "git-clean"])
 
         let fileMenu = try #require(menus.first { $0.title == "File" })
         #expect(fileMenu.items.contains { $0.title == "Save" })

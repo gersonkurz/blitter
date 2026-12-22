@@ -114,6 +114,11 @@ extension ActionRegistry {
         { workspace, side in
             .present(DialogRequest(kind: DialogRequest.gitLog, path: workspace.workingCopyTarget(on: side)))
         },
+        Action("git-diff", "Git Diff…", scope: .workingCopy, effect: .view,
+               symbol: "doc.text.magnifyingglass")
+        { workspace, side in
+            .present(DialogRequest(kind: DialogRequest.gitDiff, path: workspace.workingCopyTarget(on: side)))
+        },
         Action("git-sync", "Git Sync…", scope: .workingCopy, effect: .view,
                symbol: "arrow.triangle.2.circlepath")
         { workspace, side in

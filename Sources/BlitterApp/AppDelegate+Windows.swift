@@ -13,6 +13,9 @@ extension AppDelegate {
         DialogHost.register(DialogRequest.gitLog) { request, workspace in
             GitLogWindowController(workspace: workspace, path: request.path)
         }
+        DialogHost.register(DialogRequest.gitDiff) { request, workspace in
+            GitDiffWindowController(workspace: workspace, path: request.path)
+        }
         DialogHost.register(DialogRequest.gitSync) { request, workspace in
             GitSyncWindowController(workspace: workspace, path: request.path)
         }

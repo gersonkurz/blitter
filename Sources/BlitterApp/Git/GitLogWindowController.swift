@@ -19,12 +19,13 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
     let changesTable = ActivatingTableView()
     /// The selected commit's whole message (#89), to read and copy from.
     let messageView = NSTextView()
+    let diffView = GitDiffTextView()
     let compareCommitButton = NSButton(title: "Compare Commit", target: nil, action: nil)
     let cherryPickButton = NSButton(title: "Cherry-Pick", target: nil, action: nil)
-    private var fontSize: CGFloat = NSFont.smallSystemFontSize
-    private var scrollMonitor: Any?
+    var fontSize: CGFloat = NSFont.smallSystemFontSize
+    var scrollMonitor: Any?
     private var renderedMessage: String?
-    private var renderedCommits: [GitCommit] = []
+    var renderedCommits: [GitCommit] = []
     private var renderedChanges: [GitChange]? = []
     private var isRendering = false
     private let dateFormatter: DateFormatter
@@ -67,12 +68,18 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
         configureTables()
         let messageScroll = makeMessagePane()
 
+        let bottomSplit = NSSplitView()
+        bottomSplit.isVertical = true
+        bottomSplit.dividerStyle = .thin
+        bottomSplit.addArrangedSubview(scrolling(changesTable))
+        bottomSplit.addArrangedSubview(diffView)
+
         let split = NSSplitView()
         split.isVertical = false
         split.dividerStyle = .thin
         split.addArrangedSubview(scrolling(commitsTable))
         split.addArrangedSubview(messageScroll)
-        split.addArrangedSubview(scrolling(changesTable))
+        split.addArrangedSubview(bottomSplit)
         split.setHoldingPriority(.defaultLow - 1, forSubviewAt: 0)
 
         let root = NSView()
@@ -222,6 +229,10 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
             renderedChanges = log.changes
             changesTable.reloadData()
         }
+        diffView.render(diff: log.diffText,
+                        emptyPlaceholder: log.selectedChange == nil
+                            ? "Select a changed file to preview its diff."
+                            : "No textual diff available.")
     }
 
     // MARK: Input
@@ -231,11 +242,16 @@ final class GitLogWindowController: NSWindowController, NSTableViewDataSource, N
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !isRendering, notification.object as? NSTableView === commitsTable else {
-            return
+        guard !isRendering else { return }
+        if notification.object as? NSTableView === commitsTable {
+            let row = commitsTable.selectedRow
+            log.perform(.select(row >= 0 && row < renderedCommits.count ? renderedCommits[row].hash : nil))
+        } else if notification.object as? NSTableView === changesTable {
+            let row = changesTable.selectedRow
+            let change = (renderedChanges != nil && row >= 0 && row < (renderedChanges?.count ?? 0))
+                ? renderedChanges?[row] : nil
+            log.perform(.selectChange(change))
         }
-        let row = commitsTable.selectedRow
-        log.perform(.select(row >= 0 && row < renderedCommits.count ? renderedCommits[row].hash : nil))
     }
 
     /// A double-click on a commit: the whole commit (#89). Not on the header.
@@ -338,49 +354,7 @@ extension GitLogWindowController {
         return cell
     }
 
-    func installZoomMonitor() {
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, event.window === window, event.modifierFlags.contains(.control),
-                  abs(event.scrollingDeltaY) > 0.1
-            else {
-                return event
-            }
-            adjustZoom(delta: event.scrollingDeltaY > 0 ? 1 : -1)
-            return nil
-        }
-    }
-
-    func adjustZoom(delta: CGFloat) {
-        let next = min(max(fontSize + delta, 9), 22)
-        guard next != fontSize else { return }
-        fontSize = next
-        let rowHeight = ceil(fontSize * 1.65)
-        commitsTable.rowHeight = rowHeight
-        changesTable.rowHeight = rowHeight
-        messageView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
-        commitsTable.reloadData()
-        changesTable.reloadData()
-    }
-
     func tableView(_ table: NSTableView, rowViewForRow _: Int) -> NSTableRowView? {
         ListRowView.make(in: table, palette: rows, lines: true)
-    }
-
-    /// Selected commit hashes ordered oldest-first according to git log history so multi-commit
-    /// cherry-picks apply parent commits before their descendants.
-    func selectedCommitHashes() -> [String] {
-        let rows = commitsTable.selectedRowIndexes.filter { $0 >= 0 && $0 < renderedCommits.count }
-        let selectedHashes: [String] = if !rows.isEmpty {
-            rows.map { renderedCommits[$0].hash }
-        } else if let selected = log.selected {
-            [selected.hash]
-        } else {
-            []
-        }
-        guard selectedHashes.count > 1 else {
-            return selectedHashes
-        }
-        let order = Dictionary(uniqueKeysWithValues: log.commits.enumerated().map { ($1.hash, $0) })
-        return selectedHashes.sorted { (order[$0] ?? -1) > (order[$1] ?? -1) }
     }
 }

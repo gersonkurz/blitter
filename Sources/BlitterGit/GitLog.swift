@@ -2,39 +2,6 @@ import BlitterCore
 import BlitterModel
 import Foundation
 
-/// What the Git Log asks of git; the real one runs it, tests use their own.
-public struct GitHistoryAccess: Sendable {
-    public var log: @Sendable (_ root: String, _ path: String?, _ cancelled: CancellationFlag) -> [GitCommit]?
-    public var changes: @Sendable (_ root: String, _ commit: GitCommit, _ cancelled: CancellationFlag) -> [GitChange]?
-    public var contents: @Sendable (_ root: String, _ path: String, _ revision: String,
-                                    _ cancelled: CancellationFlag) -> Data?
-    /// A commit's whole message (#89).
-    public var message: @Sendable (_ root: String, _ hash: String, _ cancelled: CancellationFlag) -> String?
-    /// Cherry-picks one or more commits into the current branch.
-    public var cherryPick: @Sendable (_ root: String, _ hashes: [String]) -> (ok: Bool, output: String)
-
-    public static let real = GitHistoryAccess(
-        log: { Git.log(of: $0, path: $1, cancelled: $2) },
-        changes: { Git.changes(in: $0, commit: $1, cancelled: $2) },
-        contents: { Git.contents(of: $1, at: $2, in: $0, cancelled: $3) },
-        message: { Git.message(of: $1, in: $0, cancelled: $2) },
-        cherryPick: { Git.cherryPick($1, in: $0) }
-    )
-
-    public init(log: @escaping @Sendable (String, String?, CancellationFlag) -> [GitCommit]?,
-                changes: @escaping @Sendable (String, GitCommit, CancellationFlag) -> [GitChange]?,
-                contents: @escaping @Sendable (String, String, String, CancellationFlag) -> Data?,
-                message: @escaping @Sendable (String, String, CancellationFlag) -> String?,
-                cherryPick: @escaping @Sendable (String, [String]) -> (Bool, String) = { _, _ in (false, "") })
-    {
-        self.log = log
-        self.changes = changes
-        self.contents = contents
-        self.message = message
-        self.cherryPick = cherryPick
-    }
-}
-
 /// The Git Log (#42): the history of a working copy, or of a file or folder in it, a filter
 /// over it, and the selected commit's message and the files it changed (#89); a file, or the
 /// whole commit, is shown in the diff tool on request.
@@ -63,6 +30,8 @@ public final class GitLog {
         case sort(SortColumn, ascending: Bool)
         /// Select a commit by hash (nil: none) and read the files it changed.
         case select(String?)
+        /// Select a changed file within the selected commit to load its inline unified diff (#155).
+        case selectChange(GitChange?)
         /// Show a changed file of the selected commit, before and after, in the diff tool.
         case compare(GitChange)
         /// Show the selected commit as a whole in the diff tool (#89): its changed files before
@@ -90,6 +59,9 @@ public final class GitLog {
     public private(set) var notice: String?
     /// The files `selected` changed; nil while they are read.
     public private(set) var changes: [GitChange]? = []
+    /// The selected changed file and its inline unified diff (#155).
+    public private(set) var selectedChange: GitChange?
+    public private(set) var diffText: String?
     /// `selected`'s whole message (#89); nil while it is read, or if it could not be.
     public private(set) var message: String?
     /// Whether the whole commit is being written out for the diff tool (#89).
@@ -131,6 +103,7 @@ public final class GitLog {
         case let .filter(text): setFilter(text)
         case let .sort(column, ascending): setSort(column, ascending: ascending)
         case let .select(hash): select(hash)
+        case let .selectChange(change): selectChange(change)
         case let .compare(change): compare(change)
         case .compareCommit: compareCommit()
         case let .cherryPick(hashes): runCherryPick(hashes)
@@ -206,11 +179,32 @@ public final class GitLog {
         }
     }
 
+    private func selectChange(_ change: GitChange?) {
+        selectedChange = change
+        guard let root, let commit = selected, let change else {
+            work.cancel("diff")
+            diffText = nil
+            onChange?()
+            return
+        }
+        let access = access
+        run("diff") { cancelled in
+            access.diff(root, commit, change, cancelled)
+        } then: { [weak self] text in
+            if self?.selected?.hash == commit.hash, self?.selectedChange == change {
+                self?.diffText = text
+            }
+        }
+    }
+
     private func select(_ hash: String?) {
         guard hash != selected?.hash else {
             return
         }
         selected = hash.flatMap { hash in commits.first { $0.hash == hash } }
+        selectedChange = nil
+        diffText = nil
+        work.cancel("diff")
         message = nil
         changesFailed = false
         // A comparison being prepared is for the commit that was selected: it ends (#89 review).
@@ -239,13 +233,25 @@ public final class GitLog {
         }
     }
 
-    // MARK: Comparing
+    /// Runs `body` in the background under `key`, then `apply` and tells the window.
+    func run<Result: Sendable>(_ key: String, _ body: @escaping @Sendable (CancellationFlag) -> Result,
+                               then apply: @escaping @MainActor (Result) -> Void)
+    {
+        work.run(key, body) { [weak self] result in
+            apply(result)
+            self?.onChange?()
+        }
+    }
+}
 
+// MARK: Comparing
+
+extension GitLog {
     /// The file before and after the selected commit, written to temporary files, then shown in
     /// the diff tool. A side the commit says is not there (an added file before, a deleted one
     /// after) is an empty file; a side that should be there but cannot be read is a problem,
     /// never shown as empty (#42 review).
-    private func compare(_ change: GitChange) {
+    func compare(_ change: GitChange) {
         guard let root, let commit = selected else {
             return
         }
@@ -305,7 +311,7 @@ public final class GitLog {
     /// a commit. An added file is only in the "after" folder, a deleted one only in "before". The
     /// files are read a few at a time; selecting another commit cancels it. While it is prepared,
     /// asking again does nothing (#89 review).
-    private func compareCommit() {
+    func compareCommit() {
         guard let root, let commit = selected, !isPreparingComparison else {
             return
         }
@@ -327,16 +333,6 @@ public final class GitLog {
             case let .failure(failure): self?.problem = failure.message
             case nil: break // cancelled
             }
-        }
-    }
-
-    /// Runs `body` in the background under `key`, then `apply` and tells the window.
-    private func run<Result: Sendable>(_ key: String, _ body: @escaping @Sendable (CancellationFlag) -> Result,
-                                       then apply: @escaping @MainActor (Result) -> Void)
-    {
-        work.run(key, body) { [weak self] result in
-            apply(result)
-            self?.onChange?()
         }
     }
 }
