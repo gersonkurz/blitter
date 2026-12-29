@@ -19,6 +19,8 @@ namespace BlitterApp
             Double fontSize,
             Microsoft.UI.Xaml.Media.FontFamily fontFamily,
             Microsoft.UI.Xaml.Media.FontFamily monoFontFamily,
+            Double rowMinHeight,
+            Microsoft.UI.Xaml.Thickness rowPadding,
             Microsoft.UI.Xaml.GridLength sizeColWidth,
             Microsoft.UI.Xaml.GridLength modColWidth,
             Microsoft.UI.Xaml.GridLength kindColWidth,
@@ -37,9 +39,11 @@ namespace BlitterApp
         Boolean IsHighlighted { get; };
         Boolean IsHidden { get; };
         Double ItemOpacity { get; };
-        Double FontSize { get; };
-        Microsoft.UI.Xaml.Media.FontFamily FontFamily { get; };
-        Microsoft.UI.Xaml.Media.FontFamily MonoFontFamily { get; };
+        Double FontSize { get; set; };
+        Microsoft.UI.Xaml.Media.FontFamily FontFamily { get; set; };
+        Microsoft.UI.Xaml.Media.FontFamily MonoFontFamily { get; set; };
+        Double RowMinHeight { get; set; };
+        Microsoft.UI.Xaml.Thickness RowPadding { get; set; };
         Windows.UI.Text.FontWeight NameFontWeight { get; };
         Boolean IsEditing { get; set; };
         String EditText { get; set; };

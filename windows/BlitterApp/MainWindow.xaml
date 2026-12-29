@@ -12,7 +12,7 @@
     <Grid x:Name="RootGrid" PreviewKeyDown="OnRootPreviewKeyDown" CharacterReceived="OnRootCharacterReceived" PointerWheelChanged="OnRootPointerWheelChanged">
         <Grid.Resources>
             <DataTemplate x:Key="FileEntryTemplate" x:DataType="local:FileEntryViewModel">
-                <Grid Opacity="{x:Bind ItemOpacity}" Padding="4,1" ColumnSpacing="8">
+                <Grid Opacity="{x:Bind ItemOpacity}" MinHeight="{x:Bind RowMinHeight, Mode=OneWay}" Padding="{x:Bind RowPadding, Mode=OneWay}" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="20" />
                         <ColumnDefinition Width="*" />
@@ -22,21 +22,21 @@
                         <ColumnDefinition Width="{x:Bind AttrColWidth, Mode=OneWay}" />
                         <ColumnDefinition Width="{x:Bind GitColWidth, Mode=OneWay}" />
                     </Grid.ColumnDefinitions>
-                    <FontIcon Grid.Column="0" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind FontSize}" Glyph="{x:Bind Glyph}" Foreground="{x:Bind NameBrush}" VerticalAlignment="Center" />
+                    <FontIcon Grid.Column="0" FontFamily="Segoe Fluent Icons" FontSize="{x:Bind FontSize, Mode=OneWay}" Glyph="{x:Bind Glyph}" Foreground="{x:Bind NameBrush}" VerticalAlignment="Center" />
                     <Grid Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{x:Bind Name}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" FontWeight="{x:Bind NameFontWeight}"
+                        <TextBlock Text="{x:Bind Name}" FontSize="{x:Bind FontSize, Mode=OneWay}" FontFamily="{x:Bind FontFamily, Mode=OneWay}" FontWeight="{x:Bind NameFontWeight}"
                                    Foreground="{x:Bind NameBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                    Visibility="{x:Bind DisplayVisibility, Mode=OneWay}" />
-                        <TextBox Text="{x:Bind EditText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}"
+                        <TextBox Text="{x:Bind EditText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontSize="{x:Bind FontSize, Mode=OneWay}" FontFamily="{x:Bind FontFamily, Mode=OneWay}"
                                  Padding="4,1" MinHeight="24" VerticalAlignment="Center"
                                  Visibility="{x:Bind EditVisibility, Mode=OneWay}"
                                  KeyDown="OnInlineRenameKeyDown" LostFocus="OnInlineRenameLostFocus" />
                     </Grid>
-                    <TextBlock Grid.Column="2" Text="{x:Bind SizeText}" FontSize="{x:Bind FontSize}" HorizontalAlignment="Right" FontFamily="{x:Bind MonoFontFamily}" VerticalAlignment="Center" Opacity="0.85" />
-                    <TextBlock Grid.Column="3" Text="{x:Bind ModifiedText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind MonoFontFamily}" VerticalAlignment="Center" Opacity="0.85" />
-                    <TextBlock Grid.Column="4" Text="{x:Bind KindText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Opacity="0.75" />
-                    <TextBlock Grid.Column="5" Text="{x:Bind AttrText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind MonoFontFamily}" VerticalAlignment="Center" Opacity="0.75" />
-                    <TextBlock Grid.Column="6" Text="{x:Bind GitText}" FontSize="{x:Bind FontSize}" FontFamily="{x:Bind FontFamily}" Foreground="{x:Bind NameBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{x:Bind SizeText}" FontSize="{x:Bind FontSize, Mode=OneWay}" HorizontalAlignment="Right" FontFamily="{x:Bind MonoFontFamily, Mode=OneWay}" VerticalAlignment="Center" Opacity="0.85" />
+                    <TextBlock Grid.Column="3" Text="{x:Bind ModifiedText}" FontSize="{x:Bind FontSize, Mode=OneWay}" FontFamily="{x:Bind MonoFontFamily, Mode=OneWay}" VerticalAlignment="Center" Opacity="0.85" />
+                    <TextBlock Grid.Column="4" Text="{x:Bind KindText}" FontSize="{x:Bind FontSize, Mode=OneWay}" FontFamily="{x:Bind FontFamily, Mode=OneWay}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Opacity="0.75" />
+                    <TextBlock Grid.Column="5" Text="{x:Bind AttrText}" FontSize="{x:Bind FontSize, Mode=OneWay}" FontFamily="{x:Bind MonoFontFamily, Mode=OneWay}" VerticalAlignment="Center" Opacity="0.75" />
+                    <TextBlock Grid.Column="6" Text="{x:Bind GitText}" FontSize="{x:Bind FontSize, Mode=OneWay}" FontFamily="{x:Bind FontFamily, Mode=OneWay}" Foreground="{x:Bind NameBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 </Grid>
             </DataTemplate>
 

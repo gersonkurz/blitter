@@ -20,6 +20,8 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
         double fontSize,
         Microsoft::UI::Xaml::Media::FontFamily const& fontFamily,
         Microsoft::UI::Xaml::Media::FontFamily const& monoFontFamily,
+        double rowMinHeight,
+        Microsoft::UI::Xaml::Thickness rowPadding,
         Microsoft::UI::Xaml::GridLength sizeColWidth,
         Microsoft::UI::Xaml::GridLength modColWidth,
         Microsoft::UI::Xaml::GridLength kindColWidth,
@@ -40,6 +42,8 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
           fontSize_(fontSize),
           fontFamily_(fontFamily),
           monoFontFamily_(monoFontFamily),
+          rowMinHeight_(rowMinHeight),
+          rowPadding_(rowPadding),
           sizeColWidth_(sizeColWidth),
           modColWidth_(modColWidth),
           kindColWidth_(kindColWidth),
@@ -59,8 +63,37 @@ struct FileEntryViewModel : FileEntryViewModelT<FileEntryViewModel> {
     bool IsHidden() const noexcept { return isHidden_; }
     double ItemOpacity() const noexcept { return isHidden_ ? 0.55 : 1.0; }
     double FontSize() const noexcept { return fontSize_; }
+    void FontSize(double value) {
+        if (fontSize_ != value) {
+            fontSize_ = value;
+            raiseChanged(L"FontSize");
+        }
+    }
     Microsoft::UI::Xaml::Media::FontFamily FontFamily() const noexcept { return fontFamily_; }
+    void FontFamily(Microsoft::UI::Xaml::Media::FontFamily const& value) {
+        fontFamily_ = value;
+        raiseChanged(L"FontFamily");
+    }
     Microsoft::UI::Xaml::Media::FontFamily MonoFontFamily() const noexcept { return monoFontFamily_; }
+    void MonoFontFamily(Microsoft::UI::Xaml::Media::FontFamily const& value) {
+        monoFontFamily_ = value;
+        raiseChanged(L"MonoFontFamily");
+    }
+    double RowMinHeight() const noexcept { return rowMinHeight_; }
+    void RowMinHeight(double value) {
+        if (rowMinHeight_ != value) {
+            rowMinHeight_ = value;
+            raiseChanged(L"RowMinHeight");
+        }
+    }
+    Microsoft::UI::Xaml::Thickness RowPadding() const noexcept { return rowPadding_; }
+    void RowPadding(Microsoft::UI::Xaml::Thickness value) {
+        if (rowPadding_.Left != value.Left || rowPadding_.Top != value.Top ||
+            rowPadding_.Right != value.Right || rowPadding_.Bottom != value.Bottom) {
+            rowPadding_ = value;
+            raiseChanged(L"RowPadding");
+        }
+    }
     Windows::UI::Text::FontWeight NameFontWeight() const noexcept {
         return isHighlighted_ ? Windows::UI::Text::FontWeights::Bold() : Windows::UI::Text::FontWeights::Normal();
     }
@@ -144,6 +177,8 @@ private:
     double fontSize_ = 13.0;
     Microsoft::UI::Xaml::Media::FontFamily fontFamily_{nullptr};
     Microsoft::UI::Xaml::Media::FontFamily monoFontFamily_{nullptr};
+    double rowMinHeight_ = 24.0;
+    Microsoft::UI::Xaml::Thickness rowPadding_{8.0, 2.0, 8.0, 2.0};
     Microsoft::UI::Xaml::GridLength sizeColWidth_{82.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
     Microsoft::UI::Xaml::GridLength modColWidth_{128.0, Microsoft::UI::Xaml::GridUnitType::Pixel};
     Microsoft::UI::Xaml::GridLength kindColWidth_{96.0, Microsoft::UI::Xaml::GridUnitType::Pixel};

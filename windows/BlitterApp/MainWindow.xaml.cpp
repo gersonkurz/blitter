@@ -230,6 +230,20 @@ MainWindow::MainWindow()
 
     leftItems_ = single_threaded_observable_vector<Windows::Foundation::IInspectable>();
     rightItems_ = single_threaded_observable_vector<Windows::Foundation::IInspectable>();
+    auto configureFileListView = [](ListView const& lv) {
+        if (auto transitions = lv.ItemContainerTransitions()) {
+            transitions.Clear();
+        }
+        Style st{xaml_typename<ListViewItem>()};
+        st.Setters().Append(Setter{FrameworkElement::MinHeightProperty(), box_value(0.0)});
+        st.Setters().Append(Setter{Control::PaddingProperty(), box_value(Thickness{0.0, 0.0, 0.0, 0.0})});
+        st.Setters().Append(Setter{FrameworkElement::MarginProperty(), box_value(Thickness{0.0, 0.0, 0.0, 0.0})});
+        st.Setters().Append(Setter{Control::HorizontalContentAlignmentProperty(), box_value(HorizontalAlignment::Stretch)});
+        st.Setters().Append(Setter{Control::VerticalContentAlignmentProperty(), box_value(VerticalAlignment::Center)});
+        lv.ItemContainerStyle(st);
+    };
+    configureFileListView(LeftListView());
+    configureFileListView(RightListView());
     LeftListView().ItemsSource(leftItems_);
     RightListView().ItemsSource(rightItems_);
 
@@ -915,12 +929,20 @@ void MainWindow::setFontSize(double newSize) {
     fontSize_ = clamped;
     if (auto leftRoots = LeftTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(leftRoots);
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
-    applyPathBoxStyling();
-    leftForceRefresh_ = true;
-    rightForceRefresh_ = true;
+
+    auto updateRows = [&](Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> const& list) {
+        if (!list) return;
+        for (auto const& obj : list) {
+            if (auto vm = obj.try_as<BlitterApp::FileEntryViewModel>()) {
+                vm.FontSize(fontSize_);
+            }
+        }
+    };
+    updateRows(leftItems_);
+    updateRows(rightItems_);
+
     applyRowSpacing();
     syncEditorsThemeAndFont();
-    render();
 }
 
 void MainWindow::setRowSpacing(const std::wstring& spacing) {
@@ -933,33 +955,34 @@ void MainWindow::setRowSpacing(const std::wstring& spacing) {
 
 void MainWindow::applyRowSpacing() {
     double listMinH = std::max(24.0, fontSize_ + 11.0);
-    double vPad = 1.0;
+    double vPad = 2.0;
     double treeMinH = std::max(24.0, fontSize_ + 11.0);
     if (rowSpacing_ == L"low") {
         listMinH = std::max(20.0, fontSize_ + 7.0);
-        vPad = 0.0;
+        vPad = 1.0;
         treeMinH = std::max(20.0, fontSize_ + 7.0);
     } else if (rowSpacing_ == L"high") {
         listMinH = std::max(32.0, fontSize_ + 19.0);
-        vPad = 3.0;
+        vPad = 4.0;
         treeMinH = std::max(32.0, fontSize_ + 19.0);
     }
 
-    auto buildListStyle = [&]() {
-        Style st{xaml_typename<ListViewItem>()};
-        st.Setters().Append(Setter{FrameworkElement::MinHeightProperty(), box_value(listMinH)});
-        st.Setters().Append(Setter{Control::PaddingProperty(), box_value(Thickness{4.0, vPad, 4.0, vPad})});
-        st.Setters().Append(Setter{FrameworkElement::MarginProperty(), box_value(Thickness{0.0, 0.0, 0.0, 0.0})});
-        st.Setters().Append(Setter{Control::HorizontalContentAlignmentProperty(), box_value(HorizontalAlignment::Stretch)});
-        st.Setters().Append(Setter{Control::VerticalContentAlignmentProperty(), box_value(VerticalAlignment::Center)});
-        return st;
+    const Thickness rowPad{8.0, vPad, 8.0, vPad};
+    auto updateRows = [&](Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> const& list) {
+        if (!list) return;
+        for (auto const& obj : list) {
+            if (auto vm = obj.try_as<BlitterApp::FileEntryViewModel>()) {
+                vm.RowMinHeight(listMinH);
+                vm.RowPadding(rowPad);
+            }
+        }
     };
-    LeftListView().ItemContainerStyle(buildListStyle());
-    RightListView().ItemContainerStyle(buildListStyle());
+    updateRows(leftItems_);
+    updateRows(rightItems_);
 
     auto applyTreeDensity = [&](TreeView const& tree) {
         tree.Resources().Insert(box_value(L"TreeViewItemMinHeight"), box_value(treeMinH));
-        tree.Resources().Insert(box_value(L"TreeViewItemPresenterPadding"), box_value(Thickness{0.0, vPad, 0.0, vPad}));
+        tree.Resources().Insert(box_value(L"TreeViewItemPresenterPadding"), box_value(Thickness{0.0, std::max(0.0, vPad - 1.0), 0.0, std::max(0.0, vPad - 1.0)}));
     };
     applyTreeDensity(LeftTreeView());
     applyTreeDensity(RightTreeView());
@@ -970,10 +993,18 @@ void MainWindow::setFontFamily(const std::wstring& family) {
     fontFamilyName_ = family;
     if (auto leftRoots = LeftTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(leftRoots);
     if (auto rightRoots = RightTreeView().ItemsSource().try_as<Windows::Foundation::Collections::IObservableVector<BlitterApp::FolderNodeViewModel>>()) updateTreeFontRecursive(rightRoots);
+    FontFamily ff{hstring(fontFamilyName_)};
+    auto updateRows = [&](Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> const& list) {
+        if (!list) return;
+        for (auto const& obj : list) {
+            if (auto vm = obj.try_as<BlitterApp::FileEntryViewModel>()) {
+                vm.FontFamily(ff);
+            }
+        }
+    };
+    updateRows(leftItems_);
+    updateRows(rightItems_);
     applyPathBoxStyling();
-    leftForceRefresh_ = true;
-    rightForceRefresh_ = true;
-    render();
 }
 
 void MainWindow::setMonoFontFamily(const std::wstring& family) {
@@ -982,11 +1013,18 @@ void MainWindow::setMonoFontFamily(const std::wstring& family) {
     FontFamily mono{hstring(monoFontFamilyName_)};
     LeftQuickFilterText().FontFamily(mono);
     RightQuickFilterText().FontFamily(mono);
+    auto updateRows = [&](Windows::Foundation::Collections::IObservableVector<Windows::Foundation::IInspectable> const& list) {
+        if (!list) return;
+        for (auto const& obj : list) {
+            if (auto vm = obj.try_as<BlitterApp::FileEntryViewModel>()) {
+                vm.MonoFontFamily(mono);
+            }
+        }
+    };
+    updateRows(leftItems_);
+    updateRows(rightItems_);
     applyPathBoxStyling();
-    leftForceRefresh_ = true;
-    rightForceRefresh_ = true;
     syncEditorsThemeAndFont();
-    render();
 }
 
 void MainWindow::populateTreeRoots(TreeView const& tree) {
@@ -1765,6 +1803,16 @@ void MainWindow::renderSide(blitter::model::Side side) {
         const GridLength kindCol{showKindCol_ ? colKindWidth_ : 0.0, GridUnitType::Pixel};
         const GridLength attrColLen{showAttrCol_ ? colAttrWidth_ : 0.0, GridUnitType::Pixel};
         const GridLength gitColLen{showGitCol_ ? colGitWidth_ : 0.0, GridUnitType::Pixel};
+        double listMinH = std::max(24.0, fontSize_ + 11.0);
+        double vPad = 2.0;
+        if (rowSpacing_ == L"low") {
+            listMinH = std::max(20.0, fontSize_ + 7.0);
+            vPad = 1.0;
+        } else if (rowSpacing_ == L"high") {
+            listMinH = std::max(32.0, fontSize_ + 19.0);
+            vPad = 4.0;
+        }
+        const Thickness rowPad{8.0, vPad, 8.0, vPad};
 
         auto textBrush = makeBrush(resolvedTheme_.text);
         auto folderBrush = makeBrush(resolvedTheme_.folder);
@@ -1819,6 +1867,8 @@ void MainWindow::renderSide(blitter::model::Side side) {
                 fontSize_,
                 ff,
                 monoFf,
+                listMinH,
+                rowPad,
                 szCol,
                 modCol,
                 kindCol,
