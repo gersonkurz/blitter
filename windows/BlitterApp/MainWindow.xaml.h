@@ -30,6 +30,7 @@ struct MainWindow : MainWindowT<MainWindow> {
     void OnNewWindowClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnEjectClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnToggleDragCopiesClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
+    void OnToggleEditorFollowSelectionClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnToggleHiddenClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnRefreshClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
     void OnSwitchSideClick(Windows::Foundation::IInspectable const&, Microsoft::UI::Xaml::RoutedEventArgs const&);
@@ -253,6 +254,9 @@ private:
     blitter::editor::EditorPaneController* editorForSide(blitter::model::Side side) const noexcept;
     blitter::editor::EditorPaneController* activeOrPreferredEditor() const noexcept;
     void openFileInEditor(blitter::model::Side targetSide, const std::wstring& filePath, int oneBasedLine = 0);
+    void setEditorFollowSelection(bool enabled, bool persist = true);
+    void scheduleEditorFollowPreview(blitter::model::Side sourceSide);
+    void executeEditorFollowPreview();
     void syncEditorsThemeAndFont();
     void showEditorFindWindow(bool isReplace);
     void closeEditorToolWindows() noexcept;
@@ -290,6 +294,11 @@ private:
     std::shared_ptr<std::atomic<bool>> outputCancel_;
     std::wstring outputBaseDir_;
     bool outputDockedRight_ = false;
+    bool editorFollowSelection_ = true;
+    Microsoft::UI::Dispatching::DispatcherQueueTimer followPreviewTimer_{nullptr};
+    std::wstring pendingPreviewPath_;
+    blitter::model::Side pendingPreviewTargetSide_ = blitter::model::Side::Right;
+    std::shared_ptr<std::atomic<std::uint64_t>> followPreviewGen_ = std::make_shared<std::atomic<std::uint64_t>>(0);
 
     double fontSize_ = 13.0;
     std::wstring fontFamilyName_ = L"Segoe UI";

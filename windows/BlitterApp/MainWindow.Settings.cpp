@@ -331,6 +331,7 @@ void MainWindow::openSettingsWindow(int initialTab) {
         std::vector<std::wstring> favoriteFolders;
         bool confirmDelete = true;
         bool gitColors = true;
+        bool editorFollowSelection = true;
         bool showHidden = false;
         bool showSizeCol = true;
         bool showModCol = true;
@@ -352,6 +353,7 @@ void MainWindow::openSettingsWindow(int initialTab) {
         s.favoriteFolders = workspace_.settings().favoriteFolders;
         s.confirmDelete = workspace_.settings().files.confirmDelete;
         s.gitColors = workspace_.settings().files.gitColors;
+        s.editorFollowSelection = editorFollowSelection_;
         s.showHidden = workspace_.showsHiddenFiles();
         s.showSizeCol = showSizeCol_;
         s.showModCol = showModCol_;
@@ -561,7 +563,12 @@ void MainWindow::openSettingsWindow(int initialTab) {
         s.files.rowSpacing = snap.rowSpacing;
         s.theme.light = snap.themeLight;
         s.theme.dark = snap.themeDark;
+        s.editor.followSelection = snap.editorFollowSelection;
         strong->workspace_.setSettings(std::move(s));
+
+        if (strong->editorFollowSelection_ != snap.editorFollowSelection) {
+            strong->setEditorFollowSelection(snap.editorFollowSelection, false);
+        }
 
         if (strong->workspace_.showsHiddenFiles() != snap.showHidden) {
             strong->workspace_.toggleHiddenFiles();
@@ -1280,6 +1287,17 @@ void MainWindow::openSettingsWindow(int initialTab) {
     }
 
     // ---- Tab 3: Editor ----
+    ToggleSwitch followSelToggle;
+    followSelToggle.OnContent(box_value(L"Enabled"));
+    followSelToggle.OffContent(box_value(L"Disabled"));
+    followSelToggle.IsOn(draft->editorFollowSelection);
+    followSelToggle.Toggled([draft, followSelToggle, markDirty, suppressEvents](auto&&, auto&&) {
+        if (*suppressEvents) return;
+        draft->editorFollowSelection = followSelToggle.IsOn();
+        markDirty();
+    });
+    addCard(3, L"Follow File Selection", L"Automatically preview the selected file from the opposite Files pane in the editor (reuses a preview tab until edited or pinned).", L"editor follow selection preview sync vscode", followSelToggle);
+
     Button toggleWrapBtn; toggleWrapBtn.Content(box_value(L"Toggle Word Wrap"));
     toggleWrapBtn.Click([weakSelf](auto&&, auto&&) {
         if (auto s = weakSelf.get()) {

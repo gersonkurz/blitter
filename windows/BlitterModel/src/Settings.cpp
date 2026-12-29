@@ -265,6 +265,10 @@ Settings Settings::parseToml(std::string_view utf8Content) {
             if (parseStringValue(val, slot)) {
                 settings.theme.roles[utf8ToWide(key)] = std::move(slot);
             }
+        } else if (currentSection == "editor") {
+            if (key == "follow_selection") {
+                parseBoolValue(val, settings.editor.followSelection);
+            }
         } else if (currentSection.starts_with("tools.")) {
             const std::wstring toolId = utf8ToWide(currentSection.substr(6));
             if (!toolId.empty()) {

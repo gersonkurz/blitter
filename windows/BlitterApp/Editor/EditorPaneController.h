@@ -53,9 +53,12 @@ public:
     std::wstring tabTitle(std::size_t index) const;
     std::wstring tabPath(std::size_t index) const;
     bool isTabDirty(std::size_t index) const;
+    bool isTabPreview(std::size_t index) const;
+    void promoteTab(std::size_t index);
 
     std::size_t newDocument();
-    void openFile(const std::wstring& filePath);
+    void openFile(const std::wstring& filePath, bool asPreview = false, bool focusEditor = true);
+    void setStatusHint(const std::wstring& text);
     void openFileDialog();
     bool saveActive();
     bool saveAsActive();
@@ -67,9 +70,10 @@ public:
     void prevTab();
     void focusActiveEditor();
 
-    // Theme, font, zoom, wrap
+    // Theme, font, zoom, wrap, follow-selection
     void applyTheme(const T27::Base16Palette& theme, const std::string& monoFontFamily, int fontSizePt);
     void toggleWordWrap();
+    void setFollowSelectionChecked(bool enabled);
     void adjustZoom(int delta);
     void resetZoom();
 
@@ -88,6 +92,7 @@ public:
     std::function<void()> onRequestFind;
     std::function<void()> onRequestReplace;
     std::function<void()> onRequestOutput;
+    std::function<void(bool)> onFollowSelectionToggled;
 
 private:
     static constexpr std::uint64_t kLargeFileThresholdBytes = 20ull * 1024ull * 1024ull;
@@ -108,6 +113,7 @@ private:
 
     winrt::Microsoft::UI::Xaml::Controls::Grid viewportGrid_{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton wrapButton_{nullptr};
+    winrt::Microsoft::UI::Xaml::Controls::Primitives::ToggleButton followSelectionButton_{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::Button clearFilterButton_{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::TextBlock statusLeftText_{nullptr};
     winrt::Microsoft::UI::Xaml::Controls::TextBlock statusRightText_{nullptr};

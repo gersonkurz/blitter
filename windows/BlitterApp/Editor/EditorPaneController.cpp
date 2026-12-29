@@ -179,6 +179,22 @@ void EditorPaneController::buildChrome() {
     wrapButton_.Click([this](auto&&, auto&&) { toggleWordWrap(); });
     toolbar.Children().Append(wrapButton_);
 
+    followSelectionButton_ = ToggleButton();
+    followSelectionButton_.Padding({6, 3, 6, 3});
+    followSelectionButton_.Background(SolidColorBrush(Windows::UI::Colors::Transparent()));
+    followSelectionButton_.BorderThickness({0, 0, 0, 0});
+    followSelectionButton_.IsChecked(true);
+    FontIcon followIcon;
+    followIcon.Glyph(L"\uE71B");
+    followIcon.FontSize(12);
+    followSelectionButton_.Content(followIcon);
+    ToolTipService::SetToolTip(followSelectionButton_, box_value(L"Follow File Selection in Other Pane"));
+    followSelectionButton_.Click([this](auto&&, auto&&) {
+        const bool enabled = followSelectionButton_.IsChecked().Value();
+        if (onFollowSelectionToggled) onFollowSelectionToggled(enabled);
+    });
+    toolbar.Children().Append(followSelectionButton_);
+
     auto btnOutput = makeBtn(L"\uE756", L"Toggle Output / Find-in-Files Pane");
     btnOutput.Click([this](auto&&, auto&&) { if (onRequestOutput) onRequestOutput(); });
     toolbar.Children().Append(btnOutput);
@@ -300,8 +316,9 @@ std::shared_ptr<T27::DocumentTab> EditorPaneController::createTabInstance() {
         if (!locked) return;
         switch (scn.nmhdr.code) {
             case Scintilla::Notification::SavePointLeft:
-                if (!locked->isDirty) {
+                if (!locked->isDirty || locked->isPreview) {
                     locked->isDirty = true;
+                    locked->isPreview = false;
                     if (onTabsChanged) onTabsChanged();
                 }
                 break;
@@ -396,6 +413,30 @@ bool EditorPaneController::isTabDirty(std::size_t index) const {
     return tab ? tab->isDirty : false;
 }
 
+bool EditorPaneController::isTabPreview(std::size_t index) const {
+    auto tab = tabAt(index);
+    return tab ? tab->isPreview : false;
+}
+
+void EditorPaneController::promoteTab(std::size_t index) {
+    auto tab = tabAt(index);
+    if (!tab || !tab->isPreview) return;
+    tab->isPreview = false;
+    if (onTabsChanged) onTabsChanged();
+}
+
+void EditorPaneController::setFollowSelectionChecked(bool enabled) {
+    if (followSelectionButton_) {
+        followSelectionButton_.IsChecked(enabled);
+    }
+}
+
+void EditorPaneController::setStatusHint(const std::wstring& text) {
+    if (statusLeftText_) {
+        statusLeftText_.Text(hstring(text));
+    }
+}
+
 void EditorPaneController::mountActiveTab() {
     viewportGrid_.Children().Clear();
     auto tab = activeTab();
@@ -414,27 +455,47 @@ std::size_t EditorPaneController::newDocument() {
     return activeIndex_;
 }
 
-void EditorPaneController::openFile(const std::wstring& filePath) {
+void EditorPaneController::openFile(const std::wstring& filePath, bool asPreview, bool focusEditor) {
     if (filePath.empty()) return;
     const std::wstring normalized = blitter::core::Paths::normalize(filePath);
 
-    // If already open in a tab, switch to it
+    // If already open in a tab, switch to it (and promote if explicitly opened)
     for (std::size_t i = 0; i < tabs_.size(); ++i) {
         if (_wcsicmp(tabs_[i]->filePath.c_str(), normalized.c_str()) == 0) {
+            if (!asPreview && tabs_[i]->isPreview) {
+                tabs_[i]->isPreview = false;
+                if (onTabsChanged) onTabsChanged();
+            }
             selectTab(i);
-            focusActiveEditor();
+            if (focusEditor) focusActiveEditor();
             return;
         }
     }
 
-    // Reuse an untouched empty Untitled tab if active
-    std::shared_ptr<T27::DocumentTab> tab = activeTab();
-    const bool reuseCurrent = tab && tab->filePath.empty() && !tab->isDirty && !tab->isLoading &&
-                              tab->editor && tab->editor->Call().Length() == 0;
-    if (!reuseCurrent) {
-        tab = createTabInstance();
-        tabs_.push_back(tab);
-        activeIndex_ = tabs_.size() - 1;
+    std::shared_ptr<T27::DocumentTab> tab;
+    if (asPreview) {
+        // Reuse an existing clean preview tab if one exists
+        for (std::size_t i = 0; i < tabs_.size(); ++i) {
+            if (tabs_[i] && tabs_[i]->isPreview && !tabs_[i]->isDirty) {
+                tab = tabs_[i];
+                activeIndex_ = i;
+                break;
+            }
+        }
+    }
+
+    if (!tab) {
+        // Reuse an untouched empty Untitled tab if active
+        auto cur = activeTab();
+        const bool reuseCurrent = cur && cur->filePath.empty() && !cur->isDirty && !cur->isLoading &&
+                                  cur->editor && cur->editor->Call().Length() == 0;
+        if (reuseCurrent) {
+            tab = cur;
+        } else {
+            tab = createTabInstance();
+            tabs_.push_back(tab);
+            activeIndex_ = tabs_.size() - 1;
+        }
     }
 
     tab->filePath = normalized;
@@ -443,10 +504,12 @@ void EditorPaneController::openFile(const std::wstring& filePath) {
     tab->lexerName = T27::DetectLexerForPath(normalized);
     tab->isLoading = true;
     tab->isDirty = false;
+    tab->isPreview = asPreview;
     tab->isFiltered = false;
     tab->filteredVisibleLines = 0;
     if (tab->cancelLoad) tab->cancelLoad->store(true, std::memory_order_relaxed);
-    tab->cancelLoad = std::make_shared<std::atomic<bool>>(false);
+    auto loadCancel = std::make_shared<std::atomic<bool>>(false);
+    tab->cancelLoad = loadCancel;
 
     mountActiveTab();
     if (onTabsChanged) onTabsChanged();
@@ -459,18 +522,18 @@ void EditorPaneController::openFile(const std::wstring& filePath) {
         tab->editor->Call(),
         normalized,
         kLargeFileThresholdBytes,
-        tab->cancelLoad,
-        [this, alive, weakTab, dispatcher](std::uint64_t readBytes, std::uint64_t totalBytes) {
-            if (!alive->load(std::memory_order_acquire)) return;
-            dispatcher.TryEnqueue([this, alive, weakTab, readBytes, totalBytes]() {
-                if (!alive->load(std::memory_order_acquire) || isShutdown_) return;
+        loadCancel,
+        [this, alive, weakTab, loadCancel, dispatcher](std::uint64_t readBytes, std::uint64_t totalBytes) {
+            if (!alive->load(std::memory_order_acquire) || loadCancel->load(std::memory_order_relaxed)) return;
+            dispatcher.TryEnqueue([this, alive, weakTab, loadCancel, readBytes, totalBytes]() {
+                if (!alive->load(std::memory_order_acquire) || isShutdown_ || loadCancel->load(std::memory_order_relaxed)) return;
                 auto locked = weakTab.lock();
-                if (!locked || activeTab() != locked) return;
+                if (!locked || locked->cancelLoad != loadCancel || activeTab() != locked) return;
                 const int pct = totalBytes > 0 ? static_cast<int>((readBytes * 100) / totalBytes) : 0;
                 statusLeftText_.Text(hstring(std::format(L"Loading {}... {}%", locked->title, pct)));
             });
         },
-        [this, alive, weakTab, dispatcher](T27::FileLoadResult result) {
+        [this, alive, weakTab, loadCancel, focusEditor, dispatcher](T27::FileLoadResult result) {
             struct DocGuard {
                 T27::FileLoadResult result;
                 explicit DocGuard(T27::FileLoadResult r) : result(std::move(r)) {}
@@ -484,15 +547,15 @@ void EditorPaneController::openFile(const std::wstring& filePath) {
                 }
             };
             auto guard = std::make_shared<DocGuard>(std::move(result));
-            if (!alive->load(std::memory_order_acquire)) {
+            if (!alive->load(std::memory_order_acquire) || loadCancel->load(std::memory_order_relaxed)) {
                 return;
             }
-            dispatcher.TryEnqueue([this, alive, weakTab, guard]() mutable {
-                if (!alive->load(std::memory_order_acquire) || isShutdown_) {
+            dispatcher.TryEnqueue([this, alive, weakTab, loadCancel, focusEditor, guard]() mutable {
+                if (!alive->load(std::memory_order_acquire) || isShutdown_ || loadCancel->load(std::memory_order_relaxed)) {
                     return;
                 }
                 auto locked = weakTab.lock();
-                if (!locked || !locked->editor) {
+                if (!locked || !locked->editor || locked->cancelLoad != loadCancel) {
                     return;
                 }
                 auto& res = guard->result;
@@ -525,7 +588,7 @@ void EditorPaneController::openFile(const std::wstring& filePath) {
                 if (onTabsChanged) onTabsChanged();
                 if (activeTab() == locked) {
                     updateStatusBar();
-                    focusActiveEditor();
+                    if (focusEditor) focusActiveEditor();
                 }
             });
         });

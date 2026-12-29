@@ -91,6 +91,10 @@ AppWindowState StateStore::load(const std::wstring& path) {
             else if (key == "split_ratio_files_editor") st.splitRatioFilesEditor = std::clamp(std::stod(val), 0.15, 0.85);
             else if (key == "split_ratio_editor_files") st.splitRatioEditorFiles = std::clamp(std::stod(val), 0.15, 0.85);
             else if (key == "split_ratio_editor_editor") st.splitRatioEditorEditor = std::clamp(std::stod(val), 0.15, 0.85);
+            else if (key == "editor_follow_selection") {
+                st.hasEditorFollowSelection = true;
+                st.editorFollowSelection = (val == "1" || val == "true");
+            }
         } catch (...) {
         }
     }
@@ -151,7 +155,8 @@ bool StateStore::save(const AppWindowState& state, const std::wstring& path) {
         << "split_ratio_files_files=" << state.splitRatioFilesFiles << "\n"
         << "split_ratio_files_editor=" << state.splitRatioFilesEditor << "\n"
         << "split_ratio_editor_files=" << state.splitRatioEditorFiles << "\n"
-        << "split_ratio_editor_editor=" << state.splitRatioEditorEditor << "\n";
+        << "split_ratio_editor_editor=" << state.splitRatioEditorEditor << "\n"
+        << "editor_follow_selection=" << (state.editorFollowSelection ? 1 : 0) << "\n";
     return out.good();
 }
 

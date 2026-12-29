@@ -24,6 +24,7 @@ namespace T27
         Scintilla::EndOfLine eol = Scintilla::EndOfLine::CrLf;
         uint64_t fileSizeBytes = 0;
         bool isDirty = false;
+        bool isPreview = false;
         bool largeFileMode = false;
         bool isLoading = false;
         bool isFiltered = false;

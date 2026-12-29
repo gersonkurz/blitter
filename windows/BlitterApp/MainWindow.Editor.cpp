@@ -55,7 +55,7 @@ void MainWindow::openFileInEditor(blitter::model::Side targetSide, const std::ws
     workspace_.setPaneMode(targetSide, blitter::model::PaneMode::Editor);
     workspace_.activate(targetSide);
     if (auto* ed = editorForSide(targetSide)) {
-        ed->openFile(filePath);
+        ed->openFile(filePath, /*asPreview=*/false, /*focusEditor=*/true);
         if (oneBasedLine > 0) {
             ed->gotoLine(oneBasedLine);
         } else {
@@ -63,6 +63,131 @@ void MainWindow::openFileInEditor(blitter::model::Side targetSide, const std::ws
         }
     }
     saveWindowState();
+}
+
+void MainWindow::setEditorFollowSelection(bool enabled, bool persist) {
+    editorFollowSelection_ = enabled;
+    EditorFollowSelectionMenuItem().IsChecked(enabled);
+    if (leftEditor_) leftEditor_->setFollowSelectionChecked(enabled);
+    if (rightEditor_) rightEditor_->setFollowSelectionChecked(enabled);
+
+    auto s = workspace_.settings();
+    if (s.editor.followSelection != enabled) {
+        s.editor.followSelection = enabled;
+        workspace_.setSettings(std::move(s));
+    }
+
+    if (!enabled) {
+        if (followPreviewTimer_) followPreviewTimer_.Stop();
+        if (followPreviewGen_) followPreviewGen_->fetch_add(1, std::memory_order_relaxed);
+    } else if (workspace_.splitLayout() == blitter::model::SplitLayoutMode::Dual) {
+        if (workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Files &&
+            workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor) {
+            scheduleEditorFollowPreview(blitter::model::Side::Left);
+        } else if (workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Files &&
+                   workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor) {
+            scheduleEditorFollowPreview(blitter::model::Side::Right);
+        }
+    }
+
+    if (persist) saveWindowState();
+}
+
+void MainWindow::OnToggleEditorFollowSelectionClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
+    setEditorFollowSelection(EditorFollowSelectionMenuItem().IsChecked());
+}
+
+void MainWindow::scheduleEditorFollowPreview(blitter::model::Side sourceSide) {
+    if (!editorFollowSelection_) return;
+    if (workspace_.splitLayout() != blitter::model::SplitLayoutMode::Dual) return;
+    const auto targetSide = blitter::model::opposite(sourceSide);
+    if (workspace_.paneMode(sourceSide) != blitter::model::PaneMode::Files) return;
+    if (workspace_.paneMode(targetSide) != blitter::model::PaneMode::Editor) return;
+
+    const auto& st = workspace_.state(sourceSide);
+    if (st.selection.size() != 1) return;
+
+    const std::wstring& selectedName = *st.selection.begin();
+    const blitter::core::DirectoryEntry* entry = nullptr;
+    if (auto it = st.visibleIndex.find(selectedName); it != st.visibleIndex.end() && it->second < st.visibleEntries.size()) {
+        entry = &st.visibleEntries[it->second].entry;
+    } else {
+        for (const auto& e : st.allEntries) {
+            if (e.name == selectedName) {
+                entry = &e;
+                break;
+            }
+        }
+    }
+    if (!entry) return;
+    if (entry->kind != blitter::core::EntryKind::File) return;
+    if (entry->isDataless) return; // Never trigger cloud hydration on selection change
+
+    pendingPreviewPath_ = blitter::core::Paths::join(st.location, entry->name);
+    pendingPreviewTargetSide_ = targetSide;
+    if (followPreviewTimer_) {
+        followPreviewTimer_.Stop();
+        followPreviewTimer_.Start();
+    }
+}
+
+void MainWindow::executeEditorFollowPreview() {
+    if (!editorFollowSelection_) return;
+    if (workspace_.splitLayout() != blitter::model::SplitLayoutMode::Dual) return;
+    const auto targetSide = pendingPreviewTargetSide_;
+    const auto sourceSide = blitter::model::opposite(targetSide);
+    if (workspace_.paneMode(sourceSide) != blitter::model::PaneMode::Files) return;
+    if (workspace_.paneMode(targetSide) != blitter::model::PaneMode::Editor) return;
+
+    const std::wstring path = pendingPreviewPath_;
+    if (path.empty()) return;
+
+    const std::uint64_t gen = followPreviewGen_->fetch_add(1, std::memory_order_relaxed) + 1;
+    auto genPtr = followPreviewGen_;
+    auto dispatcher = DispatcherQueue();
+    auto weakSelf = get_weak();
+
+    // Sniff first 4 KB off the UI thread to skip binary files without blocking
+    std::thread([path, targetSide, gen, genPtr, dispatcher, weakSelf]() {
+        bool isBinary = false;
+        bool readable = true;
+        {
+            std::ifstream f(path, std::ios::binary);
+            if (!f.is_open()) {
+                readable = false;
+            } else {
+                unsigned char buf[4096];
+                f.read(reinterpret_cast<char*>(buf), sizeof(buf));
+                const auto n = static_cast<std::size_t>(f.gcount());
+                const bool hasUtf16Bom = (n >= 2 && ((buf[0] == 0xFF && buf[1] == 0xFE) || (buf[0] == 0xFE && buf[1] == 0xFF)));
+                if (!hasUtf16Bom) {
+                    for (std::size_t i = 0; i < n; ++i) {
+                        if (buf[i] == 0x00) {
+                            isBinary = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (genPtr->load(std::memory_order_relaxed) != gen) return;
+
+        dispatcher.TryEnqueue([weakSelf, path, targetSide, gen, genPtr, isBinary, readable]() {
+            if (genPtr->load(std::memory_order_relaxed) != gen) return;
+            auto strong = weakSelf.get();
+            if (!strong || !strong->editorFollowSelection_) return;
+            if (strong->workspace_.splitLayout() != blitter::model::SplitLayoutMode::Dual) return;
+            if (strong->workspace_.paneMode(targetSide) != blitter::model::PaneMode::Editor) return;
+            auto* ed = strong->editorForSide(targetSide);
+            if (!ed) return;
+            if (!readable) return;
+            if (isBinary) {
+                ed->setStatusHint(L"Skipped binary file: " + blitter::core::Paths::fileName(path) + L" (press F4 to open)");
+                return;
+            }
+            ed->openFile(path, /*asPreview=*/true, /*focusEditor=*/false);
+        });
+    }).detach();
 }
 
 void MainWindow::syncEditorsThemeAndFont() {
@@ -406,10 +531,31 @@ void MainWindow::runSelfTest() {
         check(sci.WrapMode() == Scintilla::Wrap::Word, "editor_word_wrap_on");
         rightEditor_->toggleWordWrap();
 
-        // 8. Editor tabs & single-pane toggle
+        // 8. Editor tabs, preview tab reuse/promote & single-pane toggle
         const std::size_t beforeTabs = rightEditor_->tabCount();
         rightEditor_->newDocument();
         check(rightEditor_->tabCount() == beforeTabs + 1, "editor_new_tab");
+        const auto prevFile1 = std::filesystem::temp_directory_path() / L"blitter-selftest-prev1.txt";
+        const auto prevFile2 = std::filesystem::temp_directory_path() / L"blitter-selftest-prev2.txt";
+        {
+            std::ofstream f1(prevFile1, std::ios::binary | std::ios::trunc);
+            f1 << "preview one\n";
+            std::ofstream f2(prevFile2, std::ios::binary | std::ios::trunc);
+            f2 << "preview two\n";
+        }
+        const std::size_t tabsBeforePreview = rightEditor_->tabCount();
+        rightEditor_->openFile(prevFile1.wstring(), /*asPreview=*/true, /*focusEditor=*/false);
+        const std::size_t tabsAfterPrev1 = rightEditor_->tabCount();
+        check(rightEditor_->isTabPreview(rightEditor_->activeTabIndex()), "editor_preview_tab_flag");
+        rightEditor_->openFile(prevFile2.wstring(), /*asPreview=*/true, /*focusEditor=*/false);
+        check(rightEditor_->tabCount() == tabsAfterPrev1 && tabsAfterPrev1 <= tabsBeforePreview + 1, "editor_preview_tab_reused");
+        rightEditor_->promoteTab(rightEditor_->activeTabIndex());
+        check(!rightEditor_->isTabPreview(rightEditor_->activeTabIndex()), "editor_preview_tab_promoted");
+        {
+            std::error_code ec;
+            std::filesystem::remove(prevFile1, ec);
+            std::filesystem::remove(prevFile2, ec);
+        }
         workspace_.toggleSinglePane();
         check(workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleRight, "single_pane_toggle");
         workspace_.toggleSinglePane();
@@ -671,17 +817,27 @@ void MainWindow::OnSplit7030Click(Windows::Foundation::IInspectable const&, Rout
     saveWindowState();
 }
 void MainWindow::OnTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
-    workspace_.togglePaneMode(workspace_.activeSide());
+    const auto side = workspace_.activeSide();
+    workspace_.togglePaneMode(side);
+    if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+        scheduleEditorFollowPreview(blitter::model::opposite(side));
+    }
     saveWindowState();
 }
 void MainWindow::OnLeftTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
     workspace_.activate(blitter::model::Side::Left);
     workspace_.togglePaneMode(blitter::model::Side::Left);
+    if (workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Editor) {
+        scheduleEditorFollowPreview(blitter::model::Side::Right);
+    }
     saveWindowState();
 }
 void MainWindow::OnRightTogglePaneModeClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
     workspace_.activate(blitter::model::Side::Right);
     workspace_.togglePaneMode(blitter::model::Side::Right);
+    if (workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Editor) {
+        scheduleEditorFollowPreview(blitter::model::Side::Left);
+    }
     saveWindowState();
 }
 void MainWindow::OnCenterSplitterDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {

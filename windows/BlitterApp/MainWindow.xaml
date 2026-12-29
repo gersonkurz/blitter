@@ -154,6 +154,7 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE890;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <ToggleMenuFlyoutItem x:Name="DragCopiesMenuItem" Text="Drag and Drop Copies" Click="OnToggleDragCopiesClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+M" />
+                    <ToggleMenuFlyoutItem x:Name="EditorFollowSelectionMenuItem" Text="Follow Selection in Editor" Click="OnToggleEditorFollowSelectionClick" />
                     <MenuFlyoutItem Text="Refresh" Click="OnRefreshClick" KeyboardAcceleratorTextOverride="Ctrl+R">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>

@@ -42,6 +42,8 @@ struct AppWindowState {
     double splitRatioFilesEditor = 0.28;
     double splitRatioEditorFiles = 0.72;
     double splitRatioEditorEditor = 0.50;
+    bool hasEditorFollowSelection = false;
+    bool editorFollowSelection = true;
 };
 
 struct StateStore {

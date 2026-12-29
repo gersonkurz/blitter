@@ -309,6 +309,7 @@ void testGitRepositoryAndAutomationPipe() {
     savedState.rowSpacing = L"low";
     savedState.themeDark = L"nord";
     savedState.leftTreeWidth = 260.0;
+    savedState.editorFollowSelection = false;
     CHECK(blitter::core::StateStore::save(savedState, stateFile));
     const auto loadedState = blitter::core::StateStore::load(stateFile);
     CHECK(loadedState.x == 120 && loadedState.y == 80);
@@ -317,8 +318,11 @@ void testGitRepositoryAndAutomationPipe() {
     CHECK(loadedState.activeSide == L"right" && loadedState.showHidden);
     CHECK(loadedState.fontSize == 15.0 && loadedState.fontFamily == L"Cascadia Code");
     CHECK(loadedState.monoFontFamily == L"JetBrains Mono" && loadedState.rowSpacing == L"low" && loadedState.leftTreeWidth == 260.0);
-    const auto parsedSpacing = blitter::model::Settings::parseToml("[files]\nrow_spacing = \"high\"\n");
+    CHECK(loadedState.hasEditorFollowSelection && !loadedState.editorFollowSelection);
+    const auto parsedSpacing = blitter::model::Settings::parseToml("[files]\nrow_spacing = \"high\"\n[editor]\nfollow_selection = false\n");
     CHECK(parsedSpacing.files.rowSpacing == L"high");
+    CHECK(!parsedSpacing.editor.followSelection);
+    CHECK(blitter::model::Settings::defaults().editor.followSelection);
     std::error_code ec;
     std::filesystem::remove(stateFile, ec);
 

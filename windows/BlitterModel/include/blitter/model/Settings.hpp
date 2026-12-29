@@ -40,11 +40,16 @@ struct ThemeSettings {
     std::unordered_map<std::wstring, std::wstring> roles;
 };
 
+struct EditorSettings {
+    bool followSelection = true;
+};
+
 struct Settings {
     FilesSettings files;
     std::vector<std::wstring> favoriteFolders;
     FontSettings font;
     ThemeSettings theme;
+    EditorSettings editor;
     std::vector<ExternalToolConfig> tools;
     std::vector<std::wstring> warnings;
 

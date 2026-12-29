@@ -155,6 +155,9 @@ MainWindow::MainWindow()
     }
     dragCopies_ = (lowerStr(settings.files.dragDrop) == L"copy");
     DragCopiesMenuItem().IsChecked(dragCopies_);
+    editorFollowSelection_ = saved.hasEditorFollowSelection ? saved.editorFollowSelection : settings.editor.followSelection;
+    settings.editor.followSelection = editorFollowSelection_;
+    EditorFollowSelectionMenuItem().IsChecked(editorFollowSelection_);
     workspace_.setSettings(std::move(settings));
 
     LeftTreeCol().Width(GridLength{saved.leftTreeWidth, GridUnitType::Pixel});
@@ -257,10 +260,21 @@ MainWindow::MainWindow()
         ed->onRequestFind = [this, side]() { workspace_.activate(side); showEditorFindWindow(false); };
         ed->onRequestReplace = [this, side]() { workspace_.activate(side); showEditorFindWindow(true); };
         ed->onRequestOutput = [this]() { toggleOutputPane(); };
+        ed->setFollowSelectionChecked(editorFollowSelection_);
+        ed->onFollowSelectionToggled = [this](bool enabled) { setEditorFollowSelection(enabled); };
     };
     wireEditor(blitter::model::Side::Left, leftEditor_.get());
     wireEditor(blitter::model::Side::Right, rightEditor_.get());
     syncEditorsThemeAndFont();
+
+    followPreviewTimer_ = DispatcherQueue().CreateTimer();
+    followPreviewTimer_.Interval(std::chrono::milliseconds(120));
+    followPreviewTimer_.IsRepeating(false);
+    followPreviewTimer_.Tick([weakSelf](auto&&, auto&&) {
+        if (auto strong = weakSelf.get()) {
+            strong->executeEditorFollowPreview();
+        }
+    });
 
     FontFamily monoInit{hstring(monoFontFamilyName_)};
     LeftQuickFilterText().FontFamily(monoInit);
@@ -287,6 +301,8 @@ MainWindow::MainWindow()
 }
 
 MainWindow::~MainWindow() {
+    if (followPreviewTimer_) followPreviewTimer_.Stop();
+    if (followPreviewGen_) followPreviewGen_->fetch_add(1, std::memory_order_relaxed);
     closeEditorToolWindows();
     if (outputCancel_) outputCancel_->store(true, std::memory_order_relaxed);
     if (leftEditor_) leftEditor_->shutdown();
@@ -423,6 +439,8 @@ void MainWindow::saveWindowState() {
     st.splitRatioFilesEditor = workspace_.splitRatioFor(blitter::model::PaneMode::Files, blitter::model::PaneMode::Editor);
     st.splitRatioEditorFiles = workspace_.splitRatioFor(blitter::model::PaneMode::Editor, blitter::model::PaneMode::Files);
     st.splitRatioEditorEditor = workspace_.splitRatioFor(blitter::model::PaneMode::Editor, blitter::model::PaneMode::Editor);
+    st.hasEditorFollowSelection = true;
+    st.editorFollowSelection = editorFollowSelection_;
     blitter::core::StateStore::save(st);
 }
 
@@ -1445,6 +1463,7 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
         << (workspace_.activeSide() == side ? 1 : 0) << L"|" << activeIdx << L"|" << count;
     for (std::size_t i = 0; i < count; ++i) {
         sig << L"|" << ((isEditorMode && ed) ? ed->tabTitle(i) : workspace_.tabTitle(side, i));
+        if (isEditorMode && ed && ed->isTabPreview(i)) sig << L"~p";
     }
     const std::wstring nextSig = sig.str();
     if (nextSig == prevSig) {
@@ -1460,6 +1479,7 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
 
     for (std::size_t i = 0; i < count; ++i) {
         const bool isTabActive = (i == activeIdx);
+        const bool isPreview = (isEditorMode && ed && ed->isTabPreview(i));
         const std::wstring title = (isEditorMode && ed) ? ed->tabTitle(i) : workspace_.tabTitle(side, i);
         const std::wstring fullPath = (isEditorMode && ed) ? ed->tabPath(i) : workspace_.tabState(side, i).location;
 
@@ -1487,6 +1507,9 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
         TextBlock label;
         label.Text(hstring(title));
         label.FontSize(12);
+        if (isPreview) {
+            label.FontStyle(Windows::UI::Text::FontStyle::Italic);
+        }
         label.MaxWidth(160);
         label.TextTrimming(TextTrimming::CharacterEllipsis);
         label.Opacity(isTabActive ? 1.0 : 0.72);
@@ -1522,9 +1545,26 @@ void MainWindow::renderTabBar(blitter::model::Side side) {
             }
         });
 
+        if (isEditorMode) {
+            tabBorder.DoubleTapped([this, side, i](auto&&, DoubleTappedRoutedEventArgs const& e) {
+                if (auto* edCtrl = editorForSide(side)) edCtrl->promoteTab(i);
+                e.Handled(true);
+            });
+        }
+
         tabBorder.ContextRequested([this, side, i, isEditorMode](UIElement const& sender, ContextRequestedEventArgs const& args) {
             MenuFlyout menu;
             if (isEditorMode) {
+                if (auto* edCtrl = editorForSide(side); edCtrl && edCtrl->isTabPreview(i)) {
+                    MenuFlyoutItem pinItem;
+                    pinItem.Text(L"Keep Open (Pin Tab)");
+                    pinItem.Click([this, side, i](auto&&, auto&&) {
+                        if (auto* ec = editorForSide(side)) ec->promoteTab(i);
+                    });
+                    menu.Items().Append(pinItem);
+                    menu.Items().Append(MenuFlyoutSeparator{});
+                }
+
                 MenuFlyoutItem newItem;
                 newItem.Text(L"New File");
                 newItem.Click([this, side](auto&&, auto&&) { openNewTabOnSide(side); });
@@ -2165,6 +2205,7 @@ void MainWindow::OnLeftSelectionChanged(Windows::Foundation::IInspectable const&
         if (auto vm = item.try_as<BlitterApp::FileEntryViewModel>()) names.insert(vm.Name().c_str());
     }
     workspace_.setSelection(blitter::model::Side::Left, std::move(names));
+    scheduleEditorFollowPreview(blitter::model::Side::Left);
 }
 void MainWindow::OnLeftSortName(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Left, blitter::model::SortColumn::Name); }
 void MainWindow::OnLeftSortSize(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Left, blitter::model::SortColumn::Size); }
@@ -2244,6 +2285,7 @@ void MainWindow::OnRightSelectionChanged(Windows::Foundation::IInspectable const
         if (auto vm = item.try_as<BlitterApp::FileEntryViewModel>()) names.insert(vm.Name().c_str());
     }
     workspace_.setSelection(blitter::model::Side::Right, std::move(names));
+    scheduleEditorFollowPreview(blitter::model::Side::Right);
 }
 void MainWindow::OnRightSortName(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Right, blitter::model::SortColumn::Name); }
 void MainWindow::OnRightSortSize(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) { workspace_.setSort(blitter::model::Side::Right, blitter::model::SortColumn::Size); }
