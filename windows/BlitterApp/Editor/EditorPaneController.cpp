@@ -676,6 +676,7 @@ void EditorPaneController::removeTabImmediately(std::size_t index) {
     tabs_.erase(tabs_.begin() + static_cast<std::ptrdiff_t>(index));
     if (tabs_.empty()) {
         newDocument();
+        if (onLastTabClosed) onLastTabClosed();
         return;
     }
     if (activeIndex_ >= tabs_.size()) {

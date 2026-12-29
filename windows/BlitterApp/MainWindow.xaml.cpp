@@ -257,6 +257,12 @@ MainWindow::MainWindow()
     auto wireEditor = [this](blitter::model::Side side, blitter::editor::EditorPaneController* ed) {
         if (!ed) return;
         ed->onTabsChanged = [this, side]() { renderTabBar(side); };
+        ed->onLastTabClosed = [this, side]() {
+            if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
+                workspace_.setPaneMode(side, blitter::model::PaneMode::Files);
+                saveWindowState();
+            }
+        };
         ed->onRequestFind = [this, side]() { workspace_.activate(side); showEditorFindWindow(false); };
         ed->onRequestReplace = [this, side]() { workspace_.activate(side); showEditorFindWindow(true); };
         ed->onRequestOutput = [this]() { toggleOutputPane(); };

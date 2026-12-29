@@ -89,6 +89,7 @@ public:
 
     // Callbacks to MainWindow
     std::function<void()> onTabsChanged;
+    std::function<void()> onLastTabClosed;
     std::function<void()> onRequestFind;
     std::function<void()> onRequestReplace;
     std::function<void()> onRequestOutput;

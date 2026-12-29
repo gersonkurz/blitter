@@ -560,6 +560,21 @@ void MainWindow::runSelfTest() {
         check(workspace_.splitLayout() == blitter::model::SplitLayoutMode::SingleRight, "single_pane_toggle");
         workspace_.toggleSinglePane();
         check(workspace_.splitLayout() == blitter::model::SplitLayoutMode::Dual, "dual_pane_restore");
+
+        // Closing the last editor tab switches the pane back to Files mode
+        while (rightEditor_->tabCount() > 1) {
+            if (auto t = rightEditor_->activeTab(); t && t->editor) {
+                t->editor->Call().SetSavePoint();
+                t->isDirty = false;
+            }
+            rightEditor_->closeActiveTab();
+        }
+        if (auto t = rightEditor_->activeTab(); t && t->editor) {
+            t->editor->Call().SetSavePoint();
+            t->isDirty = false;
+        }
+        rightEditor_->closeActiveTab();
+        check(workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Files, "close_last_tab_returns_to_files_mode");
     }
 
     // 9. Async openFileInEditor on Left side (simulates "Edit in This Pane")
