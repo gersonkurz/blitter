@@ -3,7 +3,7 @@
     <!-- Setup script uses MSIS - see https://github.com/gersonkurz/msis -->
     <!-- PRODUCT_VERSION mirrors the root VERSION file. -->
     <set name="PRODUCT_NAME" value="Blitter x64"/>
-    <set name="PRODUCT_VERSION" value="0.6.0"/>
+    <set name="PRODUCT_VERSION" value="0.7.0"/>
     <set name="LANGUAGE" value="en-us"/>
     <set name="PLATFORM" value="x64"/>
     <set name="REPAIR_ENABLED" value="True"/>

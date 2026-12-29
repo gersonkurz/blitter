@@ -1,7 +1,7 @@
 # Blitter
 
 A native, keyboard-driven two-sided file manager and integrated editor for macOS and Windows: in the tradition of
-Directory Opus and Path Finder. Currently `0.6.0` (`VERSION` is the single source of truth); scope and order live in
+Directory Opus and Path Finder. Currently `0.7.0` (`VERSION` is the single source of truth); scope and order live in
 the GitHub issues. This file is the ground rules and the decisions that hold; read it before starting any work.
 
 ## Ground rules

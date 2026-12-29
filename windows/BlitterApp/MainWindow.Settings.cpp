@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <winrt/Microsoft.UI.Xaml.Shapes.h>
 #include "App.xaml.h"
 #include "MainWindow.xaml.h"
 #include "MainWindowHelpers.h"
@@ -1483,10 +1484,258 @@ void MainWindow::OnRootPointerWheelChanged(Windows::Foundation::IInspectable con
 }
 
 void MainWindow::OnAboutClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
-    StackPanel panel; panel.Spacing(8); panel.MinWidth(420);
+    using namespace Microsoft::UI::Xaml::Shapes;
+
+    StackPanel panel; panel.Spacing(10); panel.MinWidth(440);
+
+    // ---- Amiga Boing Ball + Copper Bars + 8372A Blitter Tribute Stage ----
+    constexpr double stageW = 440.0;
+    constexpr double stageH = 156.0;
+    constexpr double floorY = 132.0;
+
+    Border stageBorder;
+    stageBorder.Width(stageW);
+    stageBorder.Height(stageH);
+    stageBorder.CornerRadius({6, 6, 6, 6});
+    stageBorder.BorderThickness({1, 1, 1, 1});
+    stageBorder.BorderBrush(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, 110, 58, 155)));
+    stageBorder.Background(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, 18, 14, 34)));
+
+    Canvas stage;
+    stage.Width(stageW);
+    stage.Height(stageH);
+    RectangleGeometry clipGeom;
+    clipGeom.Rect({0.0f, 0.0f, static_cast<float>(stageW), static_cast<float>(stageH)});
+    stage.Clip(clipGeom);
+
+    // 1. Animated Copper raster bars (behind the Amiga grid)
+    struct CopperBar {
+        Rectangle rect;
+        double phase = 0.0;
+        double speed = 1.0;
+        double amp = 32.0;
+        double centerY = 64.0;
+    };
+    auto copperBars = std::make_shared<std::vector<CopperBar>>();
+    const Windows::UI::Color copperCols[3][3] = {
+        {Windows::UI::ColorHelper::FromArgb(0, 255, 60, 120), Windows::UI::ColorHelper::FromArgb(140, 255, 90, 160), Windows::UI::ColorHelper::FromArgb(0, 255, 60, 120)},
+        {Windows::UI::ColorHelper::FromArgb(0, 40, 200, 255), Windows::UI::ColorHelper::FromArgb(135, 70, 230, 255), Windows::UI::ColorHelper::FromArgb(0, 40, 200, 255)},
+        {Windows::UI::ColorHelper::FromArgb(0, 255, 195, 40), Windows::UI::ColorHelper::FromArgb(130, 255, 220, 80), Windows::UI::ColorHelper::FromArgb(0, 255, 195, 40)},
+    };
+    for (int i = 0; i < 3; ++i) {
+        LinearGradientBrush grad;
+        grad.StartPoint({0.0, 0.0});
+        grad.EndPoint({0.0, 1.0});
+        GradientStop s0; s0.Offset(0.0); s0.Color(copperCols[i][0]);
+        GradientStop s1; s1.Offset(0.5); s1.Color(copperCols[i][1]);
+        GradientStop s2; s2.Offset(1.0); s2.Color(copperCols[i][2]);
+        grad.GradientStops().Append(s0);
+        grad.GradientStops().Append(s1);
+        grad.GradientStops().Append(s2);
+
+        Rectangle r;
+        r.Width(stageW);
+        r.Height(22.0);
+        r.Fill(grad);
+        Canvas::SetLeft(r, 0.0);
+        Canvas::SetTop(r, 40.0 + i * 24.0);
+        stage.Children().Append(r);
+        copperBars->push_back(CopperBar{r, i * 2.1, 1.6 + i * 0.35, 38.0, 66.0});
+    }
+
+    // 2. Classic Amiga purple grid (back wall + perspective floor)
+    auto gridBrush = SolidColorBrush(Windows::UI::ColorHelper::FromArgb(170, 168, 72, 220));
+    for (double y = 16.0; y <= floorY; y += 22.0) {
+        Line l;
+        l.X1(24.0); l.Y1(y); l.X2(stageW - 24.0); l.Y2(y);
+        l.Stroke(gridBrush); l.StrokeThickness(1.0);
+        stage.Children().Append(l);
+    }
+    for (double x = 24.0; x <= stageW - 24.0; x += 32.0) {
+        Line l;
+        l.X1(x); l.Y1(16.0); l.X2(x); l.Y2(floorY);
+        l.Stroke(gridBrush); l.StrokeThickness(1.0);
+        stage.Children().Append(l);
+
+        // Perspective floor ray
+        const double spread = (x - stageW * 0.5) * 1.38;
+        Line fl;
+        fl.X1(x); fl.Y1(floorY); fl.X2(stageW * 0.5 + spread); fl.Y2(stageH);
+        fl.Stroke(gridBrush); fl.StrokeThickness(1.0);
+        stage.Children().Append(fl);
+    }
+    {
+        Line flh;
+        flh.X1(0.0); flh.Y1(floorY + 12.0); flh.X2(stageW); flh.Y2(floorY + 12.0);
+        flh.Stroke(gridBrush); flh.StrokeThickness(1.0);
+        stage.Children().Append(flh);
+    }
+
+    // 3. Soft shadow ellipse on the floor
+    Ellipse shadow;
+    shadow.Width(64.0);
+    shadow.Height(14.0);
+    shadow.Fill(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(130, 0, 0, 0)));
+    stage.Children().Append(shadow);
+
+    // 4. 3D Rotating Red & White Amiga Boing Ball (pre-allocated Polygon pool)
+    constexpr int kLatBands = 6;
+    constexpr int kLonSegs = 12;
+    constexpr double kRadius = 34.0;
+    auto redLight = SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, 232, 34, 34));
+    auto redDark = SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, 168, 18, 22));
+    auto whiteLight = SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, 248, 248, 250));
+    auto whiteDark = SolidColorBrush(Windows::UI::ColorHelper::FromArgb(255, 186, 186, 198));
+
+    auto ballPolys = std::make_shared<std::vector<Polygon>>();
+    ballPolys->reserve(kLatBands * kLonSegs);
+    for (int i = 0; i < kLatBands * kLonSegs; ++i) {
+        Polygon p;
+        p.StrokeThickness(0.0);
+        stage.Children().Append(p);
+        ballPolys->push_back(p);
+    }
+
+    // 5. Mini MOS 8372A "BLITTER" chip badge in the corner
+    Border chipBadge;
+    chipBadge.CornerRadius({3, 3, 3, 3});
+    chipBadge.Padding({7, 2, 7, 2});
+    chipBadge.Background(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(215, 26, 26, 36)));
+    chipBadge.BorderThickness({1, 1, 1, 1});
+    chipBadge.BorderBrush(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(180, 190, 190, 210)));
+    TextBlock chipLabel;
+    chipLabel.Text(L"MOS 8372A  \u2022  AGNUS BLITTER  \u2022  50 Hz");
+    chipLabel.FontFamily(FontFamily(L"Consolas"));
+    chipLabel.FontSize(9.5);
+    chipLabel.Foreground(SolidColorBrush(Windows::UI::ColorHelper::FromArgb(235, 225, 225, 240)));
+    chipBadge.Child(chipLabel);
+    Canvas::SetLeft(chipBadge, 10.0);
+    Canvas::SetTop(chipBadge, stageH - 22.0);
+    stage.Children().Append(chipBadge);
+
+    stageBorder.Child(stage);
+    panel.Children().Append(stageBorder);
+
+    // Animate at ~60fps until the About dialog closes
+    struct BoingState {
+        double x = 110.0;
+        double y = 58.0;
+        double vx = 2.55;
+        double vy = 0.0;
+        double spin = 0.0;
+        double spinDir = 1.0;
+        double t = 0.0;
+    };
+    auto animState = std::make_shared<BoingState>();
+    auto timer = DispatcherQueue().CreateTimer();
+    timer.Interval(std::chrono::milliseconds(16));
+    timer.IsRepeating(true);
+
+    auto renderFrame = [animState, copperBars, ballPolys, shadow, redLight, redDark, whiteLight, whiteDark]() {
+        constexpr double pi = 3.14159265358979323846;
+        constexpr double tilt = 0.28; // classic ~16-degree Amiga Boing Ball axial tilt
+        const double cosTilt = std::cos(tilt);
+        const double sinTilt = std::sin(tilt);
+
+        // Update copper bars
+        animState->t += 0.032;
+        for (auto& bar : *copperBars) {
+            const double by = bar.centerY + std::sin(animState->t * bar.speed + bar.phase) * bar.amp;
+            Canvas::SetTop(bar.rect, by);
+        }
+
+        // Update bouncing ball physics
+        animState->x += animState->vx;
+        animState->vy += 0.30; // gravity
+        animState->y += animState->vy;
+
+        const double minX = kRadius + 24.0;
+        const double maxX = stageW - kRadius - 24.0;
+        const double bounceY = floorY - kRadius + 6.0;
+        if (animState->x < minX) {
+            animState->x = minX;
+            animState->vx = std::abs(animState->vx);
+            animState->spinDir = 1.0;
+        } else if (animState->x > maxX) {
+            animState->x = maxX;
+            animState->vx = -std::abs(animState->vx);
+            animState->spinDir = -1.0;
+        }
+        if (animState->y > bounceY) {
+            animState->y = bounceY;
+            animState->vy = -6.9;
+        }
+        animState->spin += 0.055 * animState->spinDir;
+
+        // Ground shadow scales with height
+        const double heightRatio = std::clamp((bounceY - animState->y) / 90.0, 0.0, 1.0);
+        const double shW = 62.0 * (1.0 - 0.32 * heightRatio);
+        const double shH = 12.0 * (1.0 - 0.25 * heightRatio);
+        shadow.Width(shW);
+        shadow.Height(shH);
+        shadow.Opacity(0.85 - 0.45 * heightRatio);
+        Canvas::SetLeft(shadow, animState->x - shW * 0.5 + 10.0);
+        Canvas::SetTop(shadow, floorY + 2.0 - shH * 0.5);
+
+        // Project spherical checkerboard patches
+        auto project = [&](double lat, double lon, double& outX, double& outY, double& outZ) {
+            const double cl = std::cos(lat);
+            const double x0 = cl * std::sin(lon);
+            const double y0 = std::sin(lat);
+            const double z0 = cl * std::cos(lon);
+            // Apply axial Z-tilt
+            outX = x0 * cosTilt - y0 * sinTilt;
+            outY = x0 * sinTilt + y0 * cosTilt;
+            outZ = z0;
+        };
+
+        std::size_t idx = 0;
+        for (int latI = 0; latI < kLatBands; ++latI) {
+            const double lat0 = -pi * 0.5 + (pi * latI) / kLatBands;
+            const double lat1 = -pi * 0.5 + (pi * (latI + 1)) / kLatBands;
+            const double latMid = 0.5 * (lat0 + lat1);
+            for (int lonI = 0; lonI < kLonSegs; ++lonI, ++idx) {
+                const double lon0 = animState->spin + (2.0 * pi * lonI) / kLonSegs;
+                const double lon1 = animState->spin + (2.0 * pi * (lonI + 1)) / kLonSegs;
+                const double lonMid = 0.5 * (lon0 + lon1);
+
+                double nx, ny, nz;
+                project(latMid, lonMid, nx, ny, nz);
+                auto& poly = (*ballPolys)[idx];
+                if (nz <= -0.05) {
+                    poly.Visibility(Visibility::Collapsed);
+                    continue;
+                }
+                poly.Visibility(Visibility::Visible);
+
+                // Simple directional light from top-left-front
+                const double shade = nx * -0.45 + ny * 0.45 + nz * 0.77;
+                const bool isRed = ((latI + lonI) % 2) == 0;
+                poly.Fill(isRed ? (shade > 0.22 ? redLight : redDark) : (shade > 0.22 ? whiteLight : whiteDark));
+
+                PointCollection pts;
+                const double lats[4] = {lat0, lat0, lat1, lat1};
+                const double lons[4] = {lon0, lon1, lon1, lon0};
+                for (int k = 0; k < 4; ++k) {
+                    double px, py, pz;
+                    project(lats[k], lons[k], px, py, pz);
+                    pts.Append({
+                        static_cast<float>(animState->x + px * kRadius),
+                        static_cast<float>(animState->y - py * kRadius)
+                    });
+                }
+                poly.Points(pts);
+            }
+        }
+    };
+
+    renderFrame();
+    timer.Tick([renderFrame](auto&&, auto&&) { renderFrame(); });
+    timer.Start();
+
     TextBlock heading; heading.Text(L"Blitter " BLITTER_VERSION_WSTR L" for Windows"); heading.FontSize(18); heading.FontWeight(Windows::UI::Text::FontWeights::SemiBold());
-    TextBlock desc; desc.TextWrapping(TextWrapping::Wrap); desc.Text(L"A fast, keyboard-driven, two-sided native file manager built with C++20 and WinUI 3.");
-    TextBlock authors; authors.TextWrapping(TextWrapping::Wrap); authors.Text(L"Copyright \u00A9 2026 Gerson Kurz (MIT License).\nCo-authored with Gemini 4 Neon.");
+    TextBlock desc; desc.TextWrapping(TextWrapping::Wrap); desc.Text(L"A fast, keyboard-driven, two-sided native file manager & integrated editor built with C++20 and WinUI 3.");
+    TextBlock authors; authors.TextWrapping(TextWrapping::Wrap); authors.Text(L"Copyright \u00A9 2026 Gerson Kurz (MIT License).\nCo-authored with Gemini 4 Neon. Named in honor of the Commodore Amiga Blitter.");
     HyperlinkButton docsLink; docsLink.Content(box_value(L"Blitter Manual (gersonkurz.github.io/blitter)")); docsLink.NavigateUri(Windows::Foundation::Uri(L"https://gersonkurz.github.io/blitter/"));
     panel.Children().Append(heading); panel.Children().Append(desc); panel.Children().Append(authors); panel.Children().Append(docsLink);
 
@@ -1496,6 +1745,7 @@ void MainWindow::OnAboutClick(Windows::Foundation::IInspectable const&, RoutedEv
     dlg.Content(panel);
     dlg.CloseButtonText(L"OK");
     dlg.DefaultButton(ContentDialogButton::Close);
+    dlg.Closed([timer](auto&&, auto&&) { timer.Stop(); });
     dlg.ShowAsync();
 }
 
