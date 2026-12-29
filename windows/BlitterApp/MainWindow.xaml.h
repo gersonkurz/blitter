@@ -261,6 +261,7 @@ private:
     void buildEditorMenus();
     void syncEditorMenuBar();
     void syncEditorMenuStates();
+    void syncFilesActionStates();
     void showGoToLineDialog();
     void showEditorFindWindow(bool isReplace);
     void closeEditorToolWindows() noexcept;

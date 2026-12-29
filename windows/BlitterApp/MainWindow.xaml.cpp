@@ -1460,6 +1460,7 @@ void MainWindow::render() {
 
     applySplitLayout();
     syncEditorMenuBar();
+    syncFilesActionStates();
     renderTabBar(blitter::model::Side::Left);
     renderTabBar(blitter::model::Side::Right);
 
@@ -1473,6 +1474,62 @@ void MainWindow::render() {
     renderSide(blitter::model::Side::Left);
     renderSide(blitter::model::Side::Right);
     renderJobsStrip();
+}
+
+void MainWindow::syncFilesActionStates() {
+    const auto side = workspace_.activeSide();
+    const auto other = blitter::model::opposite(side);
+    const bool activeFilesMode = (workspace_.paneMode(side) == blitter::model::PaneMode::Files);
+    const bool bothFilesDual = (workspace_.splitLayout() == blitter::model::SplitLayoutMode::Dual &&
+                                workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Files &&
+                                workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Files);
+
+    const auto& st = workspace_.state(side);
+    const std::size_t selCount = activeFilesMode ? st.selection.size() : 0;
+    const std::size_t otherSelCount = bothFilesDual ? workspace_.state(other).selection.size() : 0;
+
+    auto countSelected = [&](blitter::model::Side s) -> std::pair<std::size_t, std::size_t> {
+        std::size_t files = 0, folders = 0;
+        const auto& sideSt = workspace_.state(s);
+        for (const auto& name : sideSt.selection) {
+            if (auto it = sideSt.visibleIndex.find(name); it != sideSt.visibleIndex.end() && it->second < sideSt.visibleEntries.size()) {
+                if (sideSt.visibleEntries[it->second].isFolder()) ++folders;
+                else ++files;
+            }
+        }
+        return {files, folders};
+    };
+
+    const auto [activeFiles, activeFolders] = activeFilesMode ? countSelected(side) : std::pair<std::size_t, std::size_t>{0, 0};
+    const auto [otherFiles, otherFolders] = bothFilesDual ? countSelected(other) : std::pair<std::size_t, std::size_t>{0, 0};
+
+    const bool hasSelection = selCount > 0;
+    const bool singleSel = selCount == 1;
+    const bool canTransferOther = hasSelection && bothFilesDual;
+    const bool canCompareFiles = activeFilesMode && (
+        (activeFiles == 2 && selCount == 2) ||
+        (bothFilesDual && activeFiles == 1 && selCount == 1 && otherFiles == 1 && otherSelCount == 1));
+    const bool canCompareFolders = bothFilesDual || (activeFilesMode && activeFolders == 2 && selCount == 2);
+
+    RenameMenuItem().IsEnabled(singleSel);
+    BatchRenameMenuItem().IsEnabled(hasSelection);
+    CopyToOtherSideMenuItem().IsEnabled(canTransferOther);
+    MoveToOtherSideMenuItem().IsEnabled(canTransferOther);
+    CompareFilesMenuItem().IsEnabled(canCompareFiles);
+    CompareFoldersMenuItem().IsEnabled(canCompareFolders);
+    TrashMenuItem().IsEnabled(hasSelection);
+    DeleteImmediatelyMenuItem().IsEnabled(hasSelection);
+    CopyNameMenuItem().IsEnabled(hasSelection);
+    SelectDifferencesMenuItem().IsEnabled(bothFilesDual);
+
+    GoBackMenuItem().IsEnabled(activeFilesMode && st.canGoBack());
+    GoForwardMenuItem().IsEnabled(activeFilesMode && st.canGoForward());
+    GoUpMenuItem().IsEnabled(activeFilesMode && st.canGoToParent());
+
+    CopyToolbarButton().IsEnabled(canTransferOther);
+    MoveToolbarButton().IsEnabled(canTransferOther);
+    RenameToolbarButton().IsEnabled(singleSel);
+    TrashToolbarButton().IsEnabled(hasSelection);
 }
 
 void MainWindow::applySplitLayout() {

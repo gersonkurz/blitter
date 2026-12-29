@@ -414,8 +414,9 @@ void MainWindow::showListContextMenu(blitter::model::Side side, UIElement const&
     }
 
     const auto& st = workspace_.state(side);
-    const bool hasSelection = !st.selection.empty();
-    const bool singleSel = (st.selection.size() == 1);
+    const std::size_t selCount = st.selection.size();
+    const bool hasSelection = (selCount > 0);
+    const bool singleSel = (selCount == 1);
     const auto gitTarget = activeGitTargetPath();
     const bool cachedGit = (side == blitter::model::Side::Left) ? leftGit_.isWorkingCopy : rightGit_.isWorkingCopy;
     const bool isGitTarget = cachedGit || isLikelyGitRepoFast(gitTarget);
@@ -448,22 +449,51 @@ void MainWindow::showListContextMenu(blitter::model::Side side, UIElement const&
     flyout.Items().Append(makeFlyoutItem(L"Reveal in Explorer", L"\uE838", [this]() { OnRevealInExplorerClick(nullptr, nullptr); }));
     flyout.Items().Append(MenuFlyoutSeparator{});
 
+    const bool bothFilesDual = (workspace_.splitLayout() == blitter::model::SplitLayoutMode::Dual &&
+                                workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Files &&
+                                workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Files);
+    auto countSelected = [&](blitter::model::Side s) -> std::pair<std::size_t, std::size_t> {
+        std::size_t files = 0, folders = 0;
+        const auto& sideSt = workspace_.state(s);
+        for (const auto& name : sideSt.selection) {
+            if (auto it = sideSt.visibleIndex.find(name); it != sideSt.visibleIndex.end() && it->second < sideSt.visibleEntries.size()) {
+                if (sideSt.visibleEntries[it->second].isFolder()) ++folders;
+                else ++files;
+            }
+        }
+        return {files, folders};
+    };
+    const auto [activeFiles, activeFolders] = countSelected(side);
+    const auto [otherFiles, otherFolders] = bothFilesDual ? countSelected(blitter::model::opposite(side)) : std::pair<std::size_t, std::size_t>{0, 0};
+    const bool canCompareFiles = (activeFiles == 2 && selCount == 2) ||
+                                 (bothFilesDual && activeFiles == 1 && selCount == 1 && otherFiles == 1 && workspace_.state(blitter::model::opposite(side)).selection.size() == 1);
+    const bool canCompareFolders = bothFilesDual || (activeFolders == 2 && selCount == 2);
+
     if (hasSelection) {
-        flyout.Items().Append(makeFlyoutItem(L"Copy to Other Side (F5)", L"\uE8C8", [this]() { OnCopyToOtherSideClick(nullptr, nullptr); }));
-        flyout.Items().Append(makeFlyoutItem(L"Move to Other Side (F6)", L"\uE8DE", [this]() { OnMoveToOtherSideClick(nullptr, nullptr); }));
+        if (bothFilesDual) {
+            flyout.Items().Append(makeFlyoutItem(L"Copy to Other Side (F5)", L"\uE8C8", [this]() { OnCopyToOtherSideClick(nullptr, nullptr); }));
+            flyout.Items().Append(makeFlyoutItem(L"Move to Other Side (F6)", L"\uE8DE", [this]() { OnMoveToOtherSideClick(nullptr, nullptr); }));
+        }
         if (singleSel) flyout.Items().Append(makeFlyoutItem(L"Rename (F2)", L"\uE70F", [this]() { OnRenameClick(nullptr, nullptr); }));
         flyout.Items().Append(makeFlyoutItem(L"Batch Rename\u2026 (Shift+F2)", L"\uE8AC", [this]() { OnBatchRenameClick(nullptr, nullptr); }));
         flyout.Items().Append(MenuFlyoutSeparator{});
         flyout.Items().Append(makeFlyoutItem(L"Copy Path", L"\uE71B", [this]() { OnCopyPathClick(nullptr, nullptr); }));
         flyout.Items().Append(makeFlyoutItem(L"Copy Name", L"\uE8C8", [this]() { OnCopyNameClick(nullptr, nullptr); }));
-        flyout.Items().Append(makeFlyoutItem(L"Compare Files", L"\uE745", [this]() { OnCompareFilesClick(nullptr, nullptr); }));
+        if (canCompareFiles) {
+            flyout.Items().Append(makeFlyoutItem(L"Compare Files", L"\uE745", [this]() { OnCompareFilesClick(nullptr, nullptr); }));
+        }
+        if (activeFolders == 2 && selCount == 2) {
+            flyout.Items().Append(makeFlyoutItem(L"Compare Folders", L"\uE8A9", [this]() { OnCompareFoldersClick(nullptr, nullptr); }));
+        }
         flyout.Items().Append(MenuFlyoutSeparator{});
         flyout.Items().Append(makeFlyoutItem(L"Move to Recycle Bin (Del)", L"\uE74D", [this]() { OnTrashClick(nullptr, nullptr); }));
         flyout.Items().Append(makeFlyoutItem(L"Delete Immediately\u2026 (Shift+Del)", L"\uE711", [this]() { OnDeleteImmediatelyClick(nullptr, nullptr); }));
     } else {
         flyout.Items().Append(makeFlyoutItem(L"New Folder\u2026", L"\uE8F4", [this]() { OnNewFolderClick(nullptr, nullptr); }));
         flyout.Items().Append(makeFlyoutItem(L"Copy Folder Path", L"\uE71B", [this]() { OnCopyPathClick(nullptr, nullptr); }));
-        flyout.Items().Append(makeFlyoutItem(L"Compare Folders", L"\uE8A9", [this]() { OnCompareFoldersClick(nullptr, nullptr); }));
+        if (canCompareFolders) {
+            flyout.Items().Append(makeFlyoutItem(L"Compare Folders", L"\uE8A9", [this]() { OnCompareFoldersClick(nullptr, nullptr); }));
+        }
     }
 
     flyout.Items().Append(makeFlyoutItem(L"Calculate Folder Sizes", L"\uE9D9", [this]() { OnFolderSizesClick(nullptr, nullptr); }));
@@ -1112,9 +1142,29 @@ void MainWindow::OnCompareFilesClick(Windows::Foundation::IInspectable const&, R
 }
 
 void MainWindow::OnCompareFoldersClick(Windows::Foundation::IInspectable const&, RoutedEventArgs const&) {
-    if (!blitter::core::DiffTools::launchCompare(
+    const auto side = workspace_.activeSide();
+    const auto& st = workspace_.state(side);
+    std::vector<std::wstring> selectedFolders;
+    for (const auto& name : st.selection) {
+        if (auto it = st.visibleIndex.find(name); it != st.visibleIndex.end() && it->second < st.visibleEntries.size() && st.visibleEntries[it->second].isFolder()) {
+            selectedFolders.push_back(blitter::core::Paths::join(st.entriesLocation, name));
+        }
+    }
+
+    bool launched = false;
+    if (selectedFolders.size() == 2 && st.selection.size() == 2) {
+        launched = blitter::core::DiffTools::launchCompare(selectedFolders[0], selectedFolders[1]);
+    } else if (workspace_.splitLayout() == blitter::model::SplitLayoutMode::Dual &&
+               workspace_.paneMode(blitter::model::Side::Left) == blitter::model::PaneMode::Files &&
+               workspace_.paneMode(blitter::model::Side::Right) == blitter::model::PaneMode::Files) {
+        launched = blitter::core::DiffTools::launchCompare(
             workspace_.state(blitter::model::Side::Left).entriesLocation,
-            workspace_.state(blitter::model::Side::Right).entriesLocation)) {
+            workspace_.state(blitter::model::Side::Right).entriesLocation);
+    } else {
+        showInfoDialog(L"Compare Folders", L"Open two Files panes side by side, or select two folders.");
+        return;
+    }
+    if (!launched) {
         showInfoDialog(L"Compare Folders", L"No diff tool found (install Beyond Compare, WinMerge, or Visual Studio Code).");
     }
 }

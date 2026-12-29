@@ -81,27 +81,27 @@
                     <MenuFlyoutItem Text="New Folder" Click="OnNewFolderClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+N">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8F4;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Rename" Click="OnRenameClick" KeyboardAcceleratorTextOverride="F2">
+                    <MenuFlyoutItem x:Name="RenameMenuItem" Text="Rename" Click="OnRenameClick" KeyboardAcceleratorTextOverride="F2">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE70F;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Batch Rename…" Click="OnBatchRenameClick" KeyboardAcceleratorTextOverride="Shift+F2">
+                    <MenuFlyoutItem x:Name="BatchRenameMenuItem" Text="Batch Rename…" Click="OnBatchRenameClick" KeyboardAcceleratorTextOverride="Shift+F2">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Copy to Other Side" Click="OnCopyToOtherSideClick" KeyboardAcceleratorTextOverride="F5">
+                    <MenuFlyoutItem x:Name="CopyToOtherSideMenuItem" Text="Copy to Other Side" Click="OnCopyToOtherSideClick" KeyboardAcceleratorTextOverride="F5">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Move to Other Side" Click="OnMoveToOtherSideClick" KeyboardAcceleratorTextOverride="F6">
+                    <MenuFlyoutItem x:Name="MoveToOtherSideMenuItem" Text="Move to Other Side" Click="OnMoveToOtherSideClick" KeyboardAcceleratorTextOverride="F6">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8DE;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Calculate Folder Sizes" Click="OnFolderSizesClick" KeyboardAcceleratorTextOverride="Ctrl+Alt+S">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D9;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Compare Files" Click="OnCompareFilesClick" KeyboardAcceleratorTextOverride="Ctrl+Alt+D">
+                    <MenuFlyoutItem x:Name="CompareFilesMenuItem" Text="Compare Files" Click="OnCompareFilesClick" KeyboardAcceleratorTextOverride="Ctrl+Alt+D">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE745;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Compare Folders" Click="OnCompareFoldersClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+Alt+D">
+                    <MenuFlyoutItem x:Name="CompareFoldersMenuItem" Text="Compare Folders" Click="OnCompareFoldersClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+Alt+D">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A9;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Reveal in Explorer" Click="OnRevealInExplorerClick" KeyboardAcceleratorTextOverride="Ctrl+Alt+R">
@@ -111,10 +111,10 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xF847;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Move to Recycle Bin" Click="OnTrashClick" KeyboardAcceleratorTextOverride="Del">
+                    <MenuFlyoutItem x:Name="TrashMenuItem" Text="Move to Recycle Bin" Click="OnTrashClick" KeyboardAcceleratorTextOverride="Del">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Delete Immediately…" Click="OnDeleteImmediatelyClick" KeyboardAcceleratorTextOverride="Shift+Del">
+                    <MenuFlyoutItem x:Name="DeleteImmediatelyMenuItem" Text="Delete Immediately…" Click="OnDeleteImmediatelyClick" KeyboardAcceleratorTextOverride="Shift+Del">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE711;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
@@ -134,14 +134,14 @@
                     <MenuFlyoutItem Text="Copy Path" Click="OnCopyPathClick" KeyboardAcceleratorTextOverride="Ctrl+Alt+C">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE71B;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Copy Name" Click="OnCopyNameClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+Alt+C">
+                    <MenuFlyoutItem x:Name="CopyNameMenuItem" Text="Copy Name" Click="OnCopyNameClick" KeyboardAcceleratorTextOverride="Ctrl+Shift+Alt+C">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
                     <MenuFlyoutItem Text="Select by Pattern…" Click="OnSelectPatternClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE762;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Select Differences" Click="OnSelectDifferencesClick">
+                    <MenuFlyoutItem x:Name="SelectDifferencesMenuItem" Text="Select Differences" Click="OnSelectDifferencesClick">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AB;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutSeparator />
@@ -196,13 +196,13 @@
                     </MenuFlyoutItem>
                 </MenuBarItem>
                 <MenuBarItem x:Name="FilesGoMenu" Title="Go" AccessKey="G">
-                    <MenuFlyoutItem Text="Back" Click="OnActiveBackClick" KeyboardAcceleratorTextOverride="Alt+Left">
+                    <MenuFlyoutItem x:Name="GoBackMenuItem" Text="Back" Click="OnActiveBackClick" KeyboardAcceleratorTextOverride="Alt+Left">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72B;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Forward" Click="OnActiveForwardClick" KeyboardAcceleratorTextOverride="Alt+Right">
+                    <MenuFlyoutItem x:Name="GoForwardMenuItem" Text="Forward" Click="OnActiveForwardClick" KeyboardAcceleratorTextOverride="Alt+Right">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72A;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
-                    <MenuFlyoutItem Text="Parent Folder" Click="OnActiveUpClick" KeyboardAcceleratorTextOverride="Alt+Up">
+                    <MenuFlyoutItem x:Name="GoUpMenuItem" Text="Parent Folder" Click="OnActiveUpClick" KeyboardAcceleratorTextOverride="Alt+Up">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74A;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                     <MenuFlyoutItem Text="Recent Folders" Click="OnOpenRecentClick" KeyboardAcceleratorTextOverride="Ctrl+Y">
@@ -266,16 +266,16 @@
                 <Button Click="OnNewFolderClick" Padding="6" ToolTipService.ToolTip="New Folder (Ctrl+Shift+N)">
                     <FontIcon Glyph="&#xE8F4;" FontSize="14" />
                 </Button>
-                <Button Click="OnCopyToOtherSideClick" Padding="6" ToolTipService.ToolTip="Copy to Other Side (F5)">
+                <Button x:Name="CopyToolbarButton" Click="OnCopyToOtherSideClick" Padding="6" ToolTipService.ToolTip="Copy to Other Side (F5)">
                     <FontIcon Glyph="&#xE8C8;" FontSize="14" />
                 </Button>
-                <Button Click="OnMoveToOtherSideClick" Padding="6" ToolTipService.ToolTip="Move to Other Side (F6)">
+                <Button x:Name="MoveToolbarButton" Click="OnMoveToOtherSideClick" Padding="6" ToolTipService.ToolTip="Move to Other Side (F6)">
                     <FontIcon Glyph="&#xE8DE;" FontSize="14" />
                 </Button>
-                <Button Click="OnRenameClick" Padding="6" ToolTipService.ToolTip="Inline Rename (F2)">
+                <Button x:Name="RenameToolbarButton" Click="OnRenameClick" Padding="6" ToolTipService.ToolTip="Inline Rename (F2)">
                     <FontIcon Glyph="&#xE70F;" FontSize="14" />
                 </Button>
-                <Button Click="OnTrashClick" Padding="6" ToolTipService.ToolTip="Move to Recycle Bin (Del)">
+                <Button x:Name="TrashToolbarButton" Click="OnTrashClick" Padding="6" ToolTipService.ToolTip="Move to Recycle Bin (Del)">
                     <FontIcon Glyph="&#xE74D;" FontSize="14" />
                 </Button>
                 <Button x:Name="UndoToolbarButton" Click="OnUndoClick" Padding="6" ToolTipService.ToolTip="Undo (Ctrl+Z)">
