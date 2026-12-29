@@ -74,7 +74,7 @@
             </StackPanel>
 
             <MenuBar x:Name="MainMenuBar" Grid.Column="1" VerticalAlignment="Center">
-                <MenuBarItem Title="File" AccessKey="F">
+                <MenuBarItem x:Name="FilesFileMenu" Title="File" AccessKey="F">
                     <MenuFlyoutItem Text="New Window" Click="OnNewWindowClick" KeyboardAcceleratorTextOverride="Ctrl+N">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE78B;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -125,7 +125,7 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE713;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuBarItem>
-                <MenuBarItem Title="Edit" AccessKey="E">
+                <MenuBarItem x:Name="FilesEditMenu" Title="Edit" AccessKey="E">
                     <MenuFlyoutItem x:Name="UndoMenuItem" Text="Undo" Click="OnUndoClick" KeyboardAcceleratorTextOverride="Ctrl+Z">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE7A7;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -149,7 +149,7 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE721;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuBarItem>
-                <MenuBarItem Title="View" AccessKey="V">
+                <MenuBarItem x:Name="FilesViewMenu" Title="View" AccessKey="V">
                     <MenuFlyoutItem Text="Show Hidden Files" Click="OnToggleHiddenClick" KeyboardAcceleratorTextOverride="Ctrl+H">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE890;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
@@ -195,7 +195,7 @@
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE9D5;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuBarItem>
-                <MenuBarItem Title="Go" AccessKey="G">
+                <MenuBarItem x:Name="FilesGoMenu" Title="Go" AccessKey="G">
                     <MenuFlyoutItem Text="Back" Click="OnActiveBackClick" KeyboardAcceleratorTextOverride="Alt+Left">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72B;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>

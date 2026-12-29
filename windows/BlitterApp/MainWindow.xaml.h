@@ -258,6 +258,10 @@ private:
     void scheduleEditorFollowPreview(blitter::model::Side sourceSide);
     void executeEditorFollowPreview();
     void syncEditorsThemeAndFont();
+    void buildEditorMenus();
+    void syncEditorMenuBar();
+    void syncEditorMenuStates();
+    void showGoToLineDialog();
     void showEditorFindWindow(bool isReplace);
     void closeEditorToolWindows() noexcept;
     void toggleOutputPane();
@@ -299,6 +303,28 @@ private:
     std::wstring pendingPreviewPath_;
     blitter::model::Side pendingPreviewTargetSide_ = blitter::model::Side::Right;
     std::shared_ptr<std::atomic<std::uint64_t>> followPreviewGen_ = std::make_shared<std::atomic<std::uint64_t>>(0);
+
+    // Contextual Editor mode MenuBar items
+    bool editorMenuActive_ = false;
+    Microsoft::UI::Xaml::Controls::MenuBarItem editorFileMenu_{nullptr};
+    Microsoft::UI::Xaml::Controls::MenuBarItem editorEditMenu_{nullptr};
+    Microsoft::UI::Xaml::Controls::MenuBarItem editorSearchMenu_{nullptr};
+    Microsoft::UI::Xaml::Controls::MenuBarItem editorViewMenu_{nullptr};
+    Microsoft::UI::Xaml::Controls::MenuBarItem editorOptionsMenu_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edWrapItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edWhitespaceItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edEolItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edLineNumItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edIndentGuidesItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edFoldMarginItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edLongLineItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edFollowSelItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edReadOnlyItem_{nullptr};
+    Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem edUseTabsItem_{nullptr};
+    std::vector<std::pair<T27::TextEncoding, Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem>> edEncodingItems_;
+    std::vector<std::pair<Scintilla::EndOfLine, Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem>> edEolModeItems_;
+    std::vector<std::pair<int, Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem>> edTabWidthItems_;
+    std::vector<std::pair<std::string, Microsoft::UI::Xaml::Controls::ToggleMenuFlyoutItem>> edLanguageItems_;
 
     double fontSize_ = 13.0;
     std::wstring fontFamilyName_ = L"Segoe UI";

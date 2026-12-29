@@ -299,6 +299,16 @@ void EditorPaneController::buildChrome() {
     statusBorder.Child(statusGrid);
     Grid::SetRow(statusBorder, 2);
     hostGrid_.Children().Append(statusBorder);
+
+    hostGrid_.GotFocus([this](auto&&, auto&&) {
+        if (!isShutdown_ && onFocused) onFocused();
+    });
+    hostGrid_.AddHandler(
+        UIElement::PointerPressedEvent(),
+        box_value(Microsoft::UI::Xaml::Input::PointerEventHandler([this](auto&&, auto&&) {
+            if (!isShutdown_ && onFocused) onFocused();
+        })),
+        true);
 }
 
 std::shared_ptr<T27::DocumentTab> EditorPaneController::createTabInstance() {
@@ -328,6 +338,9 @@ std::shared_ptr<T27::DocumentTab> EditorPaneController::createTabInstance() {
                     if (onTabsChanged) onTabsChanged();
                 }
                 break;
+            case Scintilla::Notification::FocusIn:
+                if (onFocused) onFocused();
+                break;
             case Scintilla::Notification::UpdateUI:
                 if (activeTab() == locked) {
                     updateStatusBar();
@@ -356,17 +369,36 @@ void EditorPaneController::configureEditor(T27::DocumentTab& tab) {
     if (!tab.editor) return;
     auto& sci = tab.editor->Call();
     sci.SetCodePage(65001);
-    sci.SetTabWidth(4);
-    sci.SetUseTabs(false);
-    sci.SetIndent(4);
+    sci.SetTabWidth(tabWidth_);
+    sci.SetUseTabs(useTabs_);
+    sci.SetIndent(tabWidth_);
     sci.SetCaretLineVisible(true);
     sci.SetScrollWidthTracking(true);
     sci.SetScrollWidth(200);
     sci.SetWrapMode(wordWrap_ && !tab.largeFileMode ? Scintilla::Wrap::Word : Scintilla::Wrap::None);
+    sci.SetViewWS(showWhitespace_ ? Scintilla::WhiteSpace::VisibleAlways : Scintilla::WhiteSpace::Invisible);
+    sci.SetViewEOL(showEol_);
+    sci.SetIndentationGuides(showIndentGuides_ ? Scintilla::IndentView::LookBoth : Scintilla::IndentView::None);
+    sci.SetEdgeMode(showLongLineGuide_ ? Scintilla::EdgeVisualStyle::Line : Scintilla::EdgeVisualStyle::None);
+    sci.SetEdgeColumn(120);
     sci.SetZoom(zoomLevel_);
     sci.SetMarginTypeN(0, Scintilla::MarginType::Number);
-    sci.SetMarginWidthN(1, 0);
-    sci.SetMarginWidthN(2, 0);
+    sci.SetMarginTypeN(1, Scintilla::MarginType::Symbol);
+    sci.SetMarginMaskN(1, 1 << 1);
+    sci.SetMarginWidthN(1, 12);
+    sci.MarkerDefine(1, Scintilla::MarkerSymbol::Circle);
+    sci.MarkerSetFore(1, 0xFFFFFF);
+    sci.MarkerSetBack(1, 0xD87A2E);
+    sci.SetMarginTypeN(2, Scintilla::MarginType::Symbol);
+    sci.SetMarginMaskN(2, static_cast<int>(Scintilla::MaskFolders));
+    sci.SetMarginSensitiveN(2, true);
+    sci.SetMarginWidthN(2, showFoldMargin_ ? 14 : 0);
+    sci.SetProperty("fold", "1");
+    sci.SetProperty("fold.compact", "0");
+    sci.SetAutomaticFold(static_cast<Scintilla::AutomaticFold>(
+        static_cast<int>(Scintilla::AutomaticFold::Show) |
+        static_cast<int>(Scintilla::AutomaticFold::Click) |
+        static_cast<int>(Scintilla::AutomaticFold::Change)));
 
     if (!tab.largeFileMode) {
         T27::AttachLexer(sci, tab.lexerName);
@@ -378,6 +410,10 @@ void EditorPaneController::configureEditor(T27::DocumentTab& tab) {
 }
 
 void EditorPaneController::updateLineNumberMargin(Scintilla::ScintillaCall& sci) {
+    if (!showLineNumbers_) {
+        sci.SetMarginWidthN(0, 0);
+        return;
+    }
     const Scintilla::Line lines = std::max<Scintilla::Line>(1, sci.LineCount());
     int digits = 1;
     for (Scintilla::Line n = lines; n >= 10; n /= 10) ++digits;
@@ -1147,6 +1183,514 @@ void EditorPaneController::gotoLine(int oneBasedLine) {
     sci.GotoLine(target);
     sci.ScrollCaret();
     focusActiveEditor();
+}
+
+bool EditorPaneController::saveCopyActive() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return false;
+    wchar_t fileBuf[MAX_PATH * 4]{};
+    if (!tab->filePath.empty() && tab->filePath.size() < std::size(fileBuf)) {
+        wcscpy_s(fileBuf, tab->filePath.c_str());
+    }
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = ownerHwnd_;
+    ofn.lpstrFilter = L"All Files (*.*)\0*.*\0\0";
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = static_cast<DWORD>(std::size(fileBuf));
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&ofn)) return false;
+
+    std::wstring err;
+    if (!T27::SaveFileFromScintilla(tab->editor->Call(), blitter::core::Paths::normalize(fileBuf), tab->encoding, err)) {
+        statusLeftText_.Text(hstring(L"Save copy failed: " + err));
+        return false;
+    }
+    statusLeftText_.Text(hstring(L"Saved copy: " + blitter::core::Paths::fileName(fileBuf)));
+    return true;
+}
+
+void EditorPaneController::revertActive() {
+    auto tab = activeTab();
+    if (!tab || tab->filePath.empty()) return;
+    const std::wstring path = tab->filePath;
+    const bool wasPreview = tab->isPreview;
+    tab->filePath.clear(); // force reload into this tab
+    tab->isDirty = false;
+    tab->isPreview = true;
+    openFile(path, wasPreview, true);
+}
+
+void EditorPaneController::closeAllTabs() {
+    for (std::size_t i = tabs_.size(); i-- > 0;) {
+        if (tabs_[i] && !tabs_[i]->isDirty) {
+            removeTabImmediately(i);
+            if (tabs_.size() == 1 && tabs_[0]->filePath.empty() && !tabs_[0]->isDirty) {
+                break;
+            }
+        }
+    }
+}
+
+void EditorPaneController::toggleShowWhitespace() {
+    showWhitespace_ = !showWhitespace_;
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            tab->editor->Call().SetViewWS(showWhitespace_ ? Scintilla::WhiteSpace::VisibleAlways : Scintilla::WhiteSpace::Invisible);
+        }
+    }
+}
+
+void EditorPaneController::toggleShowEol() {
+    showEol_ = !showEol_;
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            tab->editor->Call().SetViewEOL(showEol_);
+        }
+    }
+}
+
+void EditorPaneController::toggleShowLineNumbers() {
+    showLineNumbers_ = !showLineNumbers_;
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            updateLineNumberMargin(tab->editor->Call());
+        }
+    }
+}
+
+void EditorPaneController::toggleShowIndentGuides() {
+    showIndentGuides_ = !showIndentGuides_;
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            tab->editor->Call().SetIndentationGuides(showIndentGuides_ ? Scintilla::IndentView::LookBoth : Scintilla::IndentView::None);
+        }
+    }
+}
+
+void EditorPaneController::toggleShowFoldMargin() {
+    showFoldMargin_ = !showFoldMargin_;
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            tab->editor->Call().SetMarginWidthN(2, showFoldMargin_ ? 14 : 0);
+        }
+    }
+}
+
+void EditorPaneController::toggleShowLongLineGuide() {
+    showLongLineGuide_ = !showLongLineGuide_;
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            auto& sci = tab->editor->Call();
+            sci.SetEdgeMode(showLongLineGuide_ ? Scintilla::EdgeVisualStyle::Line : Scintilla::EdgeVisualStyle::None);
+            sci.SetEdgeColumn(120);
+        }
+    }
+}
+
+bool EditorPaneController::isReadOnly() const {
+    auto tab = activeTab();
+    return tab && tab->editor && tab->editor->Call().ReadOnly();
+}
+
+void EditorPaneController::setReadOnly(bool ro) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    tab->editor->Call().SetReadOnly(ro);
+    updateStatusBar();
+}
+
+T27::TextEncoding EditorPaneController::activeEncoding() const {
+    auto tab = activeTab();
+    return tab ? tab->encoding : T27::TextEncoding::Utf8;
+}
+
+void EditorPaneController::setEncoding(T27::TextEncoding enc) {
+    auto tab = activeTab();
+    if (!tab) return;
+    if (tab->encoding != enc) {
+        tab->encoding = enc;
+        tab->isDirty = true;
+        tab->isPreview = false;
+        if (onTabsChanged) onTabsChanged();
+        updateStatusBar();
+    }
+}
+
+Scintilla::EndOfLine EditorPaneController::activeEol() const {
+    auto tab = activeTab();
+    return tab ? tab->eol : Scintilla::EndOfLine::CrLf;
+}
+
+void EditorPaneController::setEolMode(Scintilla::EndOfLine eol) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    tab->eol = eol;
+    tab->editor->Call().SetEOLMode(eol);
+    updateStatusBar();
+}
+
+void EditorPaneController::convertEols(Scintilla::EndOfLine eol) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    if (sci.ReadOnly()) return;
+    tab->eol = eol;
+    sci.SetEOLMode(eol);
+    sci.ConvertEOLs(eol);
+    updateStatusBar();
+}
+
+void EditorPaneController::setUseTabs(bool useTabs) {
+    useTabs_ = useTabs;
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) tab->editor->Call().SetUseTabs(useTabs_);
+    }
+}
+
+void EditorPaneController::setTabWidth(int width) {
+    tabWidth_ = std::clamp(width, 2, 16);
+    for (auto& tab : tabs_) {
+        if (tab && tab->editor) {
+            tab->editor->Call().SetTabWidth(tabWidth_);
+            tab->editor->Call().SetIndent(tabWidth_);
+        }
+    }
+}
+
+std::string EditorPaneController::activeLexer() const {
+    auto tab = activeTab();
+    return tab ? tab->lexerName : "null";
+}
+
+void EditorPaneController::setLanguage(const std::string& lexerName) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    tab->lexerName = lexerName.empty() ? "null" : lexerName;
+    configureEditor(*tab);
+    updateStatusBar();
+}
+
+void EditorPaneController::undo() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().Undo();
+}
+
+void EditorPaneController::redo() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().Redo();
+}
+
+void EditorPaneController::cut() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().Cut();
+}
+
+void EditorPaneController::copy() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().Copy();
+}
+
+void EditorPaneController::paste() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().Paste();
+}
+
+void EditorPaneController::selectAll() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().SelectAll();
+}
+
+void EditorPaneController::duplicateSelectionOrLine() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().SelectionDuplicate();
+}
+
+void EditorPaneController::deleteCurrentLine() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().LineDelete();
+}
+
+void EditorPaneController::moveSelectedLines(bool up) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    if (up) tab->editor->Call().MoveSelectedLinesUp();
+    else tab->editor->Call().MoveSelectedLinesDown();
+}
+
+void EditorPaneController::transposeLine() {
+    if (auto tab = activeTab(); tab && tab->editor) tab->editor->Call().LineTranspose();
+}
+
+void EditorPaneController::toggleBlockComment() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    if (sci.ReadOnly()) return;
+
+    std::string prefix = "// ";
+    if (tab->lexerName == "python" || tab->lexerName == "yaml" || tab->lexerName == "toml" ||
+        tab->lexerName == "powershell" || tab->lexerName == "bash" || tab->lexerName == "cmake" ||
+        tab->lexerName == "makefile" || tab->lexerName == "props") {
+        prefix = "# ";
+    } else if (tab->lexerName == "sql" || tab->lexerName == "lua") {
+        prefix = "-- ";
+    } else if (tab->lexerName == "batch") {
+        prefix = "REM ";
+    }
+
+    const Scintilla::Position selStart = sci.SelectionStart();
+    const Scintilla::Position selEnd = sci.SelectionEnd();
+    const Scintilla::Line firstLine = sci.LineFromPosition(selStart);
+    Scintilla::Line lastLine = sci.LineFromPosition(selEnd);
+    if (lastLine > firstLine && selEnd == sci.PositionFromLine(lastLine)) {
+        --lastLine;
+    }
+
+    bool allCommented = true;
+    for (Scintilla::Line ln = firstLine; ln <= lastLine; ++ln) {
+        const Scintilla::Position indentPos = sci.LineIndentPosition(ln);
+        const Scintilla::Position lineEnd = sci.LineEndPosition(ln);
+        if (indentPos == lineEnd) continue;
+        std::string head(std::min<std::size_t>(prefix.size(), static_cast<std::size_t>(lineEnd - indentPos)), '\0');
+        Scintilla::TextRangeFull tr{};
+        tr.chrg.cpMin = indentPos;
+        tr.chrg.cpMax = indentPos + static_cast<Scintilla::Position>(head.size());
+        tr.lpstrText = head.data();
+        sci.GetTextRangeFull(&tr);
+        const std::string trimmedPrefix = prefix.substr(0, prefix.size() - 1);
+        if (head.rfind(trimmedPrefix, 0) != 0) {
+            allCommented = false;
+            break;
+        }
+    }
+
+    sci.BeginUndoAction();
+    const std::string trimmedPrefix = prefix.substr(0, prefix.size() - 1);
+    for (Scintilla::Line ln = firstLine; ln <= lastLine; ++ln) {
+        const Scintilla::Position indentPos = sci.LineIndentPosition(ln);
+        const Scintilla::Position lineEnd = sci.LineEndPosition(ln);
+        if (indentPos == lineEnd) continue;
+        if (allCommented) {
+            std::string head(std::min<std::size_t>(prefix.size(), static_cast<std::size_t>(lineEnd - indentPos)), '\0');
+            Scintilla::TextRangeFull tr{};
+            tr.chrg.cpMin = indentPos;
+            tr.chrg.cpMax = indentPos + static_cast<Scintilla::Position>(head.size());
+            tr.lpstrText = head.data();
+            sci.GetTextRangeFull(&tr);
+            if (head == prefix) {
+                sci.DeleteRange(indentPos, static_cast<Scintilla::Position>(prefix.size()));
+            } else if (head.rfind(trimmedPrefix, 0) == 0) {
+                sci.DeleteRange(indentPos, static_cast<Scintilla::Position>(trimmedPrefix.size()));
+            }
+        } else {
+            sci.InsertText(indentPos, prefix.c_str());
+        }
+    }
+    sci.EndUndoAction();
+}
+
+void EditorPaneController::toggleStreamComment() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    if (sci.ReadOnly()) return;
+
+    std::string openTok = "/* ";
+    std::string closeTok = " */";
+    if (tab->lexerName == "xml" || tab->lexerName == "hypertext" || tab->lexerName == "markdown") {
+        openTok = "<!-- ";
+        closeTok = " -->";
+    } else if (tab->lexerName == "powershell") {
+        openTok = "<# ";
+        closeTok = " #>";
+    }
+
+    const Scintilla::Position s = sci.SelectionStart();
+    const Scintilla::Position e = sci.SelectionEnd();
+    sci.BeginUndoAction();
+    if (e > s) {
+        std::string sel = selectedTextUtf8();
+        if (sel.size() >= openTok.size() + closeTok.size() &&
+            sel.rfind(openTok, 0) == 0 &&
+            sel.compare(sel.size() - closeTok.size(), closeTok.size(), closeTok) == 0) {
+            std::string inner = sel.substr(openTok.size(), sel.size() - openTok.size() - closeTok.size());
+            sci.ReplaceSel(inner.c_str());
+        } else {
+            std::string wrapped = openTok + sel + closeTok;
+            sci.ReplaceSel(wrapped.c_str());
+        }
+    } else {
+        sci.InsertText(s, (openTok + closeTok).c_str());
+        sci.GotoPos(s + static_cast<Scintilla::Position>(openTok.size()));
+    }
+    sci.EndUndoAction();
+}
+
+void EditorPaneController::changeCase(bool upper) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    if (upper) tab->editor->Call().UpperCase();
+    else tab->editor->Call().LowerCase();
+}
+
+void EditorPaneController::joinLines() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    sci.TargetFromSelection();
+    sci.LinesJoin();
+}
+
+void EditorPaneController::splitLines() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    sci.TargetFromSelection();
+    sci.LinesSplit(0);
+}
+
+void EditorPaneController::reverseSelectedLines() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    if (sci.ReadOnly()) return;
+    const Scintilla::Line firstLine = sci.LineFromPosition(sci.SelectionStart());
+    const Scintilla::Line lastLine = sci.LineFromPosition(sci.SelectionEnd());
+    if (lastLine <= firstLine) return;
+
+    std::vector<std::string> lines;
+    lines.reserve(static_cast<std::size_t>(lastLine - firstLine + 1));
+    for (Scintilla::Line ln = firstLine; ln <= lastLine; ++ln) {
+        const Scintilla::Position start = sci.PositionFromLine(ln);
+        const Scintilla::Position end = sci.LineEndPosition(ln);
+        std::string s(static_cast<std::size_t>(std::max<Scintilla::Position>(0, end - start)), '\0');
+        if (!s.empty()) {
+            Scintilla::TextRangeFull tr{};
+            tr.chrg.cpMin = start;
+            tr.chrg.cpMax = end;
+            tr.lpstrText = s.data();
+            sci.GetTextRangeFull(&tr);
+        }
+        lines.push_back(std::move(s));
+    }
+    std::reverse(lines.begin(), lines.end());
+
+    const char* eolStr = (tab->eol == Scintilla::EndOfLine::CrLf) ? "\r\n" : (tab->eol == Scintilla::EndOfLine::Cr ? "\r" : "\n");
+    std::string joined;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i > 0) joined += eolStr;
+        joined += lines[i];
+    }
+    const Scintilla::Position replaceStart = sci.PositionFromLine(firstLine);
+    const Scintilla::Position replaceEnd = sci.LineEndPosition(lastLine);
+    sci.BeginUndoAction();
+    sci.SetTargetRange(replaceStart, replaceEnd);
+    sci.ReplaceTarget(static_cast<Scintilla::Position>(joined.size()), joined.c_str());
+    sci.EndUndoAction();
+}
+
+void EditorPaneController::stripTrailingWhitespace() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    if (sci.ReadOnly()) return;
+    const Scintilla::Line count = sci.LineCount();
+    sci.BeginUndoAction();
+    for (Scintilla::Line ln = 0; ln < count; ++ln) {
+        const Scintilla::Position start = sci.PositionFromLine(ln);
+        const Scintilla::Position end = sci.LineEndPosition(ln);
+        Scintilla::Position trimPos = end;
+        while (trimPos > start) {
+            const int ch = sci.CharAt(trimPos - 1);
+            if (ch == ' ' || ch == '\t') --trimPos;
+            else break;
+        }
+        if (trimPos < end) {
+            sci.DeleteRange(trimPos, end - trimPos);
+        }
+    }
+    sci.EndUndoAction();
+}
+
+void EditorPaneController::toggleCurrentFold() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    const Scintilla::Line ln = sci.LineFromPosition(sci.CurrentPos());
+    sci.ToggleFold(ln);
+}
+
+void EditorPaneController::toggleAllFolds() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    tab->editor->Call().FoldAll(Scintilla::FoldAction::Toggle);
+}
+
+void EditorPaneController::matchBrace(bool selectToBrace) {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    const Scintilla::Position pos = sci.CurrentPos();
+    Scintilla::Position match = sci.BraceMatch(pos, 0);
+    if (match < 0 && pos > 0) {
+        match = sci.BraceMatch(pos - 1, 0);
+    }
+    if (match >= 0) {
+        if (selectToBrace) {
+            sci.SetSel(pos, match + 1);
+        } else {
+            sci.GotoPos(match);
+        }
+        sci.ScrollCaret();
+    }
+}
+
+void EditorPaneController::selectionAddNext() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    sci.SetMultipleSelection(true);
+    sci.SetAdditionalSelectionTyping(true);
+    sci.TargetWholeDocument();
+    sci.SetSearchFlags(Scintilla::FindOption::None);
+    sci.MultipleSelectAddNext();
+}
+
+void EditorPaneController::toggleBookmark() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    const Scintilla::Line ln = sci.LineFromPosition(sci.CurrentPos());
+    if ((sci.MarkerGet(ln) & (1 << 1)) != 0) {
+        sci.MarkerDelete(ln, 1);
+    } else {
+        sci.MarkerAdd(ln, 1);
+    }
+}
+
+void EditorPaneController::nextBookmark() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    const Scintilla::Line cur = sci.LineFromPosition(sci.CurrentPos());
+    Scintilla::Line next = sci.MarkerNext(cur + 1, 1 << 1);
+    if (next < 0) next = sci.MarkerNext(0, 1 << 1);
+    if (next >= 0) {
+        sci.GotoLine(next);
+        sci.ScrollCaret();
+    }
+}
+
+void EditorPaneController::prevBookmark() {
+    auto tab = activeTab();
+    if (!tab || !tab->editor) return;
+    auto& sci = tab->editor->Call();
+    const Scintilla::Line cur = sci.LineFromPosition(sci.CurrentPos());
+    Scintilla::Line prev = cur > 0 ? sci.MarkerPrevious(cur - 1, 1 << 1) : -1;
+    if (prev < 0) prev = sci.MarkerPrevious(sci.LineCount() - 1, 1 << 1);
+    if (prev >= 0) {
+        sci.GotoLine(prev);
+        sci.ScrollCaret();
+    }
+}
+
+void EditorPaneController::clearBookmarks() {
+    if (auto tab = activeTab(); tab && tab->editor) {
+        tab->editor->Call().MarkerDeleteAll(1);
+    }
 }
 
 } // namespace blitter::editor

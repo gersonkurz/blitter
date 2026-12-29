@@ -265,16 +265,38 @@ MainWindow::MainWindow()
         setSplitterCursor(RightTreeSplitter());
     }
 
+    LeftPaneGrid().AddHandler(
+        UIElement::PointerPressedEvent(),
+        box_value(PointerEventHandler([this](auto&&, auto&&) {
+            if (workspace_.activeSide() != blitter::model::Side::Left) {
+                workspace_.activate(blitter::model::Side::Left);
+            }
+        })),
+        true);
+    RightPaneGrid().AddHandler(
+        UIElement::PointerPressedEvent(),
+        box_value(PointerEventHandler([this](auto&&, auto&&) {
+            if (workspace_.activeSide() != blitter::model::Side::Right) {
+                workspace_.activate(blitter::model::Side::Right);
+            }
+        })),
+        true);
+
     // Create embedded Scintilla editor panes for Left & Right sides
     leftEditor_ = std::make_unique<blitter::editor::EditorPaneController>(LeftEditorHost(), DispatcherQueue(), hwnd_);
     rightEditor_ = std::make_unique<blitter::editor::EditorPaneController>(RightEditorHost(), DispatcherQueue(), hwnd_);
     auto wireEditor = [this](blitter::model::Side side, blitter::editor::EditorPaneController* ed) {
         if (!ed) return;
-        ed->onTabsChanged = [this, side]() { renderTabBar(side); };
+        ed->onTabsChanged = [this, side]() { renderTabBar(side); syncEditorMenuStates(); };
         ed->onLastTabClosed = [this, side]() {
             if (workspace_.paneMode(side) == blitter::model::PaneMode::Editor) {
                 workspace_.setPaneMode(side, blitter::model::PaneMode::Files);
                 saveWindowState();
+            }
+        };
+        ed->onFocused = [this, side]() {
+            if (workspace_.activeSide() != side) {
+                workspace_.activate(side);
             }
         };
         ed->onRequestFind = [this, side]() { workspace_.activate(side); showEditorFindWindow(false); };
@@ -285,6 +307,7 @@ MainWindow::MainWindow()
     };
     wireEditor(blitter::model::Side::Left, leftEditor_.get());
     wireEditor(blitter::model::Side::Right, rightEditor_.get());
+    buildEditorMenus();
     syncEditorsThemeAndFont();
 
     followPreviewTimer_ = DispatcherQueue().CreateTimer();
@@ -1436,6 +1459,7 @@ void MainWindow::render() {
     RightActiveBar().Background(!leftActive && accent ? accent : transparent);
 
     applySplitLayout();
+    syncEditorMenuBar();
     renderTabBar(blitter::model::Side::Left);
     renderTabBar(blitter::model::Side::Right);
 
@@ -2079,8 +2103,37 @@ void MainWindow::OnRootPreviewKeyDown(Windows::Foundation::IInspectable const&, 
             if (ed) ed->findMatch(editorFindState_, !shift);
             e.Handled(true); return;
         }
+        if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::G) {
+            showGoToLineDialog(); e.Handled(true); return;
+        }
+        if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::D) {
+            if (ed) ed->duplicateSelectionOrLine(); e.Handled(true); return;
+        }
+        if (ctrl && shift && !alt && e.Key() == Windows::System::VirtualKey::D) {
+            if (ed) ed->selectionAddNext(); e.Handled(true); return;
+        }
+        if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::Q) {
+            if (ed) ed->toggleBlockComment(); e.Handled(true); return;
+        }
+        if (ctrl && shift && !alt && e.Key() == Windows::System::VirtualKey::Q) {
+            if (ed) ed->toggleStreamComment(); e.Handled(true); return;
+        }
+        if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::E) {
+            if (ed) ed->matchBrace(false); e.Handled(true); return;
+        }
+        if (ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::F2) {
+            if (ed) ed->toggleBookmark(); e.Handled(true); return;
+        }
+        if (!ctrl && !alt && e.Key() == Windows::System::VirtualKey::F2) {
+            if (ed) { if (shift) ed->prevBookmark(); else ed->nextBookmark(); }
+            e.Handled(true); return;
+        }
+        if (!ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::F8) {
+            toggleOutputPane(); e.Handled(true); return;
+        }
         if (alt && !ctrl && !shift && e.Key() == Windows::System::VirtualKey::Z) {
             if (ed) ed->toggleWordWrap();
+            syncEditorMenuStates();
             e.Handled(true); return;
         }
         if (!ctrl && !alt && !shift && e.Key() == Windows::System::VirtualKey::F6) {

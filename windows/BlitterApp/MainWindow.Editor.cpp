@@ -68,6 +68,7 @@ void MainWindow::openFileInEditor(blitter::model::Side targetSide, const std::ws
 void MainWindow::setEditorFollowSelection(bool enabled, bool persist) {
     editorFollowSelection_ = enabled;
     EditorFollowSelectionMenuItem().IsChecked(enabled);
+    if (edFollowSelItem_) edFollowSelItem_.IsChecked(enabled);
     if (leftEditor_) leftEditor_->setFollowSelectionChecked(enabled);
     if (rightEditor_) rightEditor_->setFollowSelectionChecked(enabled);
 
@@ -858,6 +859,403 @@ void MainWindow::OnRightTogglePaneModeClick(Windows::Foundation::IInspectable co
 void MainWindow::OnCenterSplitterDoubleTapped(Windows::Foundation::IInspectable const&, DoubleTappedRoutedEventArgs const&) {
     workspace_.resetSplitRatio();
     saveWindowState();
+}
+
+void MainWindow::showGoToLineDialog() {
+    auto* ed = activeOrPreferredEditor();
+    if (!ed) return;
+    int currentLine = 1;
+    int totalLines = 1;
+    if (auto tab = ed->activeTab(); tab && tab->editor) {
+        auto& sci = tab->editor->Call();
+        currentLine = static_cast<int>(sci.LineFromPosition(sci.CurrentPos()) + 1);
+        totalLines = std::max(1, static_cast<int>(sci.LineCount()));
+    }
+
+    TextBox lineBox;
+    lineBox.Header(box_value(hstring(std::format(L"Line number (1 – {}):", totalLines))));
+    lineBox.Text(hstring(std::to_wstring(currentLine)));
+    lineBox.SelectAll();
+
+    ContentDialog dlg;
+    dlg.XamlRoot(RootGrid().XamlRoot());
+    dlg.Title(box_value(L"Go to Line"));
+    dlg.Content(lineBox);
+    dlg.PrimaryButtonText(L"Go");
+    dlg.CloseButtonText(L"Cancel");
+    dlg.DefaultButton(ContentDialogButton::Primary);
+
+    auto weakSelf = get_weak();
+    dlg.ShowAsync().Completed([weakSelf, lineBox](auto const& op, auto const& status) {
+        if (status != Windows::Foundation::AsyncStatus::Completed) return;
+        if (op.GetResults() != ContentDialogResult::Primary) return;
+        auto strong = weakSelf.get();
+        if (!strong) return;
+        try {
+            const int target = std::stoi(std::wstring(lineBox.Text().c_str()));
+            if (auto* targetEd = strong->activeOrPreferredEditor()) {
+                targetEd->gotoLine(target);
+            }
+        } catch (...) {
+        }
+    });
+}
+
+void MainWindow::buildEditorMenus() {
+    auto makeItem = [](const wchar_t* text, const wchar_t* glyph, const wchar_t* accel, std::function<void()> onClick) {
+        MenuFlyoutItem item;
+        item.Text(text);
+        if (glyph && *glyph) {
+            FontIcon icon;
+            icon.Glyph(glyph);
+            item.Icon(icon);
+        }
+        if (accel && *accel) {
+            item.KeyboardAcceleratorTextOverride(accel);
+        }
+        item.Click([cb = std::move(onClick)](auto&&, auto&&) { if (cb) cb(); });
+        return item;
+    };
+
+    auto makeToggle = [](const wchar_t* text, const wchar_t* accel, std::function<void(bool)> onClick) {
+        ToggleMenuFlyoutItem item;
+        item.Text(text);
+        if (accel && *accel) {
+            item.KeyboardAcceleratorTextOverride(accel);
+        }
+        item.Click([cb = std::move(onClick)](Windows::Foundation::IInspectable const& sender, auto&&) {
+            if (auto t = sender.try_as<ToggleMenuFlyoutItem>(); t && cb) {
+                cb(t.IsChecked());
+            }
+        });
+        return item;
+    };
+
+    auto withEd = [this](auto fn) {
+        if (auto* ed = activeOrPreferredEditor()) fn(*ed);
+    };
+
+    // ---- Editor: File ----
+    editorFileMenu_ = MenuBarItem();
+    editorFileMenu_.Title(L"File");
+    editorFileMenu_.AccessKey(L"F");
+    {
+        auto items = editorFileMenu_.Items();
+        items.Append(makeItem(L"New File", L"\uE7C3", L"Ctrl+T", [this, withEd]() { withEd([](auto& e) { e.newDocument(); e.focusActiveEditor(); }); }));
+        items.Append(makeItem(L"Open File\u2026", L"\uE8E5", L"Ctrl+O", [this, withEd]() { withEd([](auto& e) { e.openFileDialog(); }); }));
+        items.Append(makeItem(L"Revert", L"\uE72C", nullptr, [this, withEd]() { withEd([](auto& e) { e.revertActive(); }); }));
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(makeItem(L"Save", L"\uE74E", L"Ctrl+S", [this, withEd]() { withEd([](auto& e) { e.saveActive(); }); }));
+        items.Append(makeItem(L"Save As\u2026", L"\uE792", L"Ctrl+Shift+S", [this, withEd]() { withEd([](auto& e) { e.saveAsActive(); }); }));
+        items.Append(makeItem(L"Save a Copy\u2026", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.saveCopyActive(); }); }));
+        items.Append(makeItem(L"Copy File Path", L"\uE71B", nullptr, [this]() {
+            if (auto* ed = activeOrPreferredEditor()) {
+                const auto path = ed->tabPath(ed->activeTabIndex());
+                if (!path.empty()) {
+                    Windows::ApplicationModel::DataTransfer::DataPackage dp;
+                    dp.SetText(hstring(path));
+                    Windows::ApplicationModel::DataTransfer::Clipboard::SetContent(dp);
+                }
+            }
+        }));
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(makeItem(L"Close Tab", L"\uE711", L"Ctrl+W", [this, withEd]() { withEd([](auto& e) { e.closeActiveTab(); }); }));
+        items.Append(makeItem(L"Close Other Tabs", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.closeOtherTabs(e.activeTabIndex()); }); }));
+        items.Append(makeItem(L"Close All Tabs", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.closeAllTabs(); }); }));
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(makeItem(L"New Window", L"\uE78B", nullptr, [this]() { OnNewWindowClick(nullptr, nullptr); }));
+        items.Append(makeItem(L"Settings\u2026", L"\uE713", L"Ctrl+,", [this]() { OnSettingsClick(nullptr, nullptr); }));
+    }
+
+    // ---- Editor: Edit ----
+    editorEditMenu_ = MenuBarItem();
+    editorEditMenu_.Title(L"Edit");
+    editorEditMenu_.AccessKey(L"E");
+    {
+        auto items = editorEditMenu_.Items();
+        items.Append(makeItem(L"Undo", L"\uE7A7", L"Ctrl+Z", [this, withEd]() { withEd([](auto& e) { e.undo(); }); }));
+        items.Append(makeItem(L"Redo", L"\uE7A6", L"Ctrl+Y", [this, withEd]() { withEd([](auto& e) { e.redo(); }); }));
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(makeItem(L"Cut", L"\uE8C6", L"Ctrl+X", [this, withEd]() { withEd([](auto& e) { e.cut(); }); }));
+        items.Append(makeItem(L"Copy", L"\uE8C8", L"Ctrl+C", [this, withEd]() { withEd([](auto& e) { e.copy(); }); }));
+        items.Append(makeItem(L"Paste", L"\uE77F", L"Ctrl+V", [this, withEd]() { withEd([](auto& e) { e.paste(); }); }));
+        items.Append(makeItem(L"Select All", nullptr, L"Ctrl+A", [this, withEd]() { withEd([](auto& e) { e.selectAll(); }); }));
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(makeItem(L"Duplicate Line / Selection", nullptr, L"Ctrl+D", [this, withEd]() { withEd([](auto& e) { e.duplicateSelectionOrLine(); }); }));
+        items.Append(makeItem(L"Delete Line", nullptr, L"Ctrl+Shift+L", [this, withEd]() { withEd([](auto& e) { e.deleteCurrentLine(); }); }));
+        items.Append(makeItem(L"Move Line Up", nullptr, L"Alt+Up", [this, withEd]() { withEd([](auto& e) { e.moveSelectedLines(true); }); }));
+        items.Append(makeItem(L"Move Line Down", nullptr, L"Alt+Down", [this, withEd]() { withEd([](auto& e) { e.moveSelectedLines(false); }); }));
+        items.Append(makeItem(L"Transpose Line", nullptr, L"Ctrl+Shift+T", [this, withEd]() { withEd([](auto& e) { e.transposeLine(); }); }));
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(makeItem(L"Block Comment", nullptr, L"Ctrl+Q", [this, withEd]() { withEd([](auto& e) { e.toggleBlockComment(); }); }));
+        items.Append(makeItem(L"Stream Comment", nullptr, L"Ctrl+Shift+Q", [this, withEd]() { withEd([](auto& e) { e.toggleStreamComment(); }); }));
+
+        MenuFlyoutSubItem caseSub;
+        caseSub.Text(L"Change Case");
+        caseSub.Items().Append(makeItem(L"UPPERCASE", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.changeCase(true); }); }));
+        caseSub.Items().Append(makeItem(L"lowercase", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.changeCase(false); }); }));
+        items.Append(caseSub);
+
+        MenuFlyoutSubItem linesSub;
+        linesSub.Text(L"Lines");
+        linesSub.Items().Append(makeItem(L"Join Lines", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.joinLines(); }); }));
+        linesSub.Items().Append(makeItem(L"Split Lines", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.splitLines(); }); }));
+        linesSub.Items().Append(makeItem(L"Reverse Selected Lines", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.reverseSelectedLines(); }); }));
+        linesSub.Items().Append(MenuFlyoutSeparator{});
+        linesSub.Items().Append(makeItem(L"Strip Trailing Whitespace", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.stripTrailingWhitespace(); }); }));
+        items.Append(linesSub);
+
+        MenuFlyoutSubItem foldSub;
+        foldSub.Text(L"Folding");
+        foldSub.Items().Append(makeItem(L"Toggle Current Fold", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.toggleCurrentFold(); }); }));
+        foldSub.Items().Append(makeItem(L"Toggle All Folds", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.toggleAllFolds(); }); }));
+        items.Append(foldSub);
+    }
+
+    // ---- Editor: Search ----
+    editorSearchMenu_ = MenuBarItem();
+    editorSearchMenu_.Title(L"Search");
+    editorSearchMenu_.AccessKey(L"S");
+    {
+        auto items = editorSearchMenu_.Items();
+        items.Append(makeItem(L"Find\u2026", L"\uE721", L"Ctrl+F", [this]() { showEditorFindWindow(false); }));
+        items.Append(makeItem(L"Replace\u2026", L"\uE8AC", L"Ctrl+H", [this]() { showEditorFindWindow(true); }));
+        items.Append(makeItem(L"Find Next", nullptr, L"F3", [this, withEd]() { withEd([this](auto& e) { e.findMatch(editorFindState_, true); }); }));
+        items.Append(makeItem(L"Find Previous", nullptr, L"Shift+F3", [this, withEd]() { withEd([this](auto& e) { e.findMatch(editorFindState_, false); }); }));
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(makeItem(L"Find in Files\u2026", L"\uE756", L"F8", [this]() {
+            if (OutputPanel().Visibility() != Visibility::Visible) toggleOutputPane();
+            OutputSearchBox().Focus(FocusState::Programmatic);
+        }));
+        items.Append(makeItem(L"Clear Line Filter (Show All)", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.clearLineFilter(); }); }));
+        items.Append(MenuFlyoutSeparator{});
+        items.Append(makeItem(L"Go to Line\u2026", nullptr, L"Ctrl+G", [this]() { showGoToLineDialog(); }));
+        items.Append(makeItem(L"Match Brace", nullptr, L"Ctrl+E", [this, withEd]() { withEd([](auto& e) { e.matchBrace(false); }); }));
+        items.Append(makeItem(L"Select to Brace", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.matchBrace(true); }); }));
+        items.Append(makeItem(L"Selection Add Next", nullptr, L"Ctrl+Shift+D", [this, withEd]() { withEd([](auto& e) { e.selectionAddNext(); }); }));
+        items.Append(MenuFlyoutSeparator{});
+
+        MenuFlyoutSubItem bmSub;
+        bmSub.Text(L"Bookmarks");
+        bmSub.Items().Append(makeItem(L"Toggle Bookmark", nullptr, L"Ctrl+F2", [this, withEd]() { withEd([](auto& e) { e.toggleBookmark(); }); }));
+        bmSub.Items().Append(makeItem(L"Next Bookmark", nullptr, L"F2", [this, withEd]() { withEd([](auto& e) { e.nextBookmark(); }); }));
+        bmSub.Items().Append(makeItem(L"Previous Bookmark", nullptr, L"Shift+F2", [this, withEd]() { withEd([](auto& e) { e.prevBookmark(); }); }));
+        bmSub.Items().Append(MenuFlyoutSeparator{});
+        bmSub.Items().Append(makeItem(L"Clear All Bookmarks", nullptr, nullptr, [this, withEd]() { withEd([](auto& e) { e.clearBookmarks(); }); }));
+        items.Append(bmSub);
+    }
+
+    // ---- Editor: View ----
+    editorViewMenu_ = MenuBarItem();
+    editorViewMenu_.Title(L"View");
+    editorViewMenu_.AccessKey(L"V");
+    {
+        auto items = editorViewMenu_.Items();
+        edWrapItem_ = makeToggle(L"Word Wrap", L"Alt+Z", [this, withEd](bool) { withEd([](auto& e) { e.toggleWordWrap(); }); });
+        edWhitespaceItem_ = makeToggle(L"Show Whitespace", nullptr, [this, withEd](bool) { withEd([](auto& e) { e.toggleShowWhitespace(); }); });
+        edEolItem_ = makeToggle(L"Show End of Line", nullptr, [this, withEd](bool) { withEd([](auto& e) { e.toggleShowEol(); }); });
+        edLineNumItem_ = makeToggle(L"Line Numbers", nullptr, [this, withEd](bool) { withEd([](auto& e) { e.toggleShowLineNumbers(); }); });
+        edIndentGuidesItem_ = makeToggle(L"Indentation Guides", nullptr, [this, withEd](bool) { withEd([](auto& e) { e.toggleShowIndentGuides(); }); });
+        edFoldMarginItem_ = makeToggle(L"Fold Margin", nullptr, [this, withEd](bool) { withEd([](auto& e) { e.toggleShowFoldMargin(); }); });
+        edLongLineItem_ = makeToggle(L"Long Line Guide (120)", nullptr, [this, withEd](bool) { withEd([](auto& e) { e.toggleShowLongLineGuide(); }); });
+        items.Append(edWrapItem_);
+        items.Append(edWhitespaceItem_);
+        items.Append(edEolItem_);
+        items.Append(edLineNumItem_);
+        items.Append(edIndentGuidesItem_);
+        items.Append(edFoldMarginItem_);
+        items.Append(edLongLineItem_);
+        items.Append(makeItem(L"Output Pane", L"\uE756", L"F8", [this]() { toggleOutputPane(); }));
+        items.Append(MenuFlyoutSeparator{});
+
+        edFollowSelItem_ = makeToggle(L"Follow Selection in Editor", nullptr, [this](bool checked) { setEditorFollowSelection(checked); });
+        items.Append(edFollowSelItem_);
+
+        MenuFlyoutSubItem layoutSub;
+        layoutSub.Text(L"Layout");
+        FontIcon layIcon; layIcon.Glyph(L"\uE8A9"); layoutSub.Icon(layIcon);
+        layoutSub.Items().Append(makeItem(L"Dual Pane", nullptr, L"Ctrl+\\", [this]() { OnLayoutDualClick(nullptr, nullptr); }));
+        layoutSub.Items().Append(makeItem(L"Single Pane (Active Side)", nullptr, nullptr, [this]() { OnToggleSinglePaneClick(nullptr, nullptr); }));
+        layoutSub.Items().Append(MenuFlyoutSeparator{});
+        layoutSub.Items().Append(makeItem(L"Reset Split Ratio", nullptr, L"Ctrl+Shift+0", [this]() { OnSplitResetClick(nullptr, nullptr); }));
+        layoutSub.Items().Append(makeItem(L"Split 30 / 70", nullptr, nullptr, [this]() { OnSplit3070Click(nullptr, nullptr); }));
+        layoutSub.Items().Append(makeItem(L"Split 50 / 50", nullptr, nullptr, [this]() { OnSplit5050Click(nullptr, nullptr); }));
+        layoutSub.Items().Append(makeItem(L"Split 70 / 30", nullptr, nullptr, [this]() { OnSplit7030Click(nullptr, nullptr); }));
+        layoutSub.Items().Append(MenuFlyoutSeparator{});
+        layoutSub.Items().Append(makeItem(L"Switch to Files Mode", nullptr, L"Ctrl+Shift+E", [this]() { OnTogglePaneModeClick(nullptr, nullptr); }));
+        items.Append(layoutSub);
+        items.Append(MenuFlyoutSeparator{});
+
+        items.Append(makeItem(L"Select Theme\u2026", L"\uE790", nullptr, [this]() { OnSelectThemeClick(nullptr, nullptr); }));
+        items.Append(makeItem(L"Zoom In", L"\uE8A3", L"Ctrl++", [this, withEd]() { withEd([](auto& e) { e.adjustZoom(1); }); }));
+        items.Append(makeItem(L"Zoom Out", L"\uE71F", L"Ctrl+-", [this, withEd]() { withEd([](auto& e) { e.adjustZoom(-1); }); }));
+        items.Append(makeItem(L"Reset Zoom", nullptr, L"Ctrl+0", [this, withEd]() { withEd([](auto& e) { e.resetZoom(); }); }));
+    }
+
+    // ---- Editor: Options ----
+    editorOptionsMenu_ = MenuBarItem();
+    editorOptionsMenu_.Title(L"Options");
+    editorOptionsMenu_.AccessKey(L"O");
+    {
+        auto items = editorOptionsMenu_.Items();
+        edReadOnlyItem_ = makeToggle(L"Read-Only", nullptr, [this, withEd](bool checked) { withEd([checked](auto& e) { e.setReadOnly(checked); }); });
+        items.Append(edReadOnlyItem_);
+        items.Append(MenuFlyoutSeparator{});
+
+        MenuFlyoutSubItem encSub;
+        encSub.Text(L"Encoding");
+        edEncodingItems_.clear();
+        const std::pair<T27::TextEncoding, const wchar_t*> encs[] = {
+            {T27::TextEncoding::Utf8, L"UTF-8"},
+            {T27::TextEncoding::Utf8Bom, L"UTF-8 with BOM"},
+            {T27::TextEncoding::Utf16Le, L"UTF-16 LE"},
+            {T27::TextEncoding::Utf16Be, L"UTF-16 BE"},
+            {T27::TextEncoding::Ansi, L"ISO-8859-1 / ANSI"},
+        };
+        for (const auto& [enc, label] : encs) {
+            auto item = makeToggle(label, nullptr, [this, withEd, enc](bool) {
+                withEd([enc](auto& e) { e.setEncoding(enc); });
+                syncEditorMenuStates();
+            });
+            edEncodingItems_.emplace_back(enc, item);
+            encSub.Items().Append(item);
+        }
+        items.Append(encSub);
+
+        MenuFlyoutSubItem eolSub;
+        eolSub.Text(L"Line Endings");
+        edEolModeItems_.clear();
+        const std::pair<Scintilla::EndOfLine, const wchar_t*> eols[] = {
+            {Scintilla::EndOfLine::CrLf, L"CR + LF (Windows)"},
+            {Scintilla::EndOfLine::Lf, L"LF (Unix / macOS)"},
+            {Scintilla::EndOfLine::Cr, L"CR (Classic Mac)"},
+        };
+        for (const auto& [eol, label] : eols) {
+            auto item = makeToggle(label, nullptr, [this, withEd, eol](bool) {
+                withEd([eol](auto& e) { e.setEolMode(eol); });
+                syncEditorMenuStates();
+            });
+            edEolModeItems_.emplace_back(eol, item);
+            eolSub.Items().Append(item);
+        }
+        eolSub.Items().Append(MenuFlyoutSeparator{});
+        eolSub.Items().Append(makeItem(L"Convert Line Endings to Active Mode", nullptr, nullptr, [this, withEd]() {
+            withEd([](auto& e) { e.convertEols(e.activeEol()); });
+        }));
+        items.Append(eolSub);
+
+        MenuFlyoutSubItem indentSub;
+        indentSub.Text(L"Indentation");
+        edUseTabsItem_ = makeToggle(L"Use Tabs (instead of Spaces)", nullptr, [this, withEd](bool checked) {
+            withEd([checked](auto& e) { e.setUseTabs(checked); });
+            syncEditorMenuStates();
+        });
+        indentSub.Items().Append(edUseTabsItem_);
+        indentSub.Items().Append(MenuFlyoutSeparator{});
+        edTabWidthItems_.clear();
+        for (int w : {2, 4, 8}) {
+            const std::wstring lbl = L"Tab Width: " + std::to_wstring(w);
+            auto item = makeToggle(lbl.c_str(), nullptr, [this, withEd, w](bool) {
+                withEd([w](auto& e) { e.setTabWidth(w); });
+                syncEditorMenuStates();
+            });
+            edTabWidthItems_.emplace_back(w, item);
+            indentSub.Items().Append(item);
+        }
+        items.Append(indentSub);
+
+        items.Append(MenuFlyoutSeparator{});
+        MenuFlyoutSubItem langSub;
+        langSub.Text(L"Language");
+        edLanguageItems_.clear();
+        const std::pair<const char*, const wchar_t*> langs[] = {
+            {"null", L"Plain Text"},
+            {"cpp", L"C / C++ / C# / JS / TS"},
+            {"python", L"Python"},
+            {"rust", L"Rust"},
+            {"json", L"JSON"},
+            {"xml", L"XML / XAML"},
+            {"hypertext", L"HTML"},
+            {"css", L"CSS"},
+            {"markdown", L"Markdown"},
+            {"yaml", L"YAML"},
+            {"toml", L"TOML"},
+            {"powershell", L"PowerShell"},
+            {"batch", L"Batch"},
+            {"bash", L"Bash / Shell"},
+            {"sql", L"SQL"},
+            {"cmake", L"CMake"},
+            {"makefile", L"Makefile / Justfile"},
+            {"lua", L"Lua"},
+            {"diff", L"Diff / Patch"},
+            {"props", L"INI / Properties"},
+        };
+        for (const auto& [lexer, label] : langs) {
+            std::string lexStr(lexer);
+            auto item = makeToggle(label, nullptr, [this, withEd, lexStr](bool) {
+                withEd([&lexStr](auto& e) { e.setLanguage(lexStr); });
+                syncEditorMenuStates();
+            });
+            edLanguageItems_.emplace_back(lexStr, item);
+            langSub.Items().Append(item);
+        }
+        items.Append(langSub);
+    }
+}
+
+void MainWindow::syncEditorMenuStates() {
+    auto* ed = activeOrPreferredEditor();
+    if (!ed) return;
+    if (edWrapItem_) edWrapItem_.IsChecked(ed->isWordWrap());
+    if (edWhitespaceItem_) edWhitespaceItem_.IsChecked(ed->isShowWhitespace());
+    if (edEolItem_) edEolItem_.IsChecked(ed->isShowEol());
+    if (edLineNumItem_) edLineNumItem_.IsChecked(ed->isShowLineNumbers());
+    if (edIndentGuidesItem_) edIndentGuidesItem_.IsChecked(ed->isShowIndentGuides());
+    if (edFoldMarginItem_) edFoldMarginItem_.IsChecked(ed->isShowFoldMargin());
+    if (edLongLineItem_) edLongLineItem_.IsChecked(ed->isShowLongLineGuide());
+    if (edFollowSelItem_) edFollowSelItem_.IsChecked(editorFollowSelection_);
+    if (edReadOnlyItem_) edReadOnlyItem_.IsChecked(ed->isReadOnly());
+    if (edUseTabsItem_) edUseTabsItem_.IsChecked(ed->useTabs());
+
+    const auto enc = ed->activeEncoding();
+    for (auto& [k, item] : edEncodingItems_) item.IsChecked(k == enc);
+    const auto eol = ed->activeEol();
+    for (auto& [k, item] : edEolModeItems_) item.IsChecked(k == eol);
+    const int tw = ed->tabWidth();
+    for (auto& [k, item] : edTabWidthItems_) item.IsChecked(k == tw);
+    const auto lex = ed->activeLexer();
+    for (auto& [k, item] : edLanguageItems_) item.IsChecked(k == lex);
+}
+
+void MainWindow::syncEditorMenuBar() {
+    if (!editorFileMenu_) return;
+    const bool wantEditor = (workspace_.paneMode(workspace_.activeSide()) == blitter::model::PaneMode::Editor);
+    if (wantEditor) {
+        syncEditorMenuStates();
+    }
+    if (wantEditor == editorMenuActive_) return;
+    editorMenuActive_ = wantEditor;
+
+    auto items = MainMenuBar().Items();
+    // Remove leading mode-specific menus (4 in Files mode, 5 in Editor mode), keeping Git/Tools/Window/Help intact
+    const uint32_t removeCount = wantEditor ? 4u : 5u;
+    for (uint32_t i = 0; i < removeCount && items.Size() > 0; ++i) {
+        items.RemoveAt(0);
+    }
+
+    if (wantEditor) {
+        items.InsertAt(0, editorOptionsMenu_);
+        items.InsertAt(0, editorViewMenu_);
+        items.InsertAt(0, editorSearchMenu_);
+        items.InsertAt(0, editorEditMenu_);
+        items.InsertAt(0, editorFileMenu_);
+    } else {
+        items.InsertAt(0, FilesGoMenu());
+        items.InsertAt(0, FilesViewMenu());
+        items.InsertAt(0, FilesEditMenu());
+        items.InsertAt(0, FilesFileMenu());
+    }
+    updateTitleBarRegions();
 }
 
 

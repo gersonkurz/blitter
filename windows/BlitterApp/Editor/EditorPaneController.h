@@ -62,20 +62,80 @@ public:
     void openFileDialog();
     bool saveActive();
     bool saveAsActive();
+    bool saveCopyActive();
+    void revertActive();
     void closeTab(std::size_t index);
     void closeActiveTab();
     void closeOtherTabs(std::size_t keepIndex);
+    void closeAllTabs();
     void selectTab(std::size_t index);
     void nextTab();
     void prevTab();
     void focusActiveEditor();
 
-    // Theme, font, zoom, wrap, follow-selection
+    // Theme, font, zoom, view toggles, follow-selection
     void applyTheme(const T27::Base16Palette& theme, const std::string& monoFontFamily, int fontSizePt);
+    bool isWordWrap() const noexcept { return wordWrap_; }
     void toggleWordWrap();
+    bool isShowWhitespace() const noexcept { return showWhitespace_; }
+    void toggleShowWhitespace();
+    bool isShowEol() const noexcept { return showEol_; }
+    void toggleShowEol();
+    bool isShowLineNumbers() const noexcept { return showLineNumbers_; }
+    void toggleShowLineNumbers();
+    bool isShowIndentGuides() const noexcept { return showIndentGuides_; }
+    void toggleShowIndentGuides();
+    bool isShowFoldMargin() const noexcept { return showFoldMargin_; }
+    void toggleShowFoldMargin();
+    bool isShowLongLineGuide() const noexcept { return showLongLineGuide_; }
+    void toggleShowLongLineGuide();
     void setFollowSelectionChecked(bool enabled);
     void adjustZoom(int delta);
     void resetZoom();
+
+    // Buffer options (read-only, encoding, EOL, indentation, language)
+    bool isReadOnly() const;
+    void setReadOnly(bool ro);
+    T27::TextEncoding activeEncoding() const;
+    void setEncoding(T27::TextEncoding enc);
+    Scintilla::EndOfLine activeEol() const;
+    void setEolMode(Scintilla::EndOfLine eol);
+    void convertEols(Scintilla::EndOfLine eol);
+    bool useTabs() const noexcept { return useTabs_; }
+    void setUseTabs(bool useTabs);
+    int tabWidth() const noexcept { return tabWidth_; }
+    void setTabWidth(int width);
+    std::string activeLexer() const;
+    void setLanguage(const std::string& lexerName);
+
+    // SciTE editing & code operations
+    void undo();
+    void redo();
+    void cut();
+    void copy();
+    void paste();
+    void selectAll();
+    void duplicateSelectionOrLine();
+    void deleteCurrentLine();
+    void moveSelectedLines(bool up);
+    void transposeLine();
+    void toggleBlockComment();
+    void toggleStreamComment();
+    void changeCase(bool upper);
+    void joinLines();
+    void splitLines();
+    void reverseSelectedLines();
+    void stripTrailingWhitespace();
+    void toggleCurrentFold();
+    void toggleAllFolds();
+
+    // Navigation & bookmarks
+    void matchBrace(bool selectToBrace);
+    void selectionAddNext();
+    void toggleBookmark();
+    void nextBookmark();
+    void prevBookmark();
+    void clearBookmarks();
 
     // SciTE-grade Search, Replace, Mark All, and Filter Lines
     std::string selectedTextUtf8() const;
@@ -90,6 +150,7 @@ public:
     // Callbacks to MainWindow
     std::function<void()> onTabsChanged;
     std::function<void()> onLastTabClosed;
+    std::function<void()> onFocused;
     std::function<void()> onRequestFind;
     std::function<void()> onRequestReplace;
     std::function<void()> onRequestOutput;
@@ -130,6 +191,14 @@ private:
     int fontSizePt_ = 11;
     int zoomLevel_ = 0;
     bool wordWrap_ = false;
+    bool showWhitespace_ = false;
+    bool showEol_ = false;
+    bool showLineNumbers_ = true;
+    bool showIndentGuides_ = false;
+    bool showFoldMargin_ = false;
+    bool showLongLineGuide_ = false;
+    bool useTabs_ = false;
+    int tabWidth_ = 4;
     bool isShutdown_ = false;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
